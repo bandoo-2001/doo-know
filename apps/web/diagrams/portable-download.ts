@@ -1,7 +1,14 @@
 import { withPortablePreviews } from './portable-previews';
 import { api } from '../api';
+import type { PortableSelection } from '../../../shared/portable-delivery-contracts';
+export function downloadPortableDocument(noteId: string) {
+  return downloadPortableSelection({ kind: 'single', noteId });
+}
+export function downloadPortableFolder(path: string) {
+  return downloadPortableSelection({ kind: 'folder', path });
+}
 /** Download the frozen delivery named by the server; Markdown and archives retain their real formats. */
-export async function downloadPortableDocument(noteId: string) {
+async function downloadPortableSelection(selection: PortableSelection) {
   const requestId = crypto.randomUUID();
   const result = await withPortablePreviews(() =>
     api<{
@@ -10,9 +17,9 @@ export async function downloadPortableDocument(noteId: string) {
       kind: 'markdown' | 'archive';
       mime: string;
     }>('/api/portable-deliveries', 'POST', {
-      selection: { kind: 'single', noteId },
+      selection,
       requestId,
-    }),
+    }, { timeoutMs: 180000 }),
   );
   const response = await fetch(result.downloadUrl, {
     cache: 'no-store',

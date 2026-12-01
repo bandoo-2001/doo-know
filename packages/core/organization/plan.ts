@@ -1,4 +1,4 @@
-import { DOO_ASSETS_DIRECTORY } from '../../../shared/storage-paths.js';
+import { DOO_ASSETS_DIRECTORY, isDooAssetPath } from '../../../shared/storage-paths.js';
 import { planRetainedFolderResources, verifyRetainedFolderResources, type RetainedFolderResource, type RetainedFolderDirectory } from '../knowledge/diagram-retained-folders.js';
 import { planNativeLinkChanges } from '../knowledge/native-link-plans.js';
 import { lstatSync, openSync, closeSync, fstatSync, readFileSync, constants, readdirSync } from 'node:fs';
@@ -37,6 +37,7 @@ export type FileChange = {
   kind: 'file';
   id: string;
   note: boolean;
+  unregistered?: boolean;
   from: string;
   to: string;
   before: Evidence;
@@ -87,6 +88,7 @@ export type OrganizationManifest = {
   diagrams?: DiagramRelocation[];
   retainedResources?: RetainedFolderResource[];
   retainedDirectories?: RetainedFolderDirectory[];
+  referenceUpdate?: { ordinaryFile?: { from: string; to: string }; updateIncoming?: boolean; folder?: boolean };
 
 };
 export function evidence(path: string, hash?: string): Evidence {
@@ -184,6 +186,7 @@ export function prepareOrganization(
   p: Principal,
   input: OrganizeInput,
   operationId: string,
+  options: { ordinaryFile?: { from: string; to: string }; updateIncoming?: boolean } = {},
 ): OrganizationManifest {
   requireOrganization(p);
   const state = syncDirectoryCatalog(config, db),
@@ -200,6 +203,24 @@ export function prepareOrganization(
     permissions.push({ path, scope });
   };
   const destinations = new Set<string>();
+  const explicitFolder = input.actions.find((action) => action.type === 'move_directory' && action.updateReferences !== undefined);
+  if (explicitFolder && (input.actions.length !== 1 || explicitFolder.type !== 'move_directory' ||
+      typeof explicitFolder.updateReferences !== 'boolean')) fail(400, 'INVALID_INPUT');
+  const folderUpdate = explicitFolder?.type === 'move_directory' ? explicitFolder.updateReferences : undefined;
+  const ordinary = options.ordinaryFile;
+  if (ordinary) {
+    const source = safePath(config.knowledgeRoot, ordinary.from, 'asset');
+    safePath(config.knowledgeRoot, ordinary.to, 'asset', true);
+    const info = lstatSync(source);
+    if (isDooAssetPath(ordinary.from) || isDooAssetPath(ordinary.to) ||
+        isDocument(ordinary.from) || isDocument(ordinary.to) || !info.isFile() || info.nlink !== 1)
+      fail(400, 'UNSUPPORTED_OBJECT');
+    if (info.size > organizationLimits.assetBytes) fail(413, 'ORGANIZATION_LIMIT');
+    authorize(ordinary.from, 'knowledge:write');
+    authorize(ordinary.to, 'knowledge:write');
+    const asset = db.prepare('SELECT id FROM assets WHERE path=?').get(ordinary.from) as { id: string } | undefined;
+    moves.push({ ...ordinary, id: asset?.id ?? randomUUID(), directory: false });
+  }
   for (const action of input.actions) {
     if (action.type === 'create_directory') {
       if (!validName(action.name) || action.name === DOO_ASSETS_DIRECTORY) fail(400, 'INVALID_DIRECTORY');
@@ -244,6 +265,7 @@ export function prepareOrganization(
       authorize(parent, 'knowledge:organize');
       authorize(to, 'knowledge:write');
       if (d.path !== to) moves.push({ from: d.path, to, id: d.id, directory: true });
+      else if (folderUpdate !== undefined) fail(400, 'SAME_PATH');
     } else fail(400, 'INVALID_ACTION');
   }
   for (let i = 0; i < moves.length; i++)
@@ -291,7 +313,15 @@ export function prepareOrganization(
     to: c.to,
     business: true,
   }));
-  const native = planNativeLinkChanges(config, db, p, referenceMoves);
+  const selectedNotes = options.updateIncoming === false || folderUpdate === false
+    ? (db.prepare('SELECT id,path FROM notes WHERE active=1 ORDER BY path').all() as
+      { id: string; path: string }[]).filter(({ path }) => moves.some((move) => contains(move.from, path)))
+    : undefined;
+  const rewriteFileUrls = !!ordinary || options.updateIncoming === true || folderUpdate !== undefined;
+  const native = planNativeLinkChanges(config, db, p, referenceMoves, {
+    notes: selectedNotes,
+    rewriteFileUrls,
+  });
   for (const move of moves)
     if (move.directory)
       assertFolderDiagramResourcesUnshared(
@@ -313,13 +343,13 @@ export function prepareOrganization(
     .all() as Array<{ id: string; path: string }>;
   const noteByPath = new Map(noteRows.map((n) => [n.path, n]));
   const assetByPath = new Map(assetRows.map((a) => [a.path, a]));
-  const movedFiles = new Map<string, { id: string; note: boolean }>();
+  const movedFiles = new Map<string, { id: string; note: boolean; unregistered?: boolean }>();
   let assetBytes = 0,
     dirs = 0;
   const rootDev = String(lstatSync(config.knowledgeRoot, { bigint: true }).dev);
   for (const move of moves) {
     if (!move.directory) {
-      movedFiles.set(move.from, { id: move.id, note: true });
+      movedFiles.set(move.from, { id: move.id, note: move.from !== ordinary?.from });
       continue;
     }
     const walk = (path: string) => {
@@ -347,12 +377,16 @@ export function prepareOrganization(
       } else if (s.isFile() && s.nlink === 1n) {
         const note = noteByPath.get(path),
           asset = assetByPath.get(path);
-        if (!note && !asset) fail(400, 'UNSUPPORTED_OBJECT');
-        if (asset) {
+        if (!note && !asset && (folderUpdate === undefined || isDooAssetPath(path) || isDocument(path)))
+          fail(400, 'UNSUPPORTED_OBJECT');
+        if (!note) {
           assetBytes += Number(s.size);
           if (assetBytes > organizationLimits.assetBytes) fail(413, 'ORGANIZATION_LIMIT');
         }
-        movedFiles.set(path, { id: (note || asset)!.id, note: !!note });
+        movedFiles.set(path, {
+          id: (note || asset)?.id ?? randomUUID(), note: !!note,
+          ...(!note && !asset ? { unregistered: true } : {}),
+        });
       } else fail(400, 'UNSUPPORTED_OBJECT');
     };
     walk(move.from);
@@ -374,6 +408,7 @@ export function prepareOrganization(
     )
       fail(409, 'VERSION_CONFLICT');
     coverage.push({ path: n.path, id: n.id, hash: body.hash, evidence: body.evidence });
+    if (selectedNotes && !selectedNotes.some(({ id }) => id === n.id)) continue;
     const target = map(n.path),
       rewrite = native.has(n.id)
         ? {
@@ -386,6 +421,8 @@ export function prepareOrganization(
             target,
             referenceMoves,
             false,
+            undefined,
+            rewriteFileUrls ? config.origin : undefined,
           );
 
     try {
@@ -436,15 +473,18 @@ export function prepareOrganization(
         { path, scope: 'knowledge:read' },
         { path: map(path), scope: 'knowledge:write' },
       );
-      objects.push({
+      const object: FileChange = {
         kind: 'file',
         id: obj.id,
         note: false,
+        ...(obj.unregistered ? { unregistered: true } : {}),
         from: path,
         to: map(path),
         before: e,
         afterHash: '',
-      });
+      };
+      if (path === ordinary?.from) objects.unshift(object);
+      else objects.push(object);
     }
   const fileCount = objects.filter((o) => o.kind === 'file').length;
   if (
@@ -466,13 +506,16 @@ export function prepareOrganization(
     coverage,
     diagrams,
     retainedResources,
+    ...(folderUpdate !== undefined
+      ? { referenceUpdate: { folder: true, updateIncoming: folderUpdate } }
+      : ordinary || options.updateIncoming !== undefined ? { referenceUpdate: options } : {}),
 
     objects,
     permissions,
     changes: [
       ...creates.map((c) => ({ type: 'create_directory', id: c.id, to: c.to })),
       ...moves.map((m) => ({
-        type: m.directory ? 'move_directory' : 'move_note',
+        type: m.directory ? 'move_directory' : m.from === ordinary?.from ? 'move_file' : 'move_note',
         id: m.id,
         from: m.from,
         to: m.to,
@@ -490,6 +533,15 @@ export function revalidateManifest(
   m: OrganizationManifest,
 ) {
   checkPermissions(p, m.permissions);
+  if (m.referenceUpdate?.ordinaryFile) {
+    const { to } = m.referenceUpdate.ordinaryFile;
+    try {
+      lstatSync(safePath(config.knowledgeRoot, to, 'asset', true));
+      fail(409, 'NAME_CONFLICT');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
   const moves = m.changes
     .filter((change) => change.from && /^(?:undo_)?move_/.test(change.type))
     .map((change) => ({ from: change.from!, to: change.to }));
@@ -498,7 +550,13 @@ export function revalidateManifest(
     ...moves,
     ...(m.retainedResources ?? []).map((r) => ({ from: r.path, to: r.path })),
   ];
-  planNativeLinkChanges(config, db, p, referenceMoves);
+  const selected = m.referenceUpdate?.updateIncoming === false
+    ? m.coverage.filter(({ path }) => moves.some((move) => contains(move.from, path)))
+    : undefined;
+  planNativeLinkChanges(config, db, p, referenceMoves, {
+    notes: selected,
+    rewriteFileUrls: !!m.referenceUpdate?.ordinaryFile || !!m.referenceUpdate?.folder || m.referenceUpdate?.updateIncoming === true,
+  });
   verifyDiagramRelocations(config, m.diagrams || [], true);
   const binding = libraryIdentity(db);
   if (!binding || binding.libraryId !== m.libraryId || binding.bindingVersion !== m.bindingVersion)

@@ -18,8 +18,12 @@ import { sha256 } from '../packages/core/knowledge/operations';
 import { reconcileService } from '../packages/core/indexing/reconcile';
 import { extractArchive } from '../apps/server/platform/archive';
 import { create as createTar } from 'tar';
+import { ZipFile } from 'yazl';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { portableDeliveryService } from '../packages/core/portable-delivery/service';
 import { createFixture, loginFixtureOwner } from './support/fixture';
+import { extractDownloadedZip } from './support/portable-zip';
 
 const clean: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -55,7 +59,7 @@ async function fixture() {
     assetService(config, db, notes),
     webPrincipal,
   );
-  function diagram(type: 'whiteboard' | 'mindmap' | 'flowchart', override?: string, name?: string) {
+  function diagram(type: 'whiteboard' | 'mindmap' | 'flowchart', override?: string, name?: string, description = '描述原文\n') {
     const intent = diagramCreationService(config, db, webPrincipal).reserve({
       path: `00-Inbox/${name ?? type}.md`,
       type,
@@ -86,7 +90,7 @@ async function fixture() {
       prepared,
       title: prepared.title,
       source,
-      description: '描述原文\n',
+      description,
     });
     return {
       note: primary.commit({ preparedId: prepared.id, markdown, requestId: randomUUID() }),
@@ -166,6 +170,75 @@ it('exports the local linked Markdown closure with anchors and reference images 
   expect(b.id).not.toBe(a.id);
 });
 
+it('exports the whole folder including empty directories and recursive external file references', async () => {
+  const f = await fixture();
+  const source = '00-Inbox/Project';
+  const knowledge = f.config.knowledgeRoot;
+  await mkdir(join(knowledge, source, 'nested/empty'), { recursive: true });
+  await mkdir(join(knowledge, '40-Resources'));
+  await writeFile(join(knowledge, source, 'nested/raw.png'), 'unreferenced raw bytes');
+  await writeFile(join(knowledge, source, 'extra.bin'), Buffer.from([0, 2, 255]));
+  await writeFile(join(knowledge, source, 'Guide.md'), '# Guide\n\n[资料](../../40-Resources/Extra.md#anchor)\n\n[目录](nested/)\n');
+  await writeFile(join(knowledge, '40-Resources/Extra.md'), '# Extra\n\n[表格](/api/library-files/download?path=40-Resources%2Fsheet.xlsx#Sheet1)\n');
+  await writeFile(join(knowledge, '40-Resources/sheet.xlsx'), 'external file');
+  await writeFile(join(knowledge, '40-Resources/unused.txt'), 'unreferenced outside file');
+  const out = await f.service.create(webPrincipal, {
+    selection: { kind: 'folder', path: source },
+    requestId: randomUUID(),
+  }, { format: 'zip' });
+  expect(out).toMatchObject({ kind: 'archive', fileName: 'Project.zip' });
+  const archive = join(f.root, 'folder.zip'), unpacked = join(f.root, 'unpacked');
+  await writeFile(archive, await deliveryBytes(f, out.id));
+  await mkdir(unpacked);
+  await extractDownloadedZip(archive, unpacked);
+  expect((await stat(join(unpacked, source, 'nested/empty'))).isDirectory()).toBe(true);
+  expect(await readFile(join(unpacked, source, 'nested/raw.png'), 'utf8')).toBe('unreferenced raw bytes');
+  expect(await readFile(join(unpacked, source, 'extra.bin'))).toEqual(Buffer.from([0, 2, 255]));
+  expect(await readFile(join(unpacked, source, 'Guide.md'), 'utf8')).toContain('../../40-Resources/Extra.md#anchor');
+  expect(await readFile(join(unpacked, '40-Resources/Extra.md'), 'utf8')).toContain('(sheet.xlsx#Sheet1)');
+  expect(await readFile(join(unpacked, '40-Resources/sheet.xlsx'), 'utf8')).toBe('external file');
+  await expect(stat(join(unpacked, '40-Resources/unused.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  const target = await fixture();
+  await target.service.importArchive(webPrincipal, {
+    archivePath: archive, folderPath: '00-Inbox/imported', requestId: randomUUID(),
+  });
+  expect((await stat(join(target.config.knowledgeRoot, '00-Inbox/imported', source, 'nested/empty'))).isDirectory()).toBe(true);
+  expect(await readFile(join(target.config.knowledgeRoot, '00-Inbox/imported', source, 'nested/raw.png'), 'utf8'))
+    .toBe('unreferenced raw bytes');
+
+  await writeFile(join(knowledge, source, 'new-file.txt'), 'changed folder');
+  await expect(f.service.download(webPrincipal, out.id)).rejects.toMatchObject({ code: 'PORTABLE_VERSION_CONFLICT' });
+});
+
+it('can export and import a folder containing only empty subdirectories', async () => {
+  const f = await fixture();
+  await mkdir(join(f.config.knowledgeRoot, '00-Inbox/Empty/sub'), { recursive: true });
+  const result = await f.service.create(webPrincipal, {
+    selection: { kind: 'folder', path: '00-Inbox/Empty' }, requestId: randomUUID(),
+  }, { format: 'zip' });
+  const archive = join(f.root, result.fileName);
+  await writeFile(archive, await deliveryBytes(f, result.id));
+  const target = await fixture();
+  await target.service.importArchive(webPrincipal, { archivePath: archive, folderPath: '', requestId: randomUUID() });
+  expect((await stat(join(target.config.knowledgeRoot, '00-Inbox/Empty/sub'))).isDirectory()).toBe(true);
+});
+
+it('rejects duplicate ZIP entries and discards private staging before publishing files', async () => {
+  const f = await fixture();
+  const archive = join(f.root, 'duplicate.zip');
+  const zip = new ZipFile();
+  zip.addBuffer(Buffer.from('# First'), 'notes/a.md');
+  zip.addBuffer(Buffer.from('# Duplicate'), 'notes/a.md');
+  zip.end();
+  await pipeline(zip.outputStream, createWriteStream(archive, { flags: 'wx' }));
+  await expect(f.service.importArchive(webPrincipal, {
+    archivePath: archive, folderPath: '00-Inbox/restored', requestId: randomUUID(),
+  })).rejects.toMatchObject({ code: 'INVALID_PORTABLE_ENTRY' });
+  await expect(stat(join(f.config.knowledgeRoot, '00-Inbox/restored/notes/a.md')))
+    .rejects.toMatchObject({ code: 'ENOENT' });
+  expect(f.db.prepare('SELECT count(*) AS n FROM portable_staging_runs').get()).toEqual({ n: 0 });
+});
+
 it('fails missing, inaccessible and unavailable media dependencies instead of delivering an incomplete package', async () => {
   const f = await fixture(),
     missing = f.create('missing.md', '![broken](_doo-assets/missing.png)');
@@ -203,8 +276,10 @@ it('fails missing, inaccessible and unavailable media dependencies instead of de
 });
 
 it('roundtrips an entire manifest archive into new editable identities for all three primary types', async () => {
-  const f = await fixture(),
-    diagrams = ['whiteboard', 'mindmap', 'flowchart'].map((type) => f.diagram(type as any));
+  const f = await fixture();
+  await writeFile(join(f.config.knowledgeRoot, '00-Inbox/records.zip'), 'original archive');
+  const diagrams = (['whiteboard', 'mindmap', 'flowchart'] as const).map((type) =>
+    f.diagram(type, undefined, undefined, '描述原文\n\n[附件](records.zip)\n'));
   const out = await f.service.create(webPrincipal, {
     selection: { kind: 'multiple', noteIds: diagrams.map((d) => d.note.id) },
     requestId: randomUUID(),
@@ -230,8 +305,10 @@ it('roundtrips an entire manifest archive into new editable identities for all t
       preview: { state: 'ready' },
       capabilities: { canEdit: true },
     });
-    expect(target.notes.getNote(copied.noteId).content).toContain('描述原文\n');
+    expect(target.notes.getNote(copied.noteId).content).toContain('[附件](records.zip)');
   }
+  expect(await readFile(join(target.config.knowledgeRoot, '00-Inbox/imported/00-Inbox/records.zip'), 'utf8'))
+    .toBe('original archive');
 });
 
 it('refuses stale primary PNG/source and rechecks the fixed delivery closure during download', async () => {
@@ -264,11 +341,16 @@ it('protects owner HTTP delivery, streams the actual filename and supports compl
       .statusCode,
   ).toBe(401);
   const headers = await loginFixtureOwner(f);
+  const ordinary = Buffer.from([0, 7, 12, 255]);
+  await writeFile(join(f.knowledgeRoot, '00-Inbox/附件.docx'), ordinary);
+  await writeFile(join(f.knowledgeRoot, '00-Inbox/empty.txt'), Buffer.alloc(0));
+  const fileUrl = '/api/library-files/download?' + new URLSearchParams({ path: '00-Inbox/附件.docx' });
+  const content = '# HTTP\n\n[报告](' + fileUrl + ')\n\n[空文件](empty.txt)\n';
   const created = await f.app.inject({
     method: 'POST',
     url: '/api/notes',
     headers,
-    payload: { folderPath: '00-Inbox', fileName: 'http.md', content: '# HTTP' },
+    payload: { folderPath: '00-Inbox', fileName: 'http.md', content },
   });
   expect(created.statusCode).toBe(201);
   const delivery = await f.app.inject({
@@ -276,19 +358,19 @@ it('protects owner HTTP delivery, streams the actual filename and supports compl
     url: '/api/portable-deliveries',
     headers,
     payload: {
-      selection: { kind: 'multiple', noteIds: [created.json().id] },
+      selection: { kind: 'single', noteId: created.json().id },
       requestId: randomUUID(),
     },
   });
-  expect(delivery.statusCode).toBe(201);
+  expect(delivery.statusCode, delivery.body).toBe(201);
   const bytes = await f.app.inject({ url: delivery.json().downloadUrl, headers });
   expect(bytes.statusCode).toBe(200);
-  expect(bytes.headers['content-type']).toContain('application/gzip');
-  expect(bytes.headers['content-disposition']).toContain('http.tar.gz');
+  expect(bytes.headers['content-type']).toContain('application/zip');
+  expect(bytes.headers['content-disposition']).toContain('http.zip');
   const boundary = 'portable-fixture-' + randomUUID();
   const body = Buffer.concat([
     Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="folderPath"\r\n\r\n00-Inbox/copied\r\n--${boundary}\r\nContent-Disposition: form-data; name="requestId"\r\n\r\n${randomUUID()}\r\n--${boundary}\r\nContent-Disposition: form-data; name="archive"; filename="portable.tar.gz"\r\nContent-Type: application/gzip\r\n\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="folderPath"\r\n\r\n00-Inbox/copied\r\n--${boundary}\r\nContent-Disposition: form-data; name="requestId"\r\n\r\n${randomUUID()}\r\n--${boundary}\r\nContent-Disposition: form-data; name="archive"; filename="portable.zip"\r\nContent-Type: application/zip\r\n\r\n`,
     ),
     bytes.rawPayload,
     Buffer.from(`\r\n--${boundary}--\r\n`),
@@ -299,8 +381,50 @@ it('protects owner HTTP delivery, streams the actual filename and supports compl
     headers: { ...headers, 'content-type': 'multipart/form-data; boundary=' + boundary },
     payload: body,
   });
-  expect(imported.statusCode).toBe(201);
+  expect(imported.statusCode, imported.body).toBe(201);
   expect(imported.json().notes[0].noteId).not.toBe(created.json().id);
+  const copied = join(f.knowledgeRoot, '00-Inbox/copied/00-Inbox');
+  expect(await readFile(join(copied, '附件.docx'))).toEqual(ordinary);
+  expect(await readFile(join(copied, 'empty.txt'))).toHaveLength(0);
+  const rewritten = await readFile(join(copied, 'http.md'), 'utf8');
+  expect(rewritten).toContain('[报告](%E9%99%84%E4%BB%B6.docx)');
+  expect(rewritten).toContain('[空文件](empty.txt)');
+});
+
+it('packs a dependency-free Web document into ZIP while its original download stays Markdown', async () => {
+  const f = await createFixture();
+  clean.push(f.close);
+  const headers = await loginFixtureOwner(f);
+  const content = '# Simple\n';
+  const note = await f.app.inject({
+    method: 'POST', url: '/api/notes', headers,
+    payload: { folderPath: '00-Inbox', fileName: 'simple.md', content },
+  });
+  const { id } = note.json();
+  const bundle = await f.app.inject({
+    method: 'POST', url: '/api/portable-deliveries', headers,
+    payload: { selection: { kind: 'single', noteId: id }, requestId: randomUUID() },
+  });
+  expect(bundle.statusCode, bundle.body).toBe(201);
+  expect(bundle.json()).toMatchObject({ fileName: 'simple.zip', mime: 'application/zip', kind: 'archive' });
+  const file = await f.app.inject({ url: bundle.json().downloadUrl, headers });
+  expect(file.statusCode).toBe(200);
+  const path = join(f.root, 'bundle.zip');
+  await writeFile(path, file.rawPayload);
+  await extractDownloadedZip(path, join(f.root, 'unzipped'));
+  expect(await readFile(join(f.root, 'unzipped/00-Inbox/simple.md'), 'utf8')).toBe(content);
+  const rawUrl = '/api/notes/' + id + '/download';
+  const accepted = await f.app.inject({ url: rawUrl, headers });
+  expect(accepted.statusCode, accepted.body).toBe(202);
+  const operationId = accepted.json().operation.operationId;
+  const snapshotId = await vi.waitFor(async () => {
+    const result = await f.app.inject({ url: '/api/operations/' + operationId, headers });
+    expect(result.json().status).toBe('succeeded');
+    return result.json().snapshotId;
+  });
+  const original = await f.app.inject({ url: rawUrl + '?snapshotId=' + snapshotId, headers });
+  expect(original.headers['content-type']).toContain('text/markdown');
+  expect(original.body).toBe(content);
 });
 
 it('rejects missing native closure targets before requesting any preview', async () => {
@@ -1320,9 +1444,14 @@ it.each(['svg', 'mermaid', 'excalidraw'] as const)(
 it('preserves native relative source base and collects its authorized offline document closure', async () => {
   const f = await fixture(),
     child = f.create('native-child.md', '# Native child');
+  const ordinary = Buffer.from([7, 11, 255]);
+  await writeFile(join(f.config.knowledgeRoot, '00-Inbox/native-data.xlsx'), ordinary);
   const source = JSON.stringify({
     ...emptyWhiteboard(),
-    elements: [{ id: 'link', type: 'rectangle', link: '../native-child.md#anchor' }],
+    elements: [
+      { id: 'link', type: 'rectangle', link: '../native-child.md#anchor' },
+      { id: 'data', type: 'rectangle', link: '../native-data.xlsx' },
+    ],
   });
   const graph = f.diagram('whiteboard', source);
   const delivery = await f.service.create(
@@ -1343,6 +1472,7 @@ it('preserves native relative source base and collects its authorized offline do
   const path = localReference(graph.note.relativePath, doc.primary.source.path)!;
   expect(await readFile(join(out, path), 'utf8')).toBe(source);
   expect(await readFile(join(out, child.relativePath), 'utf8')).toBe('# Native child');
+  expect(await readFile(join(out, '00-Inbox/native-data.xlsx'))).toEqual(ordinary);
 });
 it('returns a fixed read-only source plan for native UUID links and resumes same request with a new matching PNG', async () => {
   const f = await fixture(),

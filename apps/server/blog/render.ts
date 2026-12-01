@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import sanitizeHtml from 'sanitize-html';
+import { loadHtmlSanitizer } from '../../../packages/core/render.js';
 import type { BlogSettings } from '../../../shared/blog-contracts.js';
 import type {
   BlogDesign,
@@ -201,6 +201,7 @@ export function articleListHtml(
 }
 export function aboutHtml(markdown: string): string {
   const parser = new MarkdownIt({ html: false, linkify: true });
+  const sanitizeHtml = loadHtmlSanitizer();
   const body = sanitizeHtml(parser.render(markdown), {
     allowedTags: sanitizeHtml.defaults.allowedTags,
     allowedAttributes: { a: ['href', 'title'] },

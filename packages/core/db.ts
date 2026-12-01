@@ -38,6 +38,7 @@ export function openDatabase(
  CREATE TABLE IF NOT EXISTS revisions(id TEXT PRIMARY KEY,note_id TEXT NOT NULL REFERENCES notes(id),file TEXT NOT NULL,created_at TEXT NOT NULL,modified_at TEXT NOT NULL,document_type TEXT,payload_format TEXT,logical_path TEXT,content_hash TEXT,resources_manifest TEXT,references_manifest TEXT);
  CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,path TEXT UNIQUE NOT NULL);
  CREATE TABLE IF NOT EXISTS folder_trash(id TEXT PRIMARY KEY,path TEXT NOT NULL,state TEXT NOT NULL,notes_json TEXT NOT NULL,identity TEXT NOT NULL,operation_id TEXT NOT NULL,restore_path TEXT,deleted_at INTEGER NOT NULL,diagram_plan TEXT,assets_json TEXT);
+ CREATE TABLE IF NOT EXISTS library_file_trash(id TEXT PRIMARY KEY,path TEXT NOT NULL,trash_path TEXT NOT NULL,deleted_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS maintenance(id INTEGER PRIMARY KEY CHECK(id=1),active INTEGER NOT NULL);
  INSERT OR IGNORE INTO maintenance VALUES(1,0);`);
   const shareColumns = db.prepare('PRAGMA table_info(shares)').all() as { name: string }[];

@@ -389,14 +389,14 @@ test('便携导出下载真实归档，设置页按整包导入并分配新ID', 
   const downloading = page.waitForEvent('download');
   await clickNoteAction(page, '下载完整文档');
   const download = await downloading;
-  expect(download.suggestedFilename()).toMatch(/\.tar\.gz$/);
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
   const buffer = await readFile((await download.path())!);
   await page.goto('/?view=settings&section=library');
   await page.getByRole('button', { name: '导入便携包', exact: true }).click({ timeout: 2000 });
   const dialog = page.getByRole('dialog', { name: '导入便携包', exact: true });
   await dialog
     .getByLabel('便携归档文件', { exact: true })
-    .setInputFiles({ name: download.suggestedFilename(), mimeType: 'application/gzip', buffer });
+    .setInputFiles({ name: download.suggestedFilename(), mimeType: 'application/zip', buffer });
   await dialog
     .getByLabel('导入目录', { exact: true })
     .fill('00-Inbox/portable-' + crypto.randomUUID());

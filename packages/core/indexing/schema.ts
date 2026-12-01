@@ -34,6 +34,11 @@ export function migrateKnowledge(db: AppDatabase) {
  INSERT OR IGNORE INTO knowledge_schema VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
  `),
   ).immediate();
+  db.transaction(() => {
+    const columns = db.pragma('table_info(document_state)') as { name: string }[];
+    if (!columns.some(({ name }) => name === 'document_type'))
+      db.exec("ALTER TABLE document_state ADD COLUMN document_type TEXT NOT NULL DEFAULT 'markdown'");
+  }).immediate();
   const chunkColumns = db.pragma('table_info(chunks)') as { name: string }[];
   for (const column of ['start_byte', 'end_byte'])
     if (!chunkColumns.some((c) => c.name === column))

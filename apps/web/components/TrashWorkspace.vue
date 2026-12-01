@@ -312,10 +312,11 @@ async function restore(ids: string[], openId?: string) {
     return;
   }
   const fileNames: Record<string, string> = {};
-  if (openId && page.value?.items.find((item) => item.id === openId)?.type === 'folder')
+  if (openId && ['folder', 'file'].includes(page.value?.items.find((item) => item.id === openId)?.type || ''))
     openId = undefined;
   for (const id of ids) {
-    const isFolder = page.value?.items.find((item) => item.id === id)?.type === 'folder';
+    const type = page.value?.items.find((item) => item.id === id)?.type;
+    const isFolder = type === 'folder';
     const name = renames.value[id];
     if (name === undefined || name === '') continue;
     if (
@@ -323,13 +324,15 @@ async function restore(ids: string[], openId?: string) {
       /[\x00-\x1f\x7f/\\:]/.test(name) ||
       name.startsWith('.') ||
       name.endsWith(' ') ||
-      (!isFolder && !name.toLowerCase().endsWith('.md')) ||
+      (type === 'file' ? name.toLowerCase().endsWith('.md') : !isFolder && !name.toLowerCase().endsWith('.md')) ||
       (isFolder && name === DOO_ASSETS_DIRECTORY) ||
       name.toLowerCase() === 'agents.md'
     )
       fieldErrors.value[id] = isFolder
         ? '请填写不含路径的文件夹名，最长 180 字节，不能以点开头或空格结尾。'
-        : '请填写不含路径的 .md 文件名，最长 180 字节，不能以点开头或空格结尾。';
+        : type === 'file'
+          ? '请填写不含路径的普通文件名，最长 180 字节。'
+          : '请填写不含路径的 .md 文件名，最长 180 字节，不能以点开头或空格结尾。';
     else fileNames[id] = name;
   }
   if (Object.keys(fieldErrors.value).length) return;
@@ -550,7 +553,7 @@ onBeforeUnmount(() => {
               :disabled="locked || loading || !item.available"
               @click="restore([item.id], item.id)"
             >
-              {{ item.type === 'folder' ? '恢复文件夹' : '恢复并打开' }}</button
+              {{ item.type === 'folder' ? '恢复文件夹' : item.type === 'file' ? '恢复文件' : '恢复并打开' }}</button
             ><button
               class="action"
               :disabled="locked || loading || !item.available"

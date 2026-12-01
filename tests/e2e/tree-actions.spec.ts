@@ -22,6 +22,137 @@ test.beforeEach(async ({ page, context }) => {
   await page.goto('/');
 });
 
+test('downloads a complete folder from its directory menu', async ({ page }) => {
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const root = join(config.knowledgeRoot, '00-Inbox');
+  const folder = join(root, 'folder-export-fixture');
+  const external = join(root, 'folder-export-reference.bin');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(join(folder, 'nested/empty'), { recursive: true });
+  await writeFile(join(folder, 'nested/ordinary.txt'), 'ordinary bytes');
+  await writeFile(join(folder, 'readme.md'), '[资源](../folder-export-reference.bin)');
+  await writeFile(external, 'outside bytes');
+  try {
+    await page.goto('/?folder=00-Inbox%2Ffolder-export-fixture');
+    const sidebar = page.locator('#notebook-navigation');
+    await sidebar.getByRole('button', { name: 'folder-export-fixture 的更多操作', exact: true }).click();
+    const pending = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: '下载完整文件夹', exact: true }).click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe('folder-export-fixture.zip');
+    const { openPromise } = await import('yauzl');
+    const zip = await openPromise((await download.path())!, { lazyEntries: true });
+    const entries: string[] = [];
+    for await (const entry of zip.eachEntry()) entries.push(entry.fileName);
+    expect(entries).toEqual(expect.arrayContaining([
+      '00-Inbox/folder-export-fixture/nested/empty/',
+      '00-Inbox/folder-export-fixture/nested/ordinary.txt',
+      '00-Inbox/folder-export-fixture/readme.md',
+      '00-Inbox/folder-export-reference.bin',
+    ]));
+  } finally {
+    await Promise.all([rm(folder, { recursive: true, force: true }), rm(external, { force: true })]);
+  }
+});
+
+test('renames a folder from the tree and rewrites a reference to a nested file', async ({ page }) => {
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const root = join(config.knowledgeRoot, '00-Inbox');
+  const original = join(root, 'folder-move-fixture');
+  const target = join(root, 'folder-move-renamed');
+  const referrer = join(root, 'FolderReferrer.md');
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(join(original, 'nested'), { recursive: true });
+  await writeFile(join(original, 'nested/attachment.txt'), 'original');
+  await writeFile(referrer, '# Folder referrer\n\n[Attachment](folder-move-fixture/nested/attachment.txt)\n');
+  try {
+    await page.goto('/?folder=00-Inbox%2Ffolder-move-fixture');
+    const sidebar = page.locator('#notebook-navigation');
+    await sidebar.getByRole('button', { name: 'folder-move-fixture 的更多操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '重命名或移动文件夹' });
+    await expect(dialog.getByRole('link', { name: 'Folder referrer', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: '同时更新引用链接' })).toBeChecked();
+    await dialog.getByRole('textbox', { name: '文件夹名' }).fill('folder-move-renamed');
+    await dialog.getByRole('button', { name: '保存位置' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'folder-move-renamed', exact: true })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get('folder')).toBe('00-Inbox/folder-move-renamed');
+    expect(await readFile(join(target, 'nested/attachment.txt'), 'utf8')).toBe('original');
+    expect(await readFile(referrer, 'utf8')).toContain('(folder-move-renamed/nested/attachment.txt)');
+  } finally {
+    await Promise.all([rm(original, { recursive: true, force: true }), rm(target, { recursive: true, force: true }), rm(referrer)]);
+  }
+});
+
+test('chooses a full archive from the tree and shows saved references before moving its attachment', async ({ page }) => {
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const target = join(config.knowledgeRoot, '00-Inbox/引用文件.xlsx');
+  const renamed = join(config.knowledgeRoot, '00-Inbox/renamed-resource.xlsx');
+  const source = join(config.knowledgeRoot, '00-Inbox/引用示例.md');
+  await writeFile(target, 'workbook original');
+  await writeFile(source, '# 引用示例\n\n[表格](引用文件.xlsx)\n');
+  try {
+    await page.goto('/?folder=00-Inbox');
+    await expandFolderPath(page, '00-Inbox');
+    await page.getByRole('button', { name: '引用示例.md 的更多操作', exact: true }).first().click();
+    const menu = page.getByRole('menu', { name: '引用示例.md 的操作' });
+    await expect(menu.getByRole('menuitem', { name: '下载原文件', exact: true })).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await menu.getByRole('menuitem', { name: '下载完整文档', exact: true }).click();
+    expect((await pending).suggestedFilename()).toBe('引用示例.zip');
+    await page.locator('#notebook-navigation').getByRole('button', { name: '引用文件.xlsx 的更多操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '重命名或移动文件' });
+    await expect(dialog.getByRole('link', { name: '引用示例', exact: true })).toBeVisible();
+    await expect(dialog.getByText('00-Inbox/引用示例.md', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: '同时更新引用链接' })).toBeChecked();
+    await dialog.getByRole('textbox', { name: '文件名', exact: true }).fill('renamed-resource.xlsx');
+    await dialog.getByRole('button', { name: '保存位置' }).click();
+    await expect(dialog).toBeHidden();
+    expect(await readFile(renamed, 'utf8')).toBe('workbook original');
+    expect(await readFile(source, 'utf8')).toContain('[表格](renamed-resource.xlsx)');
+  } finally {
+    await Promise.all([rm(target, { force: true }), rm(renamed, { force: true }), rm(source)]);
+  }
+});
+
+test('opens the selected path, remembers expanded folders and pages through ordinary filenames', async ({ page }) => {
+  const folder = '30-Knowledge/个人知识管理/方法';
+  await page.goto('/?folder=' + encodeURIComponent(folder));
+  const sidebar = page.locator('#notebook-navigation');
+  const top = sidebar.getByRole('button', { name: '收起 30-Knowledge', exact: true });
+  const middle = sidebar.getByRole('button', { name: '收起 个人知识管理', exact: true });
+  await expect(middle).toBeVisible();
+  await top.click();
+  await expect(middle).toBeHidden();
+  await sidebar.getByRole('button', { name: '展开 30-Knowledge', exact: true }).click();
+  await expect(middle).toBeVisible();
+  await sidebar.getByRole('button', { name: '展开 方法', exact: true }).click();
+  await page.reload();
+  await expect(sidebar.getByRole('button', { name: '入门指南.md', exact: true })).toBeVisible();
+
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const names = Array.from({ length: 25 }, (_, i) => `local-match-${String(i).padStart(2, '0')}.bin`);
+  await Promise.all(names.map((name) => writeFile(join(config.knowledgeRoot, '00-Inbox', name), name)));
+  try {
+    await sidebar.getByRole('button', { name: '刷新目录', exact: true }).click();
+    await page.route('**/api/search/advanced', (route) => route.fulfill({
+      status: 503, json: { code: 'TOKENIZER_UNAVAILABLE' },
+    }));
+    await sidebar.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill('local-match');
+    const last = sidebar.getByRole('button', { name: /local-match-24\.bin/ });
+    const more = sidebar.getByRole('button', { name: '加载更多搜索结果', exact: true });
+    await expect(more).toBeVisible();
+    await expect(last).toBeHidden();
+    await expect(sidebar.getByText(/内容搜索组件还未准备好/)).toBeVisible();
+    await more.click();
+    await expect(last).toBeVisible();
+  } finally {
+    await Promise.all(names.map((name) => rm(join(config.knowledgeRoot, '00-Inbox', name))));
+  }
+});
+
 test('folder menus create in the clicked folder without changing the open note', async ({
   page,
   context,
@@ -78,23 +209,22 @@ test('folder menus create in the clicked folder without changing the open note',
   await page.getByRole('menuitem', { name: '复制路径', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('00-Inbox/menu-child');
   await childMore.click();
-  await page.getByRole('menuitem', { name: '导入 Markdown', exact: true }).click();
-  await page.getByLabel('选择 Markdown 文件', { exact: true }).setInputFiles({
+  const childMenu = page.getByRole('menu', { name: 'menu-child 的操作' });
+  await expect(childMenu.getByRole('menuitem', { name: '导入 Markdown', exact: true })).toHaveCount(0);
+  const chooser = page.waitForEvent('filechooser');
+  await childMenu.getByRole('menuitem', { name: '上传文件', exact: true }).click();
+  await (await chooser).setFiles({
     name: 'menu-import.md',
     mimeType: 'text/markdown',
     buffer: Buffer.from('# Imported from menu'),
   });
-  await page.getByRole('button', { name: '确认导入', exact: true }).click();
-  await expect(
-    page.getByText('menu-import.md 已导入，进入工作区后可以查看。', { exact: true }),
-  ).toBeVisible();
-  await page.getByRole('dialog').filter({ hasText: '导入 Markdown' }).getByRole('button', { name: '完成', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '已上传 1 个文件' })).toBeVisible();
   const imported = await (await page.request.get('/api/tree')).json();
   expect(
     imported
       .find((entry: any) => entry.path === '00-Inbox')
       .children.find((entry: any) => entry.path === '00-Inbox/menu-child')
-      .children.some((entry: any) => entry.path === '00-Inbox/menu-child/menu-import.md'),
+      .children.some((entry: any) => entry.type === 'note' && entry.path === '00-Inbox/menu-child/menu-import.md'),
   ).toBe(true);
 });
 
@@ -131,7 +261,7 @@ test('note menus preserve drafts and rename or delete the target only after conf
   const more = page.getByRole('button', { name: 'menu-target.md 的更多操作', exact: true });
   await more.click();
   const downloadOther = page.waitForEvent('download');
-  await page.getByRole('menuitem', { name: '下载 Markdown', exact: true }).click();
+  await page.getByRole('menuitem', { name: '下载原文件', exact: true }).click();
   expect((await downloadOther).suggestedFilename()).toBe('menu-target.md');
   expect(page.url()).toBe(originalUrl);
   await expect(page.locator('.cm-content')).toContainText('保留这段草稿');
@@ -169,7 +299,7 @@ test('note menus preserve drafts and rename or delete the target only after conf
 
   await page.getByRole('button', { name: 'menu-renamed.md 的更多操作', exact: true }).click();
   const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('menuitem', { name: '下载 Markdown', exact: true }).click();
+  await page.getByRole('menuitem', { name: '下载原文件', exact: true }).click();
   expect((await downloadEvent).suggestedFilename()).toBe('menu-renamed.md');
   await page.getByRole('button', { name: 'menu-renamed.md 的更多操作', exact: true }).click();
   await page.getByRole('menuitem', { name: '移入回收站', exact: true }).click();

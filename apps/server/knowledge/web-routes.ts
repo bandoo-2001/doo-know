@@ -14,11 +14,12 @@ import { authorizePath } from '../../../packages/core/agent/auth.js';
 import { fail } from '../../../packages/core/knowledge/errors.js';
 import { conflictService } from '../../../packages/core/knowledge/conflicts.js';
 import { assertSharePrincipal, shareIdentity } from '../../../packages/core/share-policy.js';
-import { saveInput } from '../../../packages/core/notes.js';
+import { saveInput, type NoteService } from '../../../packages/core/notes.js';
 import type { PublicShareSource, ShareSaveReply } from '../../../shared/share-contracts.js';
 import { readOrganizationSettings, updateOrganizationSettings } from '../../../packages/core/organization/settings.js';
 import type { publicDiagramProjectionService } from '../../../packages/core/public-diagram-projection.js';
 import { readPublicProjection } from '../../../packages/core/public-projection-read.js';
+import { workspaceExclusive } from '../../../packages/core/workspace/gate.js';
 export async function registerWebKnowledgeRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -27,19 +28,27 @@ export async function registerWebKnowledgeRoutes(
   shares: ReturnType<typeof shareService>,
   verifySession: (req: FastifyRequest) => Promise<boolean>,
   publicProjection: ReturnType<typeof publicDiagramProjectionService>,
+  notes: NoteService,
 ) {
   const conflicts = conflictService(config, db);
   await registerOrganizationOperationRoutes(app,()=>knowledge.organization);
   app.post<{ Params: { id: string } }>('/api/notes/:id/move', async (req) => {
     const b = req.body as any;
-    return knowledge.core.move(
+    const updateIncoming = typeof b?.updateReferences === 'boolean' ? b.updateReferences : undefined;
+    const move = () => knowledge.core.move(
       webPrincipal,
       req.params.id,
       b?.folderPath,
       b?.fileName,
       b?.expectedModifiedAt,
       b?.requestId,
+      updateIncoming,
     );
+    return updateIncoming === undefined ? move() :
+      workspaceExclusive(db, { kind: 'document.move', waitMs: 1000 }, async () => {
+        if (updateIncoming) notes.scan();
+        return move();
+      });
   });
   app.get('/api/maintenance/conflicts', async () => conflicts.list());
   app.get('/api/maintenance/organization-settings', async () => readOrganizationSettings(db));

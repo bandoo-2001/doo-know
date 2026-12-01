@@ -23,6 +23,7 @@ export function journalDocumentMove(
     expectedModifiedAt: string;
     requestId: string;
     hash: string;
+    updateIncoming?: boolean;
   },
 ) {
   // Legacy callers already authorize a single move through write scope. This
@@ -35,6 +36,7 @@ export function journalDocumentMove(
     folderPath: input.folderPath,
     fileName: input.fileName,
     expectedModifiedAt: input.expectedModifiedAt,
+    ...(input.updateIncoming !== undefined ? { updateIncoming: input.updateIncoming } : {}),
   });
   if (!outer.fresh && outer.operation.status === 'succeeded')
     return existingResult(outer.operation);
@@ -73,6 +75,7 @@ export function journalDocumentMove(
           ],
         },
         inner.operation.id,
+        { updateIncoming: input.updateIncoming },
       );
       revalidateManifest(config, db, p, manifest);
       stageOrganization(config, db, manifest);

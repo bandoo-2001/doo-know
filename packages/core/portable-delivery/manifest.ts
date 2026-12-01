@@ -1,4 +1,5 @@
-import { isKnowledgeDataPath } from '../../../shared/storage-paths.js';
+import { isDooAssetPath, isKnowledgeDataPath } from '../../../shared/storage-paths.js';
+import { isDocument } from '../../../shared/whiteboard.js';
 import { assetByteLimit } from '../../../shared/media.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, constants, openSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { z } from 'zod';
 import { portableResourceLimits as limits } from '../../../shared/portable-resource-limits.js';
 import { validName } from '../files.js';
 import { fail } from '../knowledge/errors.js';
+import { isNoteAsset } from '../assets.js';
 
 export const manifestName = 'dooknow-portable.json';
 const file = z
@@ -16,14 +18,16 @@ const file = z
     kind: z.enum(['document', 'asset']),
     sizeBytes: z.number().int().nonnegative(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    opaque: z.literal(true).optional(),
   })
   .strict();
 export const manifestSchema = z
   .object({
     format: z.literal('dooknow-portable'),
     version: z.literal(1),
-    files: z.array(file).min(1).max(limits.files),
-    selected: z.array(z.string()).min(1).max(limits.documents),
+    files: z.array(file).max(limits.files),
+    selected: z.array(z.string()).max(limits.documents),
+    directories: z.array(z.string()).min(1).max(limits.files).optional(),
   })
   .strict();
 export type PortableManifest = z.infer<typeof manifestSchema>;
@@ -51,7 +55,9 @@ export function validateManifest(value: unknown): PortableManifest {
     if (
       file.path === manifestName ||
       seen.has(key) ||
-      file.sizeBytes > (file.kind === 'document' ? 20 * 1024 ** 2 : assetByteLimit(file.path))
+      (file.opaque && (file.kind !== 'asset' || isDocument(file.path) || isDooAssetPath(file.path))) ||
+      file.sizeBytes > (file.kind === 'document' ? 20 * 1024 ** 2
+        : isNoteAsset(file.path) && !file.opaque ? assetByteLimit(file.path) : limits.ordinaryFileBytes)
     )
       fail(400, 'INVALID_PORTABLE_MANIFEST');
     seen.add(key);
@@ -60,6 +66,16 @@ export function validateManifest(value: unknown): PortableManifest {
     if (bytes > limits.packageBytes || documents > limits.documents)
       fail(413, 'PORTABLE_BUDGET_EXCEEDED');
   }
+  if (!parsed.data.directories && (!parsed.data.files.length || !parsed.data.selected.length))
+    fail(400, 'INVALID_PORTABLE_MANIFEST');
+  for (const path of parsed.data.directories ?? []) {
+    portablePath(path);
+    const key = path.normalize('NFC').toLowerCase();
+    if (key === manifestName || seen.has(key) || isDooAssetPath(path))
+      fail(400, 'INVALID_PORTABLE_MANIFEST');
+    seen.add(key);
+  }
+  if (seen.size > limits.files) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
   for (const path of parsed.data.selected)
     if (!parsed.data.files.some((file) => file.kind === 'document' && file.path === path))
       fail(400, 'INVALID_PORTABLE_MANIFEST');

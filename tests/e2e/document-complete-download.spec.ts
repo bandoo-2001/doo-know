@@ -4,7 +4,7 @@ import { join, posix } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import { test, expect } from '../support/browser-test';
 import { clickNoteAction } from '../support/note-actions';
-import { extractArchive } from '../../apps/server/platform/archive';
+import { extractDownloadedZip } from '../support/portable-zip';
 
 test('完整下载保存当前编辑内容并打包实际引用的附件', async ({ page, context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
@@ -50,13 +50,13 @@ test('完整下载保存当前编辑内容并打包实际引用的附件', async
   const downloading = page.waitForEvent('download');
   await clickNoteAction(page, '下载完整文档');
   const download = await downloading;
-  expect(download.suggestedFilename()).toMatch(/\.tar\.gz$/);
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toContain(
     '下载时需要保存的最新段落。',
   );
   const directory = await mkdtemp(join(tmpdir(), 'doo-complete-download-'));
   try {
-    await extractArchive((await download.path())!, directory);
+    await extractDownloadedZip((await download.path())!, directory);
     const manifest = JSON.parse(await readFile(join(directory, 'dooknow-portable.json'), 'utf8'));
     const document = manifest.files.find((entry: any) => entry.kind === 'document');
     const markdown = await readFile(join(directory, document.path), 'utf8');

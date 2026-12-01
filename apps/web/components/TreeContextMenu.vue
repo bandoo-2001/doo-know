@@ -6,12 +6,13 @@ export type TreeAction =
   | 'new-flowchart'
   | 'new-note'
   | 'new-folder'
-  | 'import'
-  | 'upload'
+  | 'upload-files'
+  | 'upload-folder'
   | 'copy'
   | 'duplicate'
   | 'move'
   | 'download'
+  | 'download-complete'
   | 'favorite'
   | 'delete';
 </script>
@@ -43,25 +44,32 @@ const items = computed<{ key: TreeAction; label: string }[]>(() => [
         { key: 'new-mindmap' as const, label: '新建脑图' },
         { key: 'new-flowchart' as const, label: '新建流程图' },
         { key: 'new-folder' as const, label: '新建子文件夹' },
-        { key: 'upload' as const, label: '上传文件' },
-        { key: 'import' as const, label: '导入 Markdown' },
+        ...(!['90-Archive', '99-System'].includes(entry.value.path) && !entry.value.path.startsWith('99-System/')
+          ? [{ key: 'move' as const, label: '重命名或移动' }] : []),
+        { key: 'upload-files' as const, label: '上传文件' },
+        { key: 'upload-folder' as const, label: '上传文件夹' },
+        { key: 'download-complete' as const, label: '下载完整文件夹' },
       ]
-    : entry.value?.type === 'office' ? [{ key: 'download' as const, label: '下载原件' }] : [
-        {
-          key: 'favorite' as const,
-          label: props.favoriteIds?.includes(entry.value?.id || '') ? '取消收藏' : '收藏',
-        },
-        { key: 'move' as const, label: '重命名或移动' },
-        { key: 'duplicate' as const, label: '创建副本' },
-        {
-          key: 'download' as const,
-          label: /\.excalidraw$/i.test(entry.value?.path || '')
-            ? '下载白板原文件'
-            : '下载 Markdown',
-        },
-      ]),
+    : entry.value?.type === 'note'
+      ? [
+          {
+            key: 'favorite' as const,
+            label: props.favoriteIds?.includes(entry.value?.id || '') ? '取消收藏' : '收藏',
+          },
+          { key: 'move' as const, label: '重命名或移动' },
+          { key: 'duplicate' as const, label: '创建副本' },
+        ]
+      : (entry.value?.type === 'file' || (entry.value?.type === 'office' && !!entry.value.relativePath))
+        ? [{ key: 'move' as const, label: '重命名或移动' }]
+        : []),
+  ...(entry.value?.type === 'note'
+    ? [{ key: 'download-complete' as const, label: '下载完整文档' }]
+    : []),
+  ...(entry.value && entry.value.type !== 'folder'
+    ? [{ key: 'download' as const, label: '下载原文件' }]
+    : []),
   { key: 'copy', label: '复制路径' },
-  ...(entry.value?.type === 'note' ||
+  ...(entry.value?.type === 'note' || (entry.value?.type === 'file' || (entry.value?.type === 'office' && !!entry.value.relativePath)) ||
   (entry.value?.type === 'folder' &&
     !['90-Archive', '99-System'].includes(entry.value.path) &&
     !entry.value.path.startsWith('99-System/'))

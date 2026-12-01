@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
 import { features } from '../features';
 import { gitStatus } from '../git/status';
 import { gitDecoration } from '../git/decoration';
-const props = defineProps<{ entries: TreeEntry[]; selected: string; depth?: number; menuPath?: string }>();
+const props = defineProps<{ entries: TreeEntry[]; selected: string; expanded: ReadonlySet<string>; depth?: number; menuPath?: string }>();
 const decorations = computed(() => {
   const changes = features.value.git?.state === 'enabled' ? gitStatus.value?.changes || [] : [];
   return new Map(changes.length ? props.entries.map((entry) => [entry.path, gitDecoration(changes, entry.path)]) : []);
@@ -13,16 +13,8 @@ const decorations = computed(() => {
 const emit = defineEmits<{
   select: [entry: TreeEntry];
   menu: [entry: TreeEntry, event: MouseEvent | KeyboardEvent];
+  toggle: [path: string];
 }>();
-const expanded = ref(new Set<string>());
-watch(() => props.selected, path => {
-  for (const entry of props.entries) {
-    if (entry.type === 'folder' && path.startsWith(entry.path + '/')) expanded.value.add(entry.path);
-  }
-}, { immediate: true });
-function toggle(p: string) {
-  expanded.value.has(p) ? expanded.value.delete(p) : expanded.value.add(p);
-}
 function menuKey(entry: TreeEntry, event: KeyboardEvent) {
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
     event.preventDefault();
@@ -44,7 +36,7 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
           class="tree-toggle"
           :aria-label="`${expanded.has(entry.path) ? '收起' : '展开'} ${entry.name}`"
           :aria-expanded="expanded.has(entry.path)"
-          @click="toggle(entry.path)"
+          @click="emit('toggle', entry.path)"
         >
           <Icon name="chevron" :size="14" :class="{ expanded: expanded.has(entry.path) }" /></button
         ><span v-else class="tree-spacer"></span
@@ -77,10 +69,12 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
         v-if="entry.children?.length && expanded.has(entry.path)"
         :entries="entry.children"
         :selected="selected"
+        :expanded="expanded"
         :depth="(depth || 0) + 1"
         :menu-path="menuPath"
         @select="emit('select', $event)"
         @menu="(entry, event) => emit('menu', entry, event)"
+        @toggle="emit('toggle', $event)"
       />
     </li>
   </ul>

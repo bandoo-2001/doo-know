@@ -14,6 +14,7 @@ export type OrganizationAction =
       toDirectoryId: string | null;
       name: string;
       expectedSubtreeRevision: string;
+      updateReferences?: boolean;
     };
 export type OrganizationContext = {
   libraryId: string;

@@ -11,7 +11,7 @@ import {
   diagramRendererVersions,
 } from '../../shared/diagram-primary';
 import { parseDiagramDocument } from '../../shared/diagram-document';
-import { extractArchive } from '../../apps/server/platform/archive';
+import { extractDownloadedZip } from '../support/portable-zip';
 import { exportOwnerWhiteboardPng } from '../support/owner-whiteboard-png';
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 test.setTimeout(120000);
@@ -136,12 +136,12 @@ test('owner resumes a persisted native portable preview, reads it offline withou
   const download = await pending,
     artifacts = resolve('.local/markdown-diagrams/portable-native-desktop');
   await mkdir(artifacts, { recursive: true });
-  const archive = join(artifacts, 'native-export.tar.gz');
+  const archive = join(artifacts, 'native-export.zip');
   await download.saveAs(archive);
   const temporary = await mkdtemp(join(tmpdir(), 'portable-native-offline-')),
     directory = join(temporary, 'standalone');
   await mkdir(directory);
-  await extractArchive(archive, directory);
+  await extractDownloadedZip(archive, directory);
   let server: ReturnType<typeof createServer> | undefined,
     offlineContext: Awaited<ReturnType<typeof browser.newContext>> | undefined;
   try {

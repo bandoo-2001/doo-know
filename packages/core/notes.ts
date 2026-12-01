@@ -164,7 +164,7 @@ export function noteService(config: AppConfig, db: AppDatabase) {
   function getNote(id: string): NoteDocument {
     return getNoteSnapshot(id).note;
   }
-  function modificationTime(path: string, kind: 'note' | 'folder') {
+  function modificationTime(path: string, kind: 'note' | 'folder' | 'asset') {
     try {
       return statSync(safePath(config.knowledgeRoot, path, kind)).mtime.toISOString();
     } catch {
@@ -210,6 +210,8 @@ export function noteService(config: AppConfig, db: AppDatabase) {
         ...(ownerId ? { favorite: favorites.has(n.id) } : {}),
       });
     }
+    for (const path of files.otherFiles)
+      all.push({ path, name: basename(path), type: 'file', updatedAt: modificationTime(path, 'asset') });
     if (includeOffice) {
       for (const doc of listOfficeDocuments(config.knowledgeRoot, files.office)) {
         // Legacy originals appear at the root, retaining their current ID, bytes and download URL.

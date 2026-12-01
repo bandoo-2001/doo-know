@@ -7,7 +7,7 @@ export function searchNeedle(query: string) {
     text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text
   ).toLowerCase();
 }
-export function filenameMatchRank(path: string, query: string, kind: 'note' | 'folder' = 'note') {
+export function filenameMatchRank(path: string, query: string, kind: 'note' | 'folder' | 'file' = 'note') {
   const needle = searchNeedle(query),
     value = path.toLowerCase();
   if (!needle || !value.includes(needle)) return undefined;

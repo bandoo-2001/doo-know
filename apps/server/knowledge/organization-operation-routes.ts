@@ -2,6 +2,7 @@ import { fail } from '../../../packages/core/knowledge/errors.js';
 import type { FastifyInstance } from 'fastify';
 import type { organizationService } from '../../../packages/core/organization/service.js';
 import { webPrincipal } from '../../../packages/core/knowledge/core.js';
+import { text } from '../../../packages/core/errors.js';
 const owner = { ...webPrincipal, scopes: [...webPrincipal.scopes, 'knowledge:organize'] };
 /** Use the running service so operations continue across browser refreshes. */
 function pageInput(value: unknown) {
@@ -26,6 +27,9 @@ export async function registerOrganizationOperationRoutes(
   app.get('/api/organization/context', async () => service().context(owner));
   app.get('/api/organization/directories', async (req) =>
     service().list(owner, pageInput(req.query)),
+  );
+  app.get<{ Querystring: { path?: string; parent?: string } }>('/api/organization/directory-move-context', async (req) =>
+    service().directoryMoveContext(owner, text(req.query.path, '目录', 2001), text(req.query.parent, '目标目录', 2001)),
   );
   app.post('/api/organization/operations', async (req) => service().submit(owner, req.body as any));
   app.get('/api/organization/operations', async (req) =>
