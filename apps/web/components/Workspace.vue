@@ -3,7 +3,6 @@ import { attachmentAccept } from '../../../shared/media';
 import { restoreHistory } from '../diagrams/history-restore';
 import NoteCopyDialog from './NoteCopyDialog.vue';
 import MoveReferenceReview from './MoveReferenceReview.vue';
-import { completeOrganizationOperation, withOperationPreviews } from '../diagrams/operation-previews';
 import type { DirectoryInfo, OrganizeInput, OrganizationReply } from '../../../shared/organization-contracts';
 import '../whiteboards/whiteboards.css';
 import { createPrimaryDocument, pendingCreation, cancelCreation, type PendingCreation } from '../diagrams/primary-creation';
@@ -529,6 +528,7 @@ async function applyLibraryFileAction() {
   const moving = target.kind === 'move';
   const movingFolder = moving && target.entry.type === 'folder';
   try {
+    const { completeOrganizationOperation, withOperationPreviews } = await import('../diagrams/operation-previews');
     if (movingFolder) {
       const from = target.entry.path;
       if (!pendingFolderMove) {
