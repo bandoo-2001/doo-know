@@ -2,6 +2,7 @@ import { whiteboardReference, whiteboardId } from '../../../shared/whiteboard.js
 import { posix } from 'node:path';
 import { markdown } from '../render.js';
 import { frontmatterRange } from '../../../shared/frontmatter-range.js';
+import { markdownDestinationSpans } from '../../../shared/markdown-destinations.js';
 import { fail } from '../knowledge/errors.js';
 
 type Move = { from: string; to: string };
@@ -55,13 +56,28 @@ export function rewriteLibraryReferences(
   moves: Move[],
   whiteboard = false,
   observeNativeLink?: (url: string) => void,
+  origin?: string,
 ): { content: string; changed: boolean } {
   // Every editable Markdown destination needs a link, HTML or fence delimiter.
   // Callers still read and validate the whole file before reaching this parser.
-  if (!whiteboard && !/[<\[`~]/.test(content)) return { content, changed: false };
+  if (!whiteboard && !/[<\[`~]/.test(content) && !(origin && content.includes('/api/library-files/')))
+    return { content, changed: false };
   const ordered = [...moves].sort((a, b) => b.from.length - a.from.length);
   const edits: Edit[] = [];
   const rewrite = (url: string, wiki = false) => {
+    if (origin && !wiki && /^(?:\/api\/library-files\/|https?:\/\/)/i.test(url)) {
+      try {
+        const link = new URL(whiteboard ? url : unescapeUrl(url).value, origin);
+        if (link.origin === new URL(origin).origin && /^\/api\/library-files\/(download|pdf)$/.test(link.pathname)) {
+          const path = link.searchParams.get('path');
+          const move = path && ordered.find((item) => path === item.from || path.startsWith(item.from + '/'));
+          if (path && move && move.to !== move.from) {
+            link.searchParams.set('path', move.to + path.slice(move.from.length));
+            return url.startsWith('/') ? link.pathname + link.search + link.hash : link.href;
+          }
+        }
+      } catch {}
+    }
     if (!url || url.startsWith('#') || url.startsWith('/') || /^[a-z][a-z\d+.-]*:/i.test(url))
       return url;
     const parsed = wiki || whiteboard ? { value: url, offsets: undefined } : unescapeUrl(url);
@@ -91,6 +107,7 @@ export function rewriteLibraryReferences(
     let relative = posix.relative(posix.dirname(targetPath), next);
     if (next === old && posix.dirname(sourcePath) === posix.dirname(targetPath)) return url;
     if (!relative) fail(409, 'UNSUPPORTED_REFERENCE');
+    if (relative === decoded) return url;
     if (omittedExtension && relative.endsWith('.md')) relative = relative.slice(0, -3);
     return (wiki ? relative : encodePath(relative)) + suffix;
   };
@@ -315,6 +332,9 @@ export function rewriteLibraryReferences(
       if (covered.has(url)) continue;
       if (rewrite(url) !== url) fail(409, 'UNSUPPORTED_REFERENCE');
     }
+    if (origin)
+      for (const span of markdownDestinationSpans(content))
+        if (span.html && !excluded[span.start]) add(span.start, span.end, false, true);
   }
   let output = content;
   let nextStart = content.length;

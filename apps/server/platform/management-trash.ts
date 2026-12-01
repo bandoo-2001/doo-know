@@ -69,6 +69,18 @@ export function purgeTrashFile(
   expected: { name: string; fingerprint: string },
 ) {
   workspacePermit(db);
+  if (id.startsWith('file-')) {
+    const row = db.prepare('SELECT trash_path FROM library_file_trash WHERE id=?').get(id) as
+      { trash_path: string } | undefined;
+    if (!row || row.trash_path !== expected.name) fail(409, 'TRASH_CHANGED');
+    return trashFile(root, id, row.trash_path, (file, fingerprint, _size, parent) => {
+      if (fingerprint !== expected.fingerprint) fail(409, 'TRASH_CHANGED');
+      unlinkSync(file);
+      fsyncSync(parent);
+      db.prepare('DELETE FROM library_file_trash WHERE id=?').run(id);
+      return { id, ok: true };
+    });
+  }
   const row = db.prepare('SELECT active,trash_path FROM notes WHERE id=?').get(id) as
     | { active: number; trash_path: string | null }
     | undefined;

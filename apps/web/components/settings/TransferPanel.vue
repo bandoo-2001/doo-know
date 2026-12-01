@@ -453,7 +453,7 @@ const ImportContainer = defineComponent({
           ><input
             id="portable-archive-file"
             type="file"
-            accept=".tar.gz,.tgz,application/gzip"
+            accept=".zip,.tar.gz,.tgz,application/zip,application/gzip"
             :disabled="
               archiveBusy ||
               !!archiveResult ||
@@ -461,6 +461,7 @@ const ImportContainer = defineComponent({
             "
             @change="selectArchive"
           />
+          <p class="settings-muted">支持 ZIP 和旧版 .tar.gz 便携包。</p>
         </div>
         <div class="settings-field">
           <label for="portable-archive-folder">导入目录</label

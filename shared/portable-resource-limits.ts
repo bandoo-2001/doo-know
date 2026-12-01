@@ -9,6 +9,7 @@ export const portableResourceLimits = Object.freeze({
   pngBytes: 10 * 1024 * 1024,
   whiteboardBytes: MAX_WHITEBOARD_BYTES,
   attachmentBytes: 10 * 1024 * 1024,
+  ordinaryFileBytes: 100 * 1024 * 1024,
   stagedBytes: 512 * 1024 * 1024,
   resourceTimeoutMs: 30_000,
   redirects: 3,

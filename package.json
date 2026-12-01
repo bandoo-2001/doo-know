@@ -64,6 +64,8 @@
     "tar": "7.5.22",
     "web-push": "3.6.7",
     "yaml": "2.9.1",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -103,6 +105,8 @@
     "@types/sanitize-html": "^2.16.2",
     "@types/semver": "7.8.0",
     "@types/web-push": "3.6.4",
+    "@types/yauzl": "3.4.0",
+    "@types/yazl": "3.3.1",
     "@vitejs/plugin-vue": "^6.0.10",
     "@vueuse/core": "15.0.0",
     "@zumer/snapdom": "3.7.0",

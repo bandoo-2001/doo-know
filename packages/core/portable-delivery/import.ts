@@ -20,7 +20,8 @@ import { primaryRenderDescriptor } from '../../../shared/diagram-primary.js';
 import { serializeDiagramRenderInput } from '../../../shared/diagram-document-binding.js';
 import type { AppDatabase } from '../db.js';
 import type { NoteService } from '../notes.js';
-import { assetService } from '../assets.js';
+import { assetService, isNoteAsset } from '../assets.js';
+import { inspectOrdinaryPortableFile } from './ordinary-file.js';
 import { authorizePath, requireScope, canAccessPath } from '../agent/auth.js';
 import { safePath } from '../files.js';
 import { localReference } from '../render.js';
@@ -44,8 +45,10 @@ function ensureDirectory(config: AppConfig, path: string) {
   let current = '';
   for (const part of path.split('/').filter(Boolean)) {
     current = current ? current + '/' + part : part;
-    if (existsSync(join(config.knowledgeRoot, current)))
-      safePath(config.knowledgeRoot, current, 'folder');
+    if (existsSync(join(config.knowledgeRoot, current))) {
+      const directory = safePath(config.knowledgeRoot, current, 'folder');
+      if (!lstatSync(directory).isDirectory()) fail(409, 'PORTABLE_IMPORT_COLLISION');
+    }
     else mkdirSync(join(config.knowledgeRoot, current), { mode: 0o700 });
   }
 }
@@ -86,7 +89,8 @@ export async function importPortableDirectory(
     fail(400, 'INVALID_PORTABLE_MANIFEST');
   }
   const manifest = validateManifest(raw),
-    fileMap = new Map(manifest.files.map((file) => [file.path, file]));
+    fileMap = new Map(manifest.files.map((file) => [file.path, file])),
+    directoryPaths = new Set(manifest.directories);
   if (
     listed.length !== manifest.files.length + 1 ||
     listed.some((path) => path !== manifestName && !fileMap.has(path))
@@ -129,9 +133,11 @@ export async function importPortableDirectory(
   const mapping = new Map(
       manifest.files.map((file) => [file.path, posix.join(input.folderPath, file.path)]),
     ),
-    validatedAssets = options.snapshot
-      ? { inspect: options.snapshot.inspect, open: openAsset }
-      : assetService({ ...config, knowledgeRoot: input.directoryPath }, db, notes);
+    sourceAssets = assetService({ ...config, knowledgeRoot: input.directoryPath }, db, notes);
+  const inspectSource = (path: string, opaque?: boolean) => options.snapshot
+    ? options.snapshot.inspect(path, opaque)
+    : !opaque && isNoteAsset(path) ? sourceAssets.inspect(path)
+      : inspectOrdinaryPortableFile(path, safePath(input.directoryPath, path, 'asset'));
   const documents = new Set<string>(),
     embeddedGroups = new Map<string, ReturnType<typeof boundDiagramSources>>();
   // A mutation can have committed just before progress persistence was interrupted.
@@ -160,7 +166,7 @@ export async function importPortableDirectory(
     for (const link of nativeLinks(source)) {
       if (!link || link.startsWith('#')) continue;
       const local = localReference(sourcePath, link);
-      if (local && !fileMap.has(local))
+      if (local && !fileMap.has(local) && !directoryPaths.has(local.replace(/\/$/, '')))
         fail(400, 'PORTABLE_DEPENDENCY_UNAVAILABLE', '原生场景引用不在固定整包清单内', false, {
           diagnostics: [{ document: sourcePath, resource: link }],
         });
@@ -180,8 +186,8 @@ export async function importPortableDirectory(
     )
       fail(409, 'PORTABLE_IMPORT_COLLISION');
     if (file.kind === 'asset') {
-      validatedAssets.inspect(file.path);
-      if (/\.excalidraw$/i.test(file.path))
+      inspectSource(file.path, file.opaque);
+      if (!file.opaque && /\.excalidraw$/i.test(file.path))
         checkIncomingNative(await readFile(sourceFile(file.path), 'utf8'), file.path);
       continue;
     }
@@ -211,7 +217,7 @@ export async function importPortableDirectory(
         if (!ref.image && externalNavigation(ref.url, config.origin)) continue;
         fail(422, 'PORTABLE_RESOURCE_UNSUPPORTED');
       }
-      if (!fileMap.has(local))
+      if (!fileMap.has(local) && (ref.image || !directoryPaths.has(local.replace(/\/$/, ''))))
         fail(400, 'PORTABLE_DEPENDENCY_UNAVAILABLE', undefined, false, {
           diagnostics: [{ document: file.path, resource: ref.url }],
         });
@@ -286,6 +292,25 @@ export async function importPortableDirectory(
       .run(JSON.stringify(result), id);
   const assets = assetService(config, db, notes),
     core = mutationCore(config, db);
+  const inspectTarget = (path: string, opaque?: boolean) => !opaque && isNoteAsset(path) ? assets.inspect(path)
+    : inspectOrdinaryPortableFile(path, safePath(config.knowledgeRoot, path, 'asset'));
+  if (manifest.directories?.length) {
+    const directories = manifest.directories.map((path) => posix.join(input.folderPath, path));
+    for (const path of directories) {
+      refresh();
+      if (!canAccessPath(p, path)) fail(403, 'FORBIDDEN');
+      if (existsSync(join(config.knowledgeRoot, path)) &&
+          !lstatSync(safePath(config.knowledgeRoot, path, 'folder')).isDirectory())
+        fail(409, 'PORTABLE_IMPORT_COLLISION');
+    }
+    workspaceWriteSync(db, { kind: 'portable.import-directories' }, () => {
+      refresh();
+      for (const path of directories) {
+        if (!canAccessPath(p, path)) fail(403, 'FORBIDDEN');
+        ensureDirectory(config, path);
+      }
+    });
+  }
   for (const file of manifest.files.filter((file) => file.kind === 'asset')) {
     refresh();
     const target = mapping.get(file.path)!;
@@ -295,9 +320,9 @@ export async function importPortableDirectory(
       ensureDirectory(config, posix.dirname(target));
     });
     if (options.snapshot) {
-      const descriptor = validatedAssets.inspect(file.path),
+      const descriptor = inspectSource(file.path, file.opaque),
         existing = existsSync(join(config.knowledgeRoot, target))
-          ? assets.inspect(target)
+          ? inspectTarget(target, file.opaque)
           : undefined;
       if (existing && (await hashFile(existing.absolutePath)) !== file.sha256)
         fail(409, 'PORTABLE_IMPORT_COLLISION');
@@ -313,16 +338,16 @@ export async function importPortableDirectory(
           descriptor.stamp,
           !!existing,
         );
-        assets.register(target);
+        if (!file.opaque && isNoteAsset(target)) assets.register(target);
       });
       continue;
     }
-    const descriptor = validatedAssets.inspect(file.path),
+    const descriptor = inspectSource(file.path, file.opaque),
       temporary = join(config.knowledgeRoot, posix.dirname(target), '.portable-' + randomUUID());
     const reservation = await portableStaging(config, db, descriptor.sizeBytes);
     try {
       await pipeline(
-        validatedAssets.open(descriptor, {
+        openAsset(descriptor, {
           check: () => {
             refresh();
             if (!canAccessPath(p, target)) fail(403, 'FORBIDDEN');
@@ -332,7 +357,7 @@ export async function importPortableDirectory(
       );
       if ((await hashFile(temporary)) !== file.sha256) fail(409, 'PORTABLE_DIGEST_MISMATCH');
       const existing = existsSync(join(config.knowledgeRoot, target))
-        ? assets.inspect(target)
+        ? inspectTarget(target, file.opaque)
         : undefined;
       if (existing && (await hashFile(existing.absolutePath)) !== file.sha256)
         fail(409, 'PORTABLE_IMPORT_COLLISION');
@@ -353,7 +378,7 @@ export async function importPortableDirectory(
             throw error;
           }
         }
-        assets.register(target);
+        if (!file.opaque && isNoteAsset(target)) assets.register(target);
       });
     } finally {
       try {
@@ -502,7 +527,7 @@ export async function importPortableArchive(
       before = assetStamp(input.archivePath);
     if ((await stat(input.archivePath)).size > limits.packageBytes)
       fail(413, 'PORTABLE_BUDGET_EXCEEDED');
-    await extractPortableStream(createReadStream(input.archivePath), snapshot, stage.resize, check);
+    await extractPortableStream(createReadStream(input.archivePath), snapshot, stage.resize, check, input.archivePath);
     if (assetStamp(input.archivePath) !== before) fail(409, 'PORTABLE_VERSION_CONFLICT');
     return await importPortableDirectory(
       config,

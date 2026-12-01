@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import sanitizeHtml from 'sanitize-html';
+import { loadHtmlSanitizer } from '../render.js';
 import { renderToString } from 'katex';
 import { extname } from 'node:path';
 import type { AppConfig, NoteDocument } from '../../../shared/contracts.js';
@@ -328,7 +328,7 @@ export function capturePublication(
         if (token.type === 'footnote_ref') return '[' + (Number(token.meta?.id) + 1) + ']';
         if (token.type === 'math_inline')
           return md.utils.unescapeAll(
-            sanitizeHtml(md.renderer.renderInline([token], md.options, {}), {
+            loadHtmlSanitizer()(md.renderer.renderInline([token], md.options, {}), {
               allowedTags: [],
               allowedAttributes: {},
               nonTextTags: ['script', 'style', 'textarea', 'option', 'annotation'],
@@ -381,6 +381,7 @@ export function sanitizePublicationHtml(
   input: string,
   options: { resourceUrls?: ReadonlySet<string>; origin?: string } = {},
 ) {
+  const sanitizeHtml = loadHtmlSanitizer();
   return sanitizeHtml(input, {
     transformTags: options.resourceUrls
       ? {

@@ -7,7 +7,7 @@ import { assertRoot } from '../indexing/reconcile.js';
 import { mediaMime } from '../../../shared/media.js';
 import { stageRemoteResource, stageDataResource, resourceDiagnostic, type RemoteDependencies } from './remote.js';
 import type { AssetDescriptor } from '../assets.js';
-import { createReadStream, readFileSync, writeFileSync, mkdirSync, lstatSync, constants, openSync, fstatSync, closeSync } from 'node:fs';
+import { createReadStream, readFileSync, writeFileSync, mkdirSync, lstatSync, readdirSync, constants, openSync, fstatSync, closeSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, posix, extname } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -19,25 +19,29 @@ import type { Principal } from '../../../shared/knowledge-contracts.js';
 import type { PortableDelivery, PortableDeliveryRequest } from '../../../shared/portable-delivery-contracts.js';
 import { portableResourceLimits as limits } from '../../../shared/portable-resource-limits.js';
 import { parseDiagramDocument } from '../../../shared/diagram-document.js';
-import { whiteboardId } from '../../../shared/whiteboard.js';
+import { isDocument, whiteboardId } from '../../../shared/whiteboard.js';
 import { diagramRendererVersions, applyPreparedDiagramDocument } from '../../../shared/diagram-primary.js';
 import { renderPortableImage, encodePortablePathSegment } from '../../../shared/portable-figure.js';
 import { boundDiagramSources, normalizeDiagramCode } from '../../../shared/diagram-portability.js';
 import type { AppDatabase } from '../db.js';
 import type { NoteService } from '../notes.js';
-import { assetService } from '../assets.js';
+import { assetService, isNoteAsset } from '../assets.js';
+import { inspectOrdinaryPortableFile } from './ordinary-file.js';
 import { authorizePath, requireScope, canAccessPath } from '../agent/auth.js';
-import { safePath } from '../files.js';
+import { safePath, validName } from '../files.js';
 import { localReference, markdown } from '../render.js';
 import { workspaceExclusive, workspaceProcess, processIsAlive, assertOrganizationReadable } from '../workspace/gate.js';
 import { resolvePrimaryDiagram } from '../knowledge/diagram-resource-resolver.js';
 import { sha256 } from '../knowledge/operations.js';
 import { fail } from '../knowledge/errors.js';
-import { manifestName, hashFile, portablePath, type PortableManifest } from './manifest.js';
-import { destinations, externalNavigation, rewriteDestinations, nativeLinks, rewriteNativeLinks, internalNoteNavigation, unresolvedInternalNavigation } from './paths.js';
+import { manifestName, hashFile, portablePath, validateManifest, type PortableManifest } from './manifest.js';
+import { destinations, externalNavigation, rewriteDestinations, nativeLinks, rewriteNativeLinks, internalNoteNavigation, internalFileNavigation, unresolvedInternalNavigation } from './paths.js';
 import { importPortableArchive, importPortableDirectory, type PortableImportOptions } from './import.js';
 
-type Proof = { noteId?: string; path: string; hash: string; stamp: string };
+type Proof = { noteId?: string; path: string; hash: string; stamp: string; directory?: boolean; opaque?: boolean };
+type DeliveryOptions = { signal?: AbortSignal; check?: () => Principal; format?: 'zip' };
+const deliveryFingerprint = (input: PortableDeliveryRequest, format?: DeliveryOptions['format']) =>
+  sha256(JSON.stringify(format ? { selection: input.selection, format } : input.selection));
 type Row = {
   id: string;
   principal: string;
@@ -62,9 +66,9 @@ const requestId = (value: string) => {
     fail(400, 'INVALID_REQUEST_ID');
   return value;
 };
-function stamp(path: string) {
+function stamp(path: string, directory = false) {
   const s = lstatSync(path, { bigint: true });
-  if (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1n) fail(409, 'PORTABLE_VERSION_CONFLICT');
+  if (directory ? !s.isDirectory() : (!s.isFile() || s.nlink !== 1n)) fail(409, 'PORTABLE_VERSION_CONFLICT');
   return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
 }
 function fixedBytes(path: string, max: number) {
@@ -160,10 +164,11 @@ export function portableDeliveryService(
         const row = currentNote(proof.noteId);
         authorizePath(p, row.path);
         if (row.path !== proof.path) fail(409, 'PORTABLE_VERSION_CONFLICT');
-      }
+      } else if ((proof.directory || proof.opaque || !isNoteAsset(proof.path)) && !canAccessPath(p, proof.path))
+        fail(403, 'FORBIDDEN');
       try {
         if (
-          stamp(safePath(config.knowledgeRoot, proof.path, proof.noteId ? 'note' : 'asset')) !==
+          stamp(safePath(config.knowledgeRoot, proof.path, proof.directory ? 'folder' : proof.noteId ? 'note' : 'asset'), proof.directory) !==
           proof.stamp
         )
           fail(409, 'PORTABLE_VERSION_CONFLICT');
@@ -175,7 +180,7 @@ export function portableDeliveryService(
   async function build(
     p: Principal,
     input: PortableDeliveryRequest,
-    options: { signal?: AbortSignal; check?: () => Principal } = {},
+    options: DeliveryOptions = {},
   ): Promise<PortableDelivery> {
     const signal = options.signal,
       principalId = p.id,
@@ -191,7 +196,7 @@ export function portableDeliveryService(
     requireScope(p, 'knowledge:read');
     requestId(input?.requestId);
     await expire();
-    const fingerprint = sha256(JSON.stringify(input.selection));
+    const fingerprint = deliveryFingerprint(input, options.format);
     const old = db
       .prepare('SELECT * FROM portable_deliveries WHERE principal=? AND client=? AND request_id=?')
       .get(p.id, p.clientId, input.requestId) as Row | undefined;
@@ -226,6 +231,8 @@ export function portableDeliveryService(
     try {
       const captured = await workspaceExclusive(db, { kind: 'portable.capture' }, async () => {
         assertRoot(config, db);
+        const folderPath = input.selection?.kind === 'folder' ? portablePath(input.selection.path) : undefined;
+        if (folderPath) notes.scan();
         const active = db.prepare('SELECT id,path FROM notes WHERE active=1').all() as {
           id: string;
           path: string;
@@ -239,7 +246,7 @@ export function portableDeliveryService(
         )
           selected = [...new Set(input.selection.noteIds)];
         else if (
-          input.selection?.kind === 'directory' &&
+          (input.selection?.kind === 'directory' || input.selection?.kind === 'folder') &&
           typeof input.selection.path === 'string'
         ) {
           const path = input.selection.path;
@@ -253,7 +260,7 @@ export function portableDeliveryService(
             )
             .map((note) => note.id);
         } else return fail(400, 'INVALID_PORTABLE_SELECTION');
-        if (!selected.length) fail(400, 'EMPTY_PORTABLE_SELECTION');
+        if (!selected.length && !folderPath) fail(400, 'EMPTY_PORTABLE_SELECTION');
         if (selected.length > limits.documents) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
         const capture = join(directory, 'capture');
         mkdirSync(capture, { mode: 0o700 });
@@ -277,6 +284,7 @@ export function portableDeliveryService(
               path: string;
               snapshot: string;
               descriptor?: AssetDescriptor;
+              opaque?: boolean;
               remote?: { url: string; document: string };
             }
           >(),
@@ -288,6 +296,39 @@ export function portableDeliveryService(
         let total = 0,
           capturedBytes = 0,
           inputBytes = 0;
+        const directories: string[] = [], folderFiles: string[] = [];
+        const directoryPaths = new Set<string>();
+        if (folderPath) {
+          const selectedPaths = new Set(active.filter(({ id }) => selected.includes(id)).map(({ path }) => path));
+          const walk = (path: string, depth: number) => {
+            if (depth > 64 || directories.length + folderFiles.length + selected.length >= limits.files)
+              fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+            if (!canAccessPath(p, path)) fail(403, 'FORBIDDEN');
+            const absolute = safePath(config.knowledgeRoot, path, 'folder');
+            const version = stamp(absolute, true);
+            directories.push(path);
+            directoryPaths.add(path);
+            mapping.set(path, path);
+            proofs.push({ path, hash: '', stamp: version, directory: true });
+            for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+              if (!validName(entry.name) || entry.name === DOO_ASSETS_DIRECTORY) continue;
+              const child = path + '/' + entry.name;
+              if (entry.isDirectory()) walk(child, depth + 1);
+              else {
+                if (!entry.isFile())
+                  fail(409, 'PORTABLE_DEPENDENCY_UNAVAILABLE', '文件夹包含不能安全打包的链接或特殊文件', false, {
+                    diagnostics: [{ document: path, resource: entry.name }],
+                  });
+                if (isDocument(child)) {
+                  if (!selectedPaths.has(child)) fail(409, 'PORTABLE_DEPENDENCY_UNAVAILABLE', '文件夹中有不可读取的文档');
+                } else folderFiles.push(child);
+                if (directories.length + folderFiles.length + selected.length > limits.files)
+                  fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+              }
+            }
+          };
+          walk(folderPath, 0);
+        }
         const captureBytes = (bytes: Buffer) => {
           capturedBytes += bytes.length;
           adjust(id, capturedBytes + total);
@@ -321,14 +362,15 @@ export function portableDeliveryService(
             if (!queue.includes(linked.id)) queue.push(linked.id);
             return { path: linked.path, suffix: own?.fragment ?? '' };
           }
-          const local = localReference(sourcePath, link);
+          const fileLink = internalFileNavigation(link, config.origin);
+          const local = fileLink?.path ?? localReference(sourcePath, link);
           if (local) {
             const linked = active.find((note) => note.path === local);
             if (linked) {
               authorizePath(p, linked.path);
               if (!queue.includes(linked.id)) queue.push(linked.id);
-            } else addAsset(local, document, link);
-            return { path: local, suffix: link.match(/[?#].*$/)?.[0] ?? '' };
+            } else if (!directoryPaths.has(local.replace(/\/$/, ''))) addAsset(local, document, link);
+            return { path: local, suffix: fileLink?.suffix ?? link.match(/[?#].*$/)?.[0] ?? '' };
           }
           try {
             const url = new URL(link, config.origin),
@@ -351,19 +393,23 @@ export function portableDeliveryService(
         const discoverNative = (source: string, sourcePath: string, document: string) => {
           for (const link of nativeLinks(source)) nativeTarget(link, sourcePath, document);
         };
-        const addAsset = (path: string, document: string, url: string) => {
+        const addAsset = (path: string, document: string, url: string, opaque = false) => {
           if (resources.has(path)) return;
           try {
-            if (mediaMime(path)) {
-              const descriptor = assets.inspect(path),
+            const ordinary = opaque || !isNoteAsset(path);
+            if (mediaMime(path) || ordinary) {
+              if (ordinary && !canAccessPath(p, path)) fail(403, 'FORBIDDEN');
+              const descriptor = ordinary
+                  ? inspectOrdinaryPortableFile(path, safePath(config.knowledgeRoot, path, 'asset'))
+                  : assets.inspect(path),
                 snapshot = join(capture, randomUUID() + extname(path));
               capturedBytes += descriptor.sizeBytes;
               inputBytes += descriptor.sizeBytes;
               if (inputBytes > limits.packageBytes || proofs.length >= limits.files)
                 fail(413, 'PORTABLE_BUDGET_EXCEEDED');
               adjust(id, capturedBytes);
-              proofs.push({ path, hash: '', stamp: descriptor.stamp });
-              resources.set(path, { path, snapshot, descriptor });
+              proofs.push({ path, hash: '', stamp: descriptor.stamp, ...(opaque ? { opaque } : {}) });
+              resources.set(path, { path, snapshot, descriptor, ...(opaque ? { opaque } : {}) });
               return;
             }
             const asset = assets.file(path),
@@ -381,6 +427,7 @@ export function portableDeliveryService(
                 'DIAGRAM_PREVIEW_REQUIRED',
                 'PORTABLE_BUDGET_EXCEEDED',
                 'PORTABLE_STAGING_QUOTA_EXCEEDED',
+                'FORBIDDEN',
               ].includes((error as any).code)
             )
               throw error;
@@ -573,7 +620,13 @@ export function portableDeliveryService(
               if (!queue.includes(linked.id)) queue.push(linked.id);
               continue;
             }
-            const local = localReference(row.path, ref.url);
+            const fileLink = internalFileNavigation(ref.url, config.origin);
+            const local = fileLink?.path ?? localReference(row.path, ref.url);
+            if (fileLink) {
+              addAsset(fileLink.path, row.path, ref.url);
+              aliases.set(ref.url, fileLink.path);
+              continue;
+            }
             if (!local) {
               try {
                 const url = new URL(ref.url, config.origin),
@@ -619,7 +672,8 @@ export function portableDeliveryService(
                 diagnostics: [{ document: row.path, resource: resourceDiagnostic(ref.url) }],
               });
             }
-            if (resources.has(local) || mapping.get(local) === local) continue;
+            if (resources.has(local) || mapping.get(local) === local ||
+                (!ref.image && directoryPaths.has(local.replace(/\/$/, '')))) continue;
             if (/\.(?:md|excalidraw)$/i.test(local) && !isDooAssetPath(local)) {
               const linked = active.find((note) => note.path === local);
               try {
@@ -655,6 +709,7 @@ export function portableDeliveryService(
               if (!queue.includes(linked.id)) queue.push(linked.id);
             }
         }
+        for (const path of folderFiles) addAsset(path, folderPath!, path, true);
         // Resolve embedded document references while the semantic resources and note identities are fixed.
         for (const [path, doc] of docs) {
           let content = readFileSync(doc.snapshot, 'utf8');
@@ -696,7 +751,7 @@ export function portableDeliveryService(
         }
         // Bare native source attachments also get a portable snapshot when their links change.
         for (const [resourcePath, resource] of resources)
-          if (/\.excalidraw$/i.test(resourcePath))
+          if (!resource.opaque && /\.excalidraw$/i.test(resourcePath))
             for (const [document, doc] of docs) {
               if (
                 nativeScenes.some(
@@ -729,6 +784,8 @@ export function portableDeliveryService(
             uuid = whiteboardId(link);
           if (own || uuid)
             return { path: notePaths.get(own?.noteId ?? uuid!)!, suffix: own?.fragment ?? '' };
+          const fileLink = internalFileNavigation(link, config.origin);
+          if (fileLink) return fileLink;
           const local = localReference(scene.sourcePath, link);
           if (local) return { path: local, suffix: link.match(/[?#].*$/)?.[0] ?? '' };
           try {
@@ -947,8 +1004,11 @@ export function portableDeliveryService(
           capture,
           capturedBytes,
           inputBytes,
+          folderPath,
+          directories,
+          folderFiles: new Set(folderFiles),
           selected: selected.map((noteId) => mapping.get(currentNote(noteId).path)!),
-          single: input.selection.kind === 'single' && docs.size === 1 && resources.size === 0,
+          single: options.format !== 'zip' && input.selection.kind === 'single' && docs.size === 1 && resources.size === 0,
         };
       });
       const plan = captured as typeof captured & {
@@ -958,7 +1018,7 @@ export function portableDeliveryService(
       // All network I/O, media copies, hashes and compression execute outside the workspace gate.
       let capturedBytes = plan.capturedBytes,
         total = 0;
-      if (plan.resources.size + plan.docs.size > limits.files)
+      if (plan.resources.size + plan.docs.size + plan.directories.length > limits.files)
         fail(413, 'PORTABLE_BUDGET_EXCEEDED');
       for (const [source, resource] of plan.resources) {
         checkBuild(p, plan.proofs);
@@ -1056,14 +1116,14 @@ export function portableDeliveryService(
           entry = byTarget.get(target);
         if (!entry || needed.has(entry.key)) continue;
         needed.add(entry.key);
-        if (/\.excalidraw$/i.test(target))
+        if (!entry.value.opaque && /\.excalidraw$/i.test(target))
           for (const link of nativeLinks(readFileSync(entry.value.snapshot, 'utf8'))) {
             const local = localReference(target, link);
             if (local) pending.push(local);
           }
       }
       for (const [key, resource] of plan.resources)
-        if (!needed.has(key)) {
+        if (!needed.has(key) && !plan.folderFiles.has(key)) {
           plan.resources.delete(key);
           if (
             ![...plan.resources.values()].some((other) => other.snapshot === resource.snapshot) &&
@@ -1081,6 +1141,7 @@ export function portableDeliveryService(
         snapshot: string,
         kind: 'document' | 'asset',
         hash?: string,
+          opaque?: boolean,
       ) {
         portablePath(path);
         hash ??= await hashFile(snapshot);
@@ -1111,7 +1172,7 @@ export function portableDeliveryService(
           }),
           createWriteStream(join(stage, path), { flags: 'wx', mode: 0o600 }),
         );
-        files.push({ path, kind, sizeBytes, sha256: hash });
+        files.push({ path, kind, sizeBytes, sha256: hash, ...(opaque ? { opaque: true as const } : {}) });
       }
       for (const [path, doc] of plan.docs) {
         const content = rewriteDestinations(
@@ -1145,7 +1206,7 @@ export function portableDeliveryService(
         adjust(id, capturedBytes + total);
       }
       for (const resource of plan.resources.values()) {
-        await copyFile(resource.path, resource.snapshot, 'asset');
+        await copyFile(resource.path, resource.snapshot, 'asset', undefined, resource.opaque);
         capturedBytes -= (await stat(resource.snapshot)).size;
         await rm(resource.snapshot, { force: true });
         adjust(id, capturedBytes + total);
@@ -1154,7 +1215,10 @@ export function portableDeliveryService(
       capturedBytes = 0;
       adjust(id, total);
       Object.assign(plan, { files, total });
-      const fileName = plan.single ? posix.basename(plan.files[0].path) : plan.selected.length === 1 ? posix.basename(plan.selected[0], posix.extname(plan.selected[0])) + '.tar.gz' : 'documents.tar.gz',
+      const archiveExtension = options.format === 'zip' ? '.zip' : '.tar.gz';
+      const archiveName = plan.folderPath ? posix.basename(plan.folderPath) : plan.selected.length === 1
+        ? posix.basename(plan.selected[0], posix.extname(plan.selected[0])) : 'documents';
+      const fileName = plan.single ? posix.basename(plan.files[0].path) : archiveName + archiveExtension,
         artifact = join(directory, fileName);
       if (plan.single) {
         adjust(id, plan.total * 2);
@@ -1168,17 +1232,23 @@ export function portableDeliveryService(
           version: 1,
           files: plan.files,
           selected: plan.selected,
+          ...(plan.directories.length ? { directories: plan.directories } : {}),
         };
+        if (plan.folderPath) {
+          validateManifest(manifest);
+          for (const path of plan.directories) await mkdir(join(stage, path), { recursive: true, mode: 0o700 });
+        }
         const manifestBytes = Buffer.from(JSON.stringify(manifest)),
           stageBytes = plan.total + manifestBytes.length;
         if (stageBytes > limits.packageBytes) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
         adjust(id, stageBytes);
         await writeFile(join(stage, manifestName), manifestBytes, { mode: 0o600 });
-        // tar writes a file stream; no package-sized Buffer/base64 allocation.
-        const archive = createTar({ cwd: stage, gzip: true, portable: true, noMtime: true }, [
-          ...plan.files.map((file) => file.path),
-          manifestName,
-        ]);
+        const archiveFiles = [...plan.files.map((file) => file.path), manifestName];
+        const archive = options.format === 'zip'
+          ? (await import('./zip.js')).createPortableZip(stage, plan.directories, archiveFiles)
+          : createTar({ cwd: stage, gzip: true, portable: true, noMtime: true, noDirRecurse: true }, [
+              ...plan.directories, ...archiveFiles,
+            ]);
         const { createWriteStream } = await import('node:fs');
         let packed = 0;
         await pipeline(
@@ -1211,7 +1281,7 @@ export function portableDeliveryService(
       checkBuild(p, plan.proofs);
       for (const proof of plan.proofs)
         if (
-          (await hashFile(
+          !proof.directory && (await hashFile(
             safePath(config.knowledgeRoot, proof.path, proof.noteId ? 'note' : 'asset'),
           )) !== proof.hash
         )
@@ -1222,7 +1292,7 @@ export function portableDeliveryService(
         id,
         kind: plan.single ? 'markdown' : 'archive',
         fileName,
-        mime: plan.single ? 'text/markdown' : 'application/gzip',
+        mime: plan.single ? 'text/markdown' : options.format === 'zip' ? 'application/zip' : 'application/gzip',
         sizeBytes,
         sha256: await hashFile(artifact),
         downloadUrl: '/api/portable-deliveries/' + id + '/download',
@@ -1246,7 +1316,7 @@ export function portableDeliveryService(
   function create(
     p: Principal,
     input: PortableDeliveryRequest,
-    options: { signal?: AbortSignal; check?: () => Principal } = {},
+    options: DeliveryOptions = {},
   ): Promise<PortableDelivery> {
     requireScope(p, 'knowledge:read');
     requestId(input?.requestId);
@@ -1256,7 +1326,7 @@ export function portableDeliveryService(
       activeRequests.set(db, requests);
     }
     const key = JSON.stringify([p.id, p.clientId, input.requestId]),
-      fingerprint = sha256(JSON.stringify(input.selection)),
+      fingerprint = deliveryFingerprint(input, options.format),
       active = requests.get(key);
     if (active) {
       if (active.fingerprint !== fingerprint) fail(409, 'REQUEST_ID_CONFLICT');
@@ -1285,7 +1355,7 @@ export function portableDeliveryService(
     if ((await hashFile(row.artifact)) !== result.sha256) fail(409, 'PORTABLE_ARTIFACT_CONFLICT');
     for (const proof of proofs)
       if (
-        (await hashFile(
+        !proof.directory && (await hashFile(
           safePath(config.knowledgeRoot, proof.path, proof.noteId ? 'note' : 'asset'),
         )) !== proof.hash
       )

@@ -17,7 +17,7 @@ import { beginOperation, sha256 } from '../knowledge/operations.js';
 import { decodeCursor, signCursor } from '../agent/budgets.js';
 import { workspaceExclusive, workspaceWriteSync, workspaceProcess, processIsAlive, assertOrganizationReadable } from '../workspace/gate.js';
 import { migrateOrganization } from './schema.js';
-import { syncDirectoryCatalog, libraryIdentity, resolveDirectory } from './catalog.js';
+import { syncDirectoryCatalog, libraryIdentity, resolveDirectory, directoryByPath } from './catalog.js';
 import { prepareOrganization, revalidateManifest, requireOrganization, checkPermissions, organizationLimits, evidence, readBody, inventory, sameIdentity, sameEvidence, type OrganizationManifest, type Change } from './plan.js';
 import { rewriteLibraryReferences } from './references.js';
 import { planDiagramRelocation, type DiagramRelocation } from '../knowledge/diagram-relocation.js';
@@ -209,7 +209,7 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
             : o.kind === 'directory'
               ? resolveDirectory(db, o.id)?.path
               : o.kind === 'file'
-                ? (db.prepare('SELECT path FROM assets WHERE id=?').get(o.id) as any)?.path
+                ? o.unregistered ? o.to : (db.prepare('SELECT path FROM assets WHERE id=?').get(o.id) as any)?.path
                 : o.from;
         if ((!path && !p.knowledgeAll) || (path && !canAccessPath(p, path))) fail(403, 'FORBIDDEN');
       }
@@ -352,6 +352,10 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
     for (const object of objects) {
       const path = published && object.kind !== 'remove_directory' ? object.to : object.from;
       if (object.kind === 'file') {
+        if (object.unregistered) {
+          if (db.prepare('SELECT 1 FROM assets WHERE path=?').get(path)) fail(409, 'UNDO_CONFLICT');
+          continue;
+        }
         const row = object.note
           ? (db.prepare('SELECT path FROM notes WHERE id=? AND active=1').get(object.id) as
               | { path: string }
@@ -466,6 +470,7 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
           kind: 'file',
           id: o.id,
           note: o.note,
+          ...(o.unregistered ? { unregistered: true } : {}),
           from: o.to,
           to: target,
           before,
@@ -542,12 +547,16 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
         { path: move.to + path.slice(move.from.length), scope: 'knowledge:write' },
       );
     }
-    const native = planNativeLinkChanges(config, db, p, inverseMoves);
+    const folderUpdate = old.referenceUpdate?.folder ? old.referenceUpdate.updateIncoming : undefined;
+    const notesToReview = (db.prepare('SELECT id,path FROM notes WHERE active=1 ORDER BY path').all() as { id: string; path: string }[]);
+    const inside = (path: string) => inverseMoves.some((move) => path === move.from || path.startsWith(move.from + '/'));
+    const native = planNativeLinkChanges(config, db, p, inverseMoves, {
+      notes: folderUpdate === false ? notesToReview.filter(({ path }) => inside(path)) : undefined,
+      rewriteFileUrls: folderUpdate !== undefined,
+    });
     let readBytes = 0;
     const diagrams: DiagramRelocation[] = [];
-    const coverage = (
-      db.prepare('SELECT id,path FROM notes WHERE active=1 ORDER BY path').all() as any[]
-    ).map((n) => {
+    const coverage = notesToReview.map((n) => {
       const b = readBody(config, n.path);
       readBytes += b.evidence.size;
       if (readBytes > organizationLimits.bodyBytes) fail(413, 'ORGANIZATION_LIMIT');
@@ -561,10 +570,14 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
         destination,
         inverseMoves,
         n.path.endsWith('.excalidraw'),
+        undefined,
+        folderUpdate !== undefined ? config.origin : undefined,
       );
       const change = objects.find((o) => o.kind === 'file' && o.note && o.id === n.id);
-      if (change && change.kind === 'file' && native.has(n.id)) {
-        change.afterContent = native.get(n.id)!.content;
+      const nativeRewrite = native.get(n.id);
+      if (change?.kind === 'file' && nativeRewrite &&
+          (folderUpdate === undefined || nativeRewrite.snapshotIds?.length)) {
+        change.afterContent = nativeRewrite.content;
         change.afterHash = sha256(change.afterContent);
       }
       const finalContent =
@@ -585,7 +598,8 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
             )
           : undefined;
       if (diagram) diagrams.push(diagram);
-      if (rewritten.changed && !objects.some((o) => o.kind === 'file' && o.id === n.id))
+      if (rewritten.changed && (folderUpdate !== false || inside(n.path)) &&
+          !objects.some((o) => o.kind === 'file' && o.id === n.id))
         fail(409, 'UNDO_CONFLICT');
       return { path: n.path, id: n.id, hash: b.hash, evidence: b.evidence };
     });
@@ -604,6 +618,7 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
       objects,
       permissions,
       undoOf: old.operationId,
+      ...(folderUpdate !== undefined ? { referenceUpdate: old.referenceUpdate } : {}),
       changes: old.changes.map((c) => ({
         type: 'undo_' + c.type,
         id: c.id,
@@ -871,6 +886,14 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
   }
   return {
     context,
+    directoryMoveContext: (p: Principal, path: string, parent: string) => {
+      const current = context(p);
+      const source = directoryByPath(db, path), destination = parent ? directoryByPath(db, parent) : undefined;
+      if (!source || (parent && !destination)) fail(404, 'DIRECTORY_NOT_FOUND', '文件夹或目标目录已变化');
+      if (!canAccessPath(p, source.path) || (destination && !canAccessPath(p, destination.path)))
+        fail(403, 'FORBIDDEN');
+      return { libraryId: current.libraryId, structureRevision: current.structureRevision, source, toDirectoryId: destination?.id ?? null };
+    },
     list,
     submit,
     history,

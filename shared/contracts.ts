@@ -41,4 +41,4 @@ export type TreeEntry = {
   updatedAt?: string;
   favorite?: boolean;
   children?: TreeEntry[];
-} & ({ type: 'folder' | 'note' } | ({ type: 'office' } & OfficeDocument));
+} & ({ type: 'folder' | 'note' | 'file' } | ({ type: 'office' } & OfficeDocument));

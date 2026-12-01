@@ -31,6 +31,7 @@ const requestSchema = z
         })
         .strict(),
       z.object({ kind: z.literal('directory'), path: z.string().max(2000) }).strict(),
+      z.object({ kind: z.literal('folder'), path: z.string().min(1).max(2000) }).strict(),
     ]),
     requestId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   })
@@ -100,6 +101,7 @@ export function registerPortableDeliveryRoutes(
           input,
           async (signal, checkJob) =>
             service().create(p, input, {
+              format: 'zip',
               signal,
               check: () => {
                 checkJob();
@@ -199,7 +201,7 @@ export function registerPortableDeliveryRoutes(
             }
             // Legacy file-first callers retain the bounded spool path. Current callers
             // give fixed target context before the file so no duplicate archive is stored.
-            archivePath = join(stage.directory, 'archive.tar.gz');
+            archivePath = join(stage.directory, 'archive');
             let bytes = 0;
             await pipeline(
               part.file,

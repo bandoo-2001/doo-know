@@ -274,7 +274,7 @@ export function commitOrganization(
       (!o.published || !matchFile(join(config.knowledgeRoot, o.to), o.published, o.afterHash))
     )
       fail(409, 'ORGANIZATION_EVIDENCE_CONFLICT');
-  if (m.changes.some((c) => c.type === 'move_note' || c.type === 'move_directory') || m.undoOf) {
+  if (m.changes.some((c) => c.type === 'move_note' || c.type === 'move_directory') || m.undoOf || m.referenceUpdate?.ordinaryFile) {
     const expectedPaths = m.coverage
       .map((c) => {
         const changed = m.objects.find((o) => o.kind === 'file' && o.note && o.id === c.id);
@@ -342,7 +342,7 @@ export function commitOrganization(
             }
             const s = evidence(join(config.knowledgeRoot, o.to));
             enqueueSource(db, config, o.id, o.afterHash, s.mtime, s.size);
-          } else db.prepare('UPDATE assets SET path=? WHERE id=?').run(o.to, o.id);
+          } else if (!o.unregistered) db.prepare('UPDATE assets SET path=? WHERE id=?').run(o.to, o.id);
         }
       recordDiagramRelocations(db, m.diagrams || []);
 
@@ -368,7 +368,7 @@ export function commitOrganization(
         structureRevision: state.structureRevision,
         changes: m.changes,
         indexState: m.objects.some((o) => o.kind === 'file' && o.note) ? 'pending' : 'ready',
-        undoAvailable: m.objects.length > 0 && !m.undoOf,
+        undoAvailable: m.objects.length > 0 && !m.undoOf && !m.referenceUpdate?.ordinaryFile,
       };
       const finishedAt = Date.now(),
         retentionDays = readOrganizationSettings(db).retentionDays;

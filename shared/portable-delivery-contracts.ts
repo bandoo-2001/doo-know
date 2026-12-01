@@ -1,13 +1,14 @@
 export type PortableSelection =
   | { kind: 'single'; noteId: string }
   | { kind: 'multiple'; noteIds: string[] }
-  | { kind: 'directory'; path: string };
+  | { kind: 'directory'; path: string }
+  | { kind: 'folder'; path: string };
 export type PortableDeliveryRequest = { selection: PortableSelection; requestId: string };
 export type PortableDelivery = {
   id: string;
   kind: 'markdown' | 'archive';
   fileName: string;
-  mime: 'text/markdown' | 'application/gzip';
+  mime: 'text/markdown' | 'application/gzip' | 'application/zip';
   sizeBytes: number;
   sha256: string;
   downloadUrl: string;

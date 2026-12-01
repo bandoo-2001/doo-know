@@ -56,7 +56,7 @@ export interface ManagementBatchResult {
   results: ManagementItemResult[];
 }
 export interface ManagementTrashItem {
-  type?: 'note' | 'folder';
+  type?: 'note' | 'folder' | 'file';
   id: string;
   title: string;
   relativePath: string;

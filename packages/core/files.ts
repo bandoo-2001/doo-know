@@ -147,13 +147,14 @@ export function scanFiles(root: string, includeOffice = false) {
   }
   const folders: string[] = [],
     notes: string[] = [],
-    office: string[] = [];
+    office: string[] = [],
+    otherFiles: string[] = [];
   function collectFile(path: string) {
     const note = isDocument(path);
-    if (!note && !(includeOffice && officeFormat(path))) return;
+    if (!note && !includeOffice) return;
     try {
       safePath(root, path, note ? 'note' : 'asset');
-      (note ? notes : office).push(path);
+      (note ? notes : officeFormat(path) ? office : otherFiles).push(path);
     } catch { /* Skip links and entries that disappeared during the scan. */ }
   }
   function walk(path: string) {
@@ -182,5 +183,5 @@ export function scanFiles(root: string, includeOffice = false) {
       walk(item.name);
     } else if (item.isFile()) collectFile(item.name);
   }
-  return { folders, notes, office };
+  return { folders, notes, office, otherFiles };
 }

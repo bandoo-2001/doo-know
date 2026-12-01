@@ -28,7 +28,8 @@ test('search and creation have separate rows and folder actions create in the cu
   const actions = header.locator('.folder-actions');
   await expect(actions.getByRole('button', { name: '新建笔记', exact: true })).toBeVisible();
   await expect(actions.getByRole('button', { name: '新建文件夹', exact: true })).toBeVisible();
-  await expect(actions.getByRole('button', { name: '导入 Markdown', exact: true })).toBeVisible();
+  await expect(actions.getByRole('button', { name: '导入 Markdown', exact: true })).toHaveCount(0);
+  await expect(actions.getByRole('button', { name: '上传文件', exact: true })).toBeVisible();
   expect((await header.boundingBox())!.height).toBeLessThan(180);
   await page.screenshot({ path: info.outputPath('folder-workbench.png'), animations: 'disabled' });
   await actions.getByRole('button', { name: '新建笔记', exact: true }).click();
@@ -106,7 +107,7 @@ test('folder actions remain reachable beside a wide directory in a narrow deskto
   await expect(header).toBeVisible();
   const group = (await header.locator('.folder-actions').boundingBox())!;
   expect(group.x + group.width).toBeLessThanOrEqual(743);
-  for (const name of ['新建笔记', '新建文件夹', '导入 Markdown']) {
+  for (const name of ['新建笔记', '新建文件夹', '上传文件', '更多上传选项']) {
     await expect(header.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

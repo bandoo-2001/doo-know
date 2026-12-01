@@ -71,6 +71,8 @@ import { ZodError } from 'zod';
 import { createOutcomeNoteService } from './to-doo/outcome-note.js';
 import { createToDooAssets } from '../../packages/core/to-doo/assets.js';
 import { registerToDooAssetRoutes } from './to-doo/asset-routes.js';
+import { registerLibraryFileRoutes } from './knowledge/library-files.js';
+import { registerReferenceReview } from './knowledge/reference-review.js';
 import { registerOfficeRoutes } from './office/routes.js';
 export async function createApp(config: HostConfig, dependencies: { gitExec?: (db: ReturnType<typeof openDatabase>) => GitExec } = {}) {
   const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
@@ -423,6 +425,8 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   });
   await registerDiagramDocumentRoutes(app,db,()=>platform.get());
   await registerDiagramHistoryRoutes(app,db,()=>platform.get());
+  registerLibraryFileRoutes(app, db, () => platform.get().config, checkOwnerSession, notes);
+  registerReferenceReview(app, db, () => platform.get().config, notes);
   registerPortableDeliveryRoutes(app,db,()=>platform.get(),checkOwnerSession);
   const diagramArtifacts = diagramArtifactService(db, notes, assets, webPrincipal);
   app.post<{ Params: { id: string } }>('/api/notes/:id/diagram-artifacts', { bodyLimit: 32 * 1024 * 1024 }, async (req, reply) =>
@@ -572,6 +576,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     shares,
     async (req) => !!(await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })),
     publicProjection,
+    notes,
   );
   app.get<{ Params: { id: string } }>('/api/notes/:id/share', async (req) =>
     shares.status(req.params.id),

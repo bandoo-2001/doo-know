@@ -1,23 +1,26 @@
 import { DOO_ASSETS_DIRECTORY } from '../../../shared/storage-paths.js';
 import { mkdirSync, existsSync, linkSync, unlinkSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import { join, posix, extname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Parser } from 'tar';
+import { crc32 } from 'node:zlib';
 import type { AppConfig } from '../../../shared/contracts.js';
 import type { Principal } from '../../../shared/knowledge-contracts.js';
 import { portableResourceLimits as limits } from '../../../shared/portable-resource-limits.js';
 import type { AppDatabase } from '../db.js';
 import type { NoteService } from '../notes.js';
-import { assetService } from '../assets.js';
+import { assetService, isNoteAsset } from '../assets.js';
+import { inspectOrdinaryPortableFile } from './ordinary-file.js';
 import { assetStamp } from '../asset-stream.js';
 import { canAccessPath, requireScope } from '../agent/auth.js';
 import { safePath } from '../files.js';
 import { workspaceWriteSync } from '../workspace/gate.js';
 import { fail } from '../knowledge/errors.js';
+import { HttpError } from '../errors.js';
 import { portablePath } from './manifest.js';
 import type { portableStaging } from './staging.js';
 type Stage = Awaited<ReturnType<typeof portableStaging>>;
@@ -91,8 +94,9 @@ export function portableInputSnapshot(
     },
     files: () => [...entries.keys()],
     path: (path: string) => entry(path).path,
-    inspect: (path: string) => {
+    inspect: (path: string, opaque?: boolean) => {
       const value = entry(path);
+      if (opaque || !isNoteAsset(path)) return inspectOrdinaryPortableFile(path, value.path);
       return value.published
         ? assetService(config, db, notes).inspect(value.published)
         : assetService({ ...config, knowledgeRoot: value.root }, db, notes).inspect(value.name);
@@ -118,58 +122,171 @@ export function portableInputSnapshot(
   };
 }
 export type PortableInputSnapshot = ReturnType<typeof portableInputSnapshot>;
-/** One bounded archive stream, no duplicate incoming archive and no archive-sized Buffer. */
+function archiveEntryGuard() {
+  let declared = 0, count = 0;
+  const seen = new Set<string>(),
+    directories = new Map<string, string>();
+  return (raw: string, directory: boolean, size: number) => {
+    const path = raw.replace(/\/$/, '');
+    portablePath(path);
+    const key = path.normalize('NFC').toLowerCase();
+    if (seen.has(key) || ++count > limits.files * 2 + 1)
+      fail(400, 'INVALID_PORTABLE_ENTRY');
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const parent = parts.slice(0, i).join('/'),
+        alias = parent.normalize('NFC').toLowerCase();
+      if ((seen.has(alias) && !directories.has(alias)) ||
+          (directories.has(alias) && directories.get(alias) !== parent))
+        fail(400, 'INVALID_PORTABLE_ENTRY');
+      directories.set(alias, parent);
+    }
+    if (directory) {
+      if (size !== 0 || (directories.has(key) && directories.get(key) !== path))
+        fail(400, 'INVALID_PORTABLE_ENTRY');
+      directories.set(key, path);
+    } else {
+      if (directories.has(key)) fail(400, 'INVALID_PORTABLE_ENTRY');
+      if (!Number.isSafeInteger(size) || size < 0) fail(400, 'INVALID_PORTABLE_ENTRY');
+      declared += size;
+      if (declared > limits.packageBytes) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+    }
+    seen.add(key);
+    return path;
+  };
+}
+
+async function extractPortableZip(
+  archive: string,
+  snapshot: PortableInputSnapshot,
+  resize: (bytes: number) => void,
+  check: () => Principal,
+) {
+  const register = archiveEntryGuard();
+  let bytes = 0;
+  try {
+    const { openPromise: openZip } = await import('yauzl');
+    const zip = await openZip(archive, {
+      autoClose: false, lazyEntries: true, strictFileNames: true, validateEntrySizes: true,
+    });
+    try {
+      if (zip.entryCount > limits.files * 2 + 1) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+      for await (const entry of zip.eachEntry()) {
+        check();
+        const directory = entry.fileName.endsWith('/');
+        const unixType = (entry.externalFileAttributes >>> 16) & 0o170000;
+        if ((entry.generalPurposeBitFlag & 1) ||
+            (unixType && unixType !== (directory ? 0o040000 : 0o100000)) ||
+            (!directory && (entry.externalFileAttributes & 0x10)))
+          fail(400, 'INVALID_PORTABLE_ENTRY');
+        const path = register(entry.fileName, directory, entry.uncompressedSize);
+        if (directory) continue;
+        const target = await snapshot.allocate(path, check());
+        let checksum = 0;
+        await pipeline(
+          await zip.openReadStreamPromise(entry),
+          new Transform({
+            transform(chunk: Buffer, _encoding, callback) {
+              try {
+                check();
+                bytes += chunk.length;
+                if (bytes > limits.packageBytes) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+                resize(bytes);
+                checksum = crc32(chunk, checksum);
+                callback(null, chunk);
+              } catch (error) { callback(error as Error); }
+            },
+          }),
+          createWriteStream(target, { flags: 'wx', mode: 0o600 }),
+        );
+        if (checksum !== entry.crc32) fail(400, 'PORTABLE_DIGEST_MISMATCH');
+      }
+    } finally {
+      zip.close();
+    }
+    return bytes;
+  } catch (error) {
+    if (error instanceof HttpError || (error as NodeJS.ErrnoException).code === 'ENOSPC')
+      throw error;
+    fail(400, 'INVALID_PORTABLE_ARCHIVE', 'ZIP 归档无法读取');
+  }
+}
+
+/** ZIP central directories require seeking. TAR imports continue to stream directly. */
 export async function extractPortableStream(
   input: Readable,
   snapshot: PortableInputSnapshot,
   resize: (bytes: number) => void,
   check: () => Principal,
+  existingArchive?: string,
 ) {
-  let packed = 0,
-    total = 0,
-    declared = 0,
-    count = 0;
-  const seen = new Set<string>(),
-    directories = new Map<string, string>(),
-    tasks: Promise<void>[] = [],
-    active = new Set<any>();
+  const iterator = input[Symbol.asyncIterator]();
+  const prefix: Buffer[] = [];
+  let size = 0;
+  while (size < 4) {
+    const part = await iterator.next();
+    if (part.done) break;
+    prefix.push(Buffer.from(part.value));
+    size += prefix.at(-1)!.length;
+  }
+  const header = Buffer.concat(prefix, size);
+  const isZip = header.length >= 4 && [0x04034b50, 0x06054b50, 0x08074b50].includes(header.readUInt32LE(0));
+  if (isZip && existingArchive) {
+    input.destroy();
+    await extractPortableZip(existingArchive, snapshot, resize, check);
+    return;
+  }
+  const stream = Readable.from((async function* () {
+    try {
+      yield* prefix;
+      for (;;) {
+        const part = await iterator.next();
+        if (part.done) break;
+        yield part.value;
+      }
+    } finally {
+      if (!input.readableEnded) input.destroy();
+    }
+  })(), { objectMode: false });
+  if (!isZip) return extractPortableTar(stream, snapshot, resize, check);
+  const archive = join(snapshot.directory, 'upload.zip');
+  let packed = 0;
+  await pipeline(stream, new Transform({
+    transform(chunk, _encoding, callback) {
+      try {
+        check();
+        packed += chunk.length;
+        if (packed > limits.packageBytes) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
+        resize(packed);
+        callback(null, chunk);
+      } catch (error) { callback(error as Error); }
+    },
+  }), createWriteStream(archive, { flags: 'wx', mode: 0o600 }));
+  const unpacked = await extractPortableZip(archive, snapshot, (bytes) => resize(packed + bytes), check);
+  await unlink(archive);
+  resize(unpacked);
+}
+
+async function extractPortableTar(
+  input: Readable,
+  snapshot: PortableInputSnapshot,
+  resize: (bytes: number) => void,
+  check: () => Principal,
+) {
+  let packed = 0, total = 0;
+  const register = archiveEntryGuard();
+  const tasks: Promise<void>[] = [], active = new Set<any>();
   const parser = new Parser({
     strict: true,
     onReadEntry(entry) {
       try {
         check();
-        const path = entry.path.replace(/\/$/, '');
-        portablePath(path);
-        const key = path.normalize('NFC').toLowerCase();
-        if (
-          !['File', 'OldFile', 'Directory'].includes(entry.type) ||
-          seen.has(key) ||
-          ++count > limits.files * 2 + 1
-        )
-          fail(400, 'INVALID_PORTABLE_ENTRY');
-        const parts = path.split('/');
-        for (let i = 1; i < parts.length; i++) {
-          const directory = parts.slice(0, i).join('/'),
-            alias = directory.normalize('NFC').toLowerCase();
-          if (
-            (seen.has(alias) && !directories.has(alias)) ||
-            (directories.has(alias) && directories.get(alias) !== directory)
-          )
-            fail(400, 'INVALID_PORTABLE_ENTRY');
-          directories.set(alias, directory);
-        }
+        if (!['File', 'OldFile', 'Directory'].includes(entry.type)) fail(400, 'INVALID_PORTABLE_ENTRY');
+        const path = register(entry.path, entry.type === 'Directory', entry.size);
         if (entry.type === 'Directory') {
-          if (directories.has(key) && directories.get(key) !== path)
-            fail(400, 'INVALID_PORTABLE_ENTRY');
-          directories.set(key, path);
-          seen.add(key);
           entry.resume();
           return;
         }
-        if (directories.has(key)) fail(400, 'INVALID_PORTABLE_ENTRY');
-        seen.add(key);
-        declared += entry.size;
-        if (declared > limits.packageBytes) fail(413, 'PORTABLE_BUDGET_EXCEEDED');
         active.add(entry);
         const task = (async () => {
           const file = await snapshot.allocate(path, check());

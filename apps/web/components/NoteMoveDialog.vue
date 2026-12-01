@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue';
 import { NModal } from 'naive-ui';
 import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
+import MoveReferenceReview from './MoveReferenceReview.vue';
 import { Button as AButton, Input as AInput, Alert as AAlert } from 'ant-design-vue';
 import { api, ApiError } from '../api';
 import type { MoveNoteResult } from '../../../shared/knowledge-contracts';
@@ -18,6 +19,8 @@ const folder = ref(''),
   name = ref(''),
   busy = ref(false),
   error = ref(''),
+  referencesReady = ref(false),
+  updateReferences = ref(true),
   referenceReview = ref(false);
 let requestId = crypto.randomUUID();
 watch(
@@ -29,16 +32,18 @@ watch(
     name.value = path.split('/').at(-1) || '';
     error.value = '';
     referenceReview.value = false;
+    referencesReady.value = false;
+    updateReferences.value = true;
     requestId = crypto.randomUUID();
   },
 );
-watch([folder, name], () => {
+watch([folder, name, updateReferences], () => {
   requestId = crypto.randomUUID();
   error.value = '';
   referenceReview.value = false;
 });
 async function move() {
-  if (busy.value || !props.noteId || !name.value.trim()) return;
+  if (busy.value || !referencesReady.value || !props.noteId || !name.value.trim()) return;
   busy.value = true;
   error.value = '';
   try {
@@ -47,6 +52,7 @@ async function move() {
       fileName: /\.excalidraw$/i.test(props.relativePath||'') ? (/\.excalidraw$/i.test(name.value) ? name.value : name.value+'.excalidraw') : (name.value.endsWith('.md') ? name.value : name.value + '.md'),
       expectedModifiedAt: props.modifiedAt,
       requestId,
+      updateReferences: updateReferences.value,
     };
     // Multi-document journal receipts can exceed 15 s; bound this wait to the 60 s write lease.
     const result=await withOperationPreviews(()=>api<MoveNoteResult>(`/api/notes/${props.noteId}/move`,'POST',input,{timeoutMs:60000}));
@@ -93,6 +99,8 @@ async function move() {
     <p class="muted">
       保持笔记身份、历史版本和分享链接，不会覆盖已有文件。跨目录时会先核对相对引用。
     </p>
+    <MoveReferenceReview v-if="show && relativePath" :path="relativePath" @ready="referencesReady = $event" />
+    <label><input v-model="updateReferences" type="checkbox" :disabled="busy" /> 同时更新引用链接</label>
     <div v-if="referenceReview" class="move-reference-help">
       <p>本次没有移动笔记，下面的目标参数仍保留。</p>
       <ol>
@@ -141,7 +149,7 @@ async function move() {
           html-type="submit"
           aria-label="确认移动"
           :loading="busy"
-          :disabled="busy || !name.trim()"
+          :disabled="busy || !referencesReady || !name.trim()"
           >确认移动</AButton
         >
       </div>

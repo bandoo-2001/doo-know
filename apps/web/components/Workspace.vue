@@ -2,6 +2,9 @@
 import { attachmentAccept } from '../../../shared/media';
 import { restoreHistory } from '../diagrams/history-restore';
 import NoteCopyDialog from './NoteCopyDialog.vue';
+import MoveReferenceReview from './MoveReferenceReview.vue';
+import { completeOrganizationOperation, withOperationPreviews } from '../diagrams/operation-previews';
+import type { DirectoryInfo, OrganizeInput, OrganizationReply } from '../../../shared/organization-contracts';
 import '../whiteboards/whiteboards.css';
 import { createPrimaryDocument, pendingCreation, cancelCreation, type PendingCreation } from '../diagrams/primary-creation';
 import { diagramFences } from '../../../shared/diagram-fences';
@@ -21,14 +24,14 @@ import { knowledgeMarkdown } from '../../../shared/knowledge-markdown';
 
 import { defineAsyncComponent, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, useId } from 'vue';
 import { NModal, NAlert } from 'naive-ui';
-import { Button as AButton, Input as AInput, Alert as AAlert, Select as ASelect, Popover as APopover } from 'ant-design-vue';
+import { Button as AButton, Input as AInput, Alert as AAlert, Select as ASelect, Popover as APopover, Dropdown as ADropdown, Menu as AMenu, MenuItem as AMenuItem } from 'ant-design-vue';
 import ToDooCaptureDialog from './to-doo/ToDooCaptureDialog.vue';
 import ToDooListTreeSelect from './to-doo/ToDooListTreeSelect.vue';
 import MarkdownIt from 'markdown-it';
 import { markdownStyles } from '../../../shared/markdown-styles';
 import DOMPurify from 'dompurify';
 import type { NoteDocument, TreeEntry } from '../../../shared/contracts';
-import { officeExtensions, officeFormat, officeLabels, type OfficeDocument } from '../../../shared/office';
+import { officeFormat, officeLabels, type OfficeDocument } from '../../../shared/office';
 import { api, ApiError, resetCsrf } from '../api';
 import { copyText } from '../copy-text';
 import Icon from './Icon.vue';
@@ -224,10 +227,6 @@ const OfficeFileView = defineAsyncComponent(() => import('./OfficeFileView.vue')
 const officeView = ref<InstanceType<typeof OfficeFileView>>();
 const activeOffice = ref<OfficeDocument>();
 const officeDirty = computed(() => !!officeView.value?.hasUnsavedChanges());
-const officeInput = ref<HTMLInputElement>();
-const officeAccept = officeExtensions.map(ext => '.' + ext).join(',');
-const officeUploading = ref('');
-let uploadDestination: { folder: string; intent: number; scope: NonNullable<typeof draftScope.value> } | undefined;
 let confirmedOfficeLeave = -1;
 function allowOfficeLeave(intent: number) {
   if (panel.value !== 'office' || !officeDirty.value || confirmedOfficeLeave === intent) return true;
@@ -419,53 +418,187 @@ function openImport() {
     folder.value || note.value?.relativePath.split('/').slice(0, -1).join('/') || '00-Inbox';
   importOpen.value = true;
 }
-function chooseNotebookFiles(parent?: string) {
-  if (!treeLoaded.value || officeUploading.value || !draftScope.value) return;
+const libraryFilesInput = ref<HTMLInputElement>();
+const libraryFolderInput = ref<HTMLInputElement>();
+const uploadMenuOpen = ref(false);
+const libraryUpload = ref<{ folder: string; total: number; processed: number }>();
+const libraryFileAction = ref<{ kind: 'move' | 'delete'; entry: TreeEntry; folder: string; name: string }>();
+const libraryFileBusy = ref(false), libraryFileError = ref('');
+const libraryReferencesReady = ref(false);
+const updateLibraryReferences = ref(true);
+let libraryMoveRequestId = '';
+let pendingFolderMove: OrganizeInput | undefined;
+watch(
+  [() => libraryFileAction.value?.folder, () => libraryFileAction.value?.name, updateLibraryReferences],
+  () => {
+    libraryMoveRequestId = crypto.randomUUID();
+    pendingFolderMove = undefined;
+    libraryFileError.value = '';
+  },
+);
+let uploadDestination: { folder: string; intent: number; scope: NonNullable<typeof draftScope.value> } | undefined;
+
+function pickLibraryFiles(kind: 'files' | 'folder', target?: string) {
+  if (!treeLoaded.value || libraryUpload.value || !draftScope.value) return;
   createMenuOpen.value = false;
+  uploadMenuOpen.value = false;
   uploadDestination = {
-    folder: parent ?? (folder.value || (inboxAvailable.value ? '00-Inbox' : '')),
+    folder: target ?? (folder.value || (inboxAvailable.value ? '00-Inbox' : '')),
     scope: draftScope.value, intent: navigationIntent,
   };
-  officeInput.value?.click();
+  (kind === 'files' ? libraryFilesInput.value : libraryFolderInput.value)?.click();
 }
-async function uploadNotebookFiles(event: Event) {
+
+async function uploadLibraryFiles(event: Event) {
   const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
+  const files = Array.from(input.files || []);
   input.value = '';
-  const target = uploadDestination;
+  const destination = uploadDestination;
   uploadDestination = undefined;
-  if (!files.length || !target || officeUploading.value || !currentCreationScope(target.scope)) return;
-  const uploaded: OfficeDocument[] = [];
-  const failed: string[] = [];
+  if (!files.length || libraryUpload.value || !destination || !currentCreationScope(destination.scope)) return;
+  const target = destination.folder;
+  libraryUpload.value = { folder: target, total: files.length, processed: 0 };
+  error.value = '';
+  const failures: string[] = [];
+  let uploaded = 0;
   try {
-    const url = '/api/office/documents?' + new URLSearchParams({ folder: target.folder });
     for (const file of files) {
-      if (!currentCreationScope(target.scope)) return;
-      officeUploading.value = file.name;
+      if (!alive || !currentCreationScope(destination.scope)) return;
+      const path = file.webkitRelativePath || file.name;
+      const query = new URLSearchParams({ folder: target, path });
+      const body = new FormData();
+      body.append('file', file);
       try {
-        if (!officeFormat(file.name)) throw Error('支持 .docx、.xlsx、.pptx 和 .pdf');
-        const body = new FormData();
-        body.append('file', file);
-        uploaded.push(await api<OfficeDocument>(url, 'POST', body, { timeoutMs: 60_000 }));
+        await api('/api/library-files?' + query, 'POST', body, { timeoutMs: 180_000 });
+        uploaded++;
       } catch (cause) {
-        failed.push(file.name + '：' + (cause instanceof Error ? cause.message : '上传失败'));
+        failures.push(`${path}：${cause instanceof Error ? cause.message : String(cause)}`);
+        if (cause instanceof ApiError && [401, 403, 503].includes(cause.status)) break;
+      } finally {
+        libraryUpload.value.processed++;
       }
     }
-    if (!currentCreationScope(target.scope)) return;
-    if (uploaded.length) {
-      await refresh();
-      if (!currentCreationScope(target.scope)) return;
-      tell(`已上传 ${uploaded.length} 个文件到${target.folder || '知识库根目录'}`);
-      if (currentIntent(target.intent)) {
+    if (!alive || !currentCreationScope(destination.scope)) return;
+    if (uploaded) tell(`已上传 ${uploaded} 个文件`);
+    if (failures.length) {
+      const remaining = files.length - libraryUpload.value.processed;
+      error.value = [
+        `${failures.length} 个文件上传失败`,
+        ...(remaining ? [`${remaining} 个文件未尝试`] : []),
+        ...failures.slice(0, 3),
+      ].join('；');
+    }
+    await refresh();
+    if (uploaded === 1 && files.length === 1 && !input.hasAttribute('webkitdirectory') && officeFormat(files[0].name) &&
+        currentCreationScope(destination.scope) && currentIntent(destination.intent)) {
+      const path = [target, files[0].name].filter(Boolean).join('/');
+      const entry = flat.value.find((item) => item.path === path);
+      if (entry?.type === 'office') {
         createOpen.value = false;
         query.value = '';
-        if (files.length === 1) await openOffice(uploaded[0]);
-        else if (target.folder) await select({type: 'folder', name: target.folder, path: target.folder});
-        else await browseRoot();
+        await openOffice(entry);
       }
     }
-    if (failed.length) showError(new Error(failed.join('；')));
-  } finally { officeUploading.value = ''; }
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    error.value = [error.value, '目录刷新失败：' + message].filter(Boolean).join('；');
+  } finally {
+    libraryUpload.value = undefined;
+  }
+}
+
+function libraryFileUrl(path: string) {
+  return '/api/library-files/download?' + new URLSearchParams({ path });
+}
+
+function downloadLibraryFile(path: string) {
+  const link = document.createElement('a');
+  link.href = libraryFileUrl(path);
+  link.download = '';
+  link.click();
+}
+
+function openLibraryEntry(entry: TreeEntry) {
+  downloadLibraryFile(entry.path);
+}
+async function applyLibraryFileAction() {
+  const target = libraryFileAction.value;
+  if (!target || libraryFileBusy.value || (target.kind === 'move' && !libraryReferencesReady.value)) return;
+  libraryFileBusy.value = true;
+  libraryFileError.value = '';
+  const moving = target.kind === 'move';
+  const movingFolder = moving && target.entry.type === 'folder';
+  try {
+    if (movingFolder) {
+      const from = target.entry.path;
+      if (!pendingFolderMove) {
+        const context = await api<{
+          libraryId: string; structureRevision: string; source: DirectoryInfo; toDirectoryId: string | null;
+        }>('/api/organization/directory-move-context?' + new URLSearchParams({ path: from, parent: target.folder }));
+        pendingFolderMove = {
+          requestId: libraryMoveRequestId, libraryId: context.libraryId,
+          expectedStructureRevision: context.structureRevision,
+          actions: [{
+            type: 'move_directory', directoryId: context.source.id, toDirectoryId: context.toDirectoryId,
+            name: target.name, expectedSubtreeRevision: context.source.subtreeRevision,
+            updateReferences: updateLibraryReferences.value,
+          }],
+        };
+      }
+      const receipt = await api<OrganizationReply>('/api/organization/operations', 'POST', pendingFolderMove);
+      const operation = await completeOrganizationOperation(receipt.operation.operationId);
+      const to = operation.result?.changes.find((change) => change.type === 'move_directory' && change.from === from)?.to;
+      if (!to) throw Error('无法核对文件夹的新位置');
+      const map = (path: string) => path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
+      expandedFolders.value = new Set([...expandedFolders.value].map(map));
+      libraryFileAction.value = undefined;
+      tell('文件夹已整理');
+      await run(async () => {
+        await refresh();
+        const next = map(folder.value);
+        if (panel.value === 'folder' && next !== folder.value)
+          await select({ type: 'folder', path: next, name: next.split('/').at(-1)! });
+        else if (panel.value === 'note' && note.value && !dirty.value && map(note.value.relativePath) !== note.value.relativePath)
+          await openNote(note.value.id);
+        else if (panel.value === 'office' && activeOffice.value?.relativePath) {
+          const path = map(activeOffice.value.relativePath);
+          if (path !== activeOffice.value.relativePath) {
+            const office = flat.value.find((item) => item.type === 'office' && item.path === path);
+            if (office?.type === 'office') await openOffice(office);
+          }
+        }
+      });
+      return;
+    }
+    const payload = {
+      path: target.entry.path,
+      ...(moving ? { folder: target.folder, name: target.name, updateReferences: updateLibraryReferences.value, requestId: libraryMoveRequestId } : {}),
+    };
+    const result = await withOperationPreviews(() =>
+      api<{ path?: string }>('/api/library-files/' + (moving ? 'move' : 'trash'), 'POST', payload, { timeoutMs: 60000 }),
+    );
+    libraryFileAction.value = undefined;
+    tell(moving ? '文件已整理' : '文件已移入回收站');
+    await run(async () => {
+      await refresh();
+      if (panel.value !== 'office' || activeOffice.value?.id !== target.entry.id) return;
+      const office = result.path && flat.value.find((item) => item.type === 'office' && item.path === result.path);
+      if (office && office.type === 'office') await openOffice(office);
+      else closeOffice();
+    });
+  } catch (cause) {
+    libraryFileError.value = cause instanceof Error ? cause.message : String(cause);
+    const messages: Record<string, string> = {
+      NAME_CONFLICT: '目标目录已有同名项目，请换一个名称。',
+      DIRECTORY_CYCLE: '文件夹不能移动到它的子目录中。',
+      SAME_PATH: '名称和位置没有变化。',
+      SUBTREE_VERSION_CONFLICT: '文件夹内容刚刚变化，请重新打开窗口再试。',
+      STRUCTURE_VERSION_CONFLICT: '目录结构刚刚变化，请重新打开窗口再试。',
+    };
+    libraryFileError.value = messages[libraryFileError.value] || libraryFileError.value;
+  } finally {
+    libraryFileBusy.value = false;
+  }
 }
 async function openOffice(doc: OfficeDocument, syncUrl = true, intent = ++navigationIntent) {
   if (panel.value === 'office' && activeOffice.value?.id === doc.id) return;
@@ -604,11 +737,8 @@ async function treeAction(entry: TreeEntry, action: TreeAction) {
       copyTarget.value=entry;copyIntent=navigationIntent;copyOpen.value=true;
     } else if (action === 'new-note' || action === 'new-folder' || action === 'new-whiteboard' || action === 'new-mindmap' || action === 'new-flowchart') {
       create(action === 'new-whiteboard'?'whiteboard':action === 'new-mindmap'?'mindmap':action === 'new-flowchart'?'flowchart':action === 'new-note' ? 'note' : 'folder', entry.path);
-    } else if (action === 'upload') {
-      chooseNotebookFiles(entry.path);
-    } else if (action === 'import') {
-      importFolder.value = entry.path;
-      importOpen.value = true;
+    } else if (action === 'upload-files' || action === 'upload-folder') {
+      pickLibraryFiles(action === 'upload-files' ? 'files' : 'folder', entry.path);
     } else if (action === 'open') {
       if (entry.type !== 'note' || note.value?.id !== entry.id) await select(entry);
       else {
@@ -618,13 +748,42 @@ async function treeAction(entry: TreeEntry, action: TreeAction) {
         drawer.value = false;
         navigation.commit({ note: entry.id, line: noteLine.value });
       }
-    } else if (action === 'download' && entry.type === 'office') {
-      const link = document.createElement('a');
-      link.href = '/api/office/documents/' + encodeURIComponent(entry.id) + '/download';
-      link.download = entry.name;
-      link.click();
-    } else if (action === 'download' && entry.id) {
-      await downloadNote({ id: entry.id, relativePath: entry.path });
+    } else if (action === 'download-complete' && !downloading.value) {
+      downloading.value = true;
+      try {
+        const delivery = await import('../diagrams/portable-download');
+        if (entry.type === 'folder') {
+          await delivery.downloadPortableFolder(entry.path);
+          tell('完整文件夹已下载');
+        } else if (entry.id) {
+          await delivery.downloadPortableDocument(entry.id);
+          tell('完整文档已下载');
+        }
+      } finally {
+        downloading.value = false;
+      }
+    } else if (action === 'download') {
+      if (entry.type === 'office') {
+        const link = document.createElement('a');
+        link.href = '/api/office/documents/' + encodeURIComponent(entry.id) + '/download';
+        link.download = entry.name;
+        link.click();
+      } else if (entry.type === 'file') downloadLibraryFile(entry.path);
+      else if (entry.id) await downloadNote({ id: entry.id, relativePath: entry.path });
+    } else if (((entry.type === 'file' || (entry.type === 'office' && !!entry.relativePath)) && (action === 'move' || action === 'delete')) ||
+        (entry.type === 'folder' && action === 'move')) {
+      const open = async () => {
+        libraryFileError.value = '';
+        libraryReferencesReady.value = false;
+        updateLibraryReferences.value = true;
+        libraryMoveRequestId = crypto.randomUUID();
+        pendingFolderMove = undefined;
+        libraryFileAction.value = { kind: action, entry, folder: entry.path.split('/').slice(0, -1).join('/'), name: entry.name };
+      };
+      if ((entry.type === 'folder' && (note.value?.relativePath.startsWith(entry.path + '/') ||
+          activeOffice.value?.relativePath?.startsWith(entry.path + '/'))) ||
+          (entry.type === 'office' && activeOffice.value?.id === entry.id)) await guard(open, ++navigationIntent);
+      else await open();
     } else if (action === 'delete' && entry.type === 'folder') {
       const confirm = async () => {
         folderDeleteTarget.value = { path: entry.path, requestId: crypto.randomUUID() };
@@ -751,6 +910,30 @@ const draftScope = localDrafts.scope,
   draftBusy = localDrafts.busy,
   draftError = localDrafts.error,
   draftSavedAt = localDrafts.savedAt;
+const expandedFolders = ref(new Set<string>());
+const expandedStorageKey = computed(() => draftScope.value &&
+  'dooknow.expanded-folders:' + JSON.stringify([draftScope.value.ownerId, draftScope.value.knowledgeId]));
+watch(expandedStorageKey, (key) => {
+  let paths: unknown;
+  try { paths = key && JSON.parse(localStorage.getItem(key) || '[]'); } catch {}
+  expandedFolders.value = new Set(Array.isArray(paths) ? paths.filter((path) => typeof path === 'string') : []);
+}, { immediate: true });
+watch([expandedStorageKey, selected], ([, path]) => {
+  const parts = path.split('/');
+  const next = new Set(expandedFolders.value);
+  for (let length = 1; length < parts.length; length++) next.add(parts.slice(0, length).join('/'));
+  if (next.size !== expandedFolders.value.size) expandedFolders.value = next;
+}, { immediate: true });
+watch(expandedFolders, (paths) => {
+  const key = expandedStorageKey.value;
+  try { if (key) localStorage.setItem(key, JSON.stringify([...paths])); } catch {}
+});
+function toggleExpandedFolder(path: string) {
+  const next = new Set(expandedFolders.value);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
+  expandedFolders.value = next;
+}
 const formatDisabled = computed(
   () =>
     !note.value ||
@@ -1277,7 +1460,11 @@ async function openNote(id: string, location?: number | { line: number; query: s
     }
   }, intent);
 }
-async function select(entry: TreeEntry, syncUrl = true, intent = ++navigationIntent) {
+async function select(entry: TreeEntry, syncUrl = true, intent = entry.type === 'file' ? navigationIntent : ++navigationIntent) {
+  if (entry.type === 'file') {
+    openLibraryEntry(entry);
+    return;
+  }
   await run(async () => {
     if (!currentIntent(intent)) return;
     if (entry.type === 'note' && entry.id === note.value?.id && panel.value === 'collection') {
@@ -2330,17 +2517,28 @@ async function downloadNote(
   downloading.value = true;
   await run(async () => {
     try {
-      let response: Response | undefined;
-      for (let attempt = 0; attempt < 60; attempt++) {
-        response = await fetch(`/api/notes/${target.id}/download`, {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(30000),
-        });
-        if (response.status !== 202) break;
-        await new Promise((resolve) => setTimeout(resolve, 500));
+      const download = (snapshotId?: string) => fetch(
+        `/api/notes/${target.id}/download` + (snapshotId ? '?' + new URLSearchParams({ snapshotId }) : ''),
+        { cache: 'no-store', signal: AbortSignal.timeout(30000) },
+      );
+      let response = await download();
+      if (response.status === 202) {
+        let { operation } = await response.json() as { operation: FileOperation };
+        const deadline = Date.now() + 30000;
+        while (['queued', 'running', 'committing'].includes(operation.status) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          operation = await api<FileOperation>(`/api/operations/${operation.operationId}`);
+        }
+        if (operation.status !== 'succeeded' || !operation.snapshotId) {
+          const code = operation.error?.code;
+          throw Error(code ? `文件准备失败（${code}）` : '文件暂未准备好，请稍后重新下载。');
+        }
+        response = await download(operation.snapshotId);
       }
-      if (!response?.ok || response.status === 202)
-        throw new Error('文件暂未准备好，请稍后重新下载。');
+      if (!response.ok || response.status === 202) {
+        const data = await response.json().catch(() => ({ error: '下载失败，请稍后重试。' }));
+        throw new ApiError(response.status, data);
+      }
       const blob = await response.blob(),
         url = URL.createObjectURL(blob),
         link = document.createElement('a');
@@ -2690,6 +2888,15 @@ function clickPreview(event: MouseEvent) {
   }
 }
 let searchEpoch = 0;
+const filenamePageSize = 20;
+const filenameLimit = ref(filenamePageSize);
+const localSearchMatches = computed(() =>
+  filenameResults(flat.value, query.value, searchDirectory.value, filenameLimit.value + 1),
+);
+const moreLocalMatches = computed(() => localSearchMatches.value.length > filenameLimit.value);
+function visibleFilenameMatches() {
+  return localSearchMatches.value.slice(0, filenameLimit.value);
+}
 function describeSearchFailure(cause: unknown) {
   const code =
     cause instanceof ApiError
@@ -2737,7 +2944,7 @@ async function searchPage(
   }));
   searchDegraded.value = !!response.degraded;
   searchReasons.value = response.reasons || [];
-  const local = filenameResults(flat.value, q, searchDirectory.value);
+  const local = visibleFilenameMatches();
   results.value = cursor
     ? mergeSearchResults(results.value, items, local)
     : mergeSearchResults(items, local);
@@ -2748,7 +2955,8 @@ function beginSearch(q: string) {
   clearTimeout(searchTimer);
   const epoch = ++searchEpoch;
   searchCursor.value = undefined;
-  results.value = filenameResults(flat.value, q, searchDirectory.value);
+  filenameLimit.value = filenamePageSize;
+  results.value = visibleFilenameMatches();
   searchDegraded.value = false;
   searchReasons.value = [];
   searchError.value = '';
@@ -2786,6 +2994,11 @@ function beginSearch(q: string) {
   searchTimer = setTimeout(() => void search(), 220);
 }
 async function moreSearch() {
+  if (moreLocalMatches.value) {
+    filenameLimit.value += filenamePageSize;
+    results.value = mergeSearchResults(results.value, visibleFilenameMatches());
+    return;
+  }
   if (searchBusy.value || !searchCursor.value) return;
   clearTimeout(searchTimer);
   searchWaiting.value = false;
@@ -2808,7 +3021,7 @@ watch(flat, () => {
     .map((item) => ({ ...item, filenameRank: undefined }));
   results.value = mergeSearchResults(
     contentHits,
-    filenameResults(flat.value, query.value, searchDirectory.value),
+    visibleFilenameMatches(),
   );
 });
 function shortcut(e: KeyboardEvent) {
@@ -2987,7 +3200,6 @@ async function closeNotebookDrawer() {
             aria-label="搜索笔记与目录"
             ><template #prefix><Icon name="search" :size="17" /></template
           ></AInput>
-          <input ref="officeInput" type="file" :accept="officeAccept" multiple hidden aria-label="选择要上传到知识库的文件" @change="run(() => uploadNotebookFiles($event))" />
           <div class="sidebar-create">
             <AButton
               type="primary"
@@ -3025,8 +3237,9 @@ async function closeNotebookDrawer() {
                   >
                     <Icon name="folder" />新建文件夹
                   </button>
-                  <button :disabled="!treeLoaded || !!officeUploading" @click="chooseNotebookFiles()"><Icon name="upload" />上传文件</button>
                   <button @click="openImport"><Icon name="file" />导入 Markdown</button>
+                  <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('files')"><Icon name="upload" />上传文件</button>
+                  <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('folder')"><Icon name="folder" />上传文件夹</button>
                   <button :disabled="!treeLoaded" @click="openWebCapture"><Icon name="link" />保存网页</button>
                 </div></template
               >
@@ -3092,8 +3305,8 @@ async function closeNotebookDrawer() {
               class="search-result"
               @click="
                 run(() =>
-                  r.type === 'folder'
-                    ? select({ type: 'folder', name: r.title, path: r.relativePath })
+                  r.type === 'folder' || r.type === 'file'
+                    ? select({ type: r.type, name: r.title, path: r.relativePath })
                     : r.type === 'office' ? openOfficeById(r.id) : openNote(r.id, r.filenameMatch ? r.line : { line: r.line || 1, query: searchNeedle(query) }),
                 )
               "
@@ -3114,7 +3327,7 @@ async function closeNotebookDrawer() {
             </p>
             <p v-if="results.length" class="muted search-results-count">
               已显示 {{ results.length }}
-              {{ results.some((item) => item.type === 'folder') ? '项' : '篇' }}
+              {{ results.some((item) => item.type === 'folder' || item.type === 'file' || item.type === 'office') ? '项' : '篇' }}
             </p>
             <p
               v-if="searchBusy || searchWaiting"
@@ -3133,9 +3346,9 @@ async function closeNotebookDrawer() {
               <AButton size="small" @click="settings('search')">检查搜索设置</AButton>
             </div>
             <AButton
-              v-if="searchCursor && !searchError"
-              :loading="searchBusy"
-              :disabled="searchBusy"
+              v-if="moreLocalMatches || (searchCursor && !searchError)"
+              :loading="searchBusy && !moreLocalMatches"
+              :disabled="searchBusy && !moreLocalMatches"
               @click="moreSearch"
               >加载更多搜索结果</AButton
             >
@@ -3168,9 +3381,11 @@ async function closeNotebookDrawer() {
             v-else
             :entries="tree"
             :selected="selected"
+            :expanded="expandedFolders"
             :menu-path="treeMenuPath"
             @select="select"
             @menu="showTreeMenu"
+            @toggle="toggleExpandedFolder"
           />
         </div>
         <div v-if="gitAvailable || mcpAvailable" class="sidebar-tools">
@@ -3262,9 +3477,12 @@ async function closeNotebookDrawer() {
       <NAlert v-if="error" type="error" closable @close="error = ''" class="global-error">{{
         error
       }}</NAlert>
-      <div v-if="uploadBusy || officeUploading" class="asset-upload-status" role="status" aria-live="polite" aria-busy="true">
+      <NAlert v-if="libraryUpload" type="info" class="global-error" role="status">
+        正在上传到 {{ libraryUpload.folder || '知识库根目录' }}（{{ libraryUpload.processed }}/{{ libraryUpload.total }}）
+      </NAlert>
+      <div v-if="uploadBusy" class="asset-upload-status" role="status" aria-live="polite" aria-busy="true">
         <span class="upload-progress-indicator" aria-hidden="true"></span>
-        <span>上传中 · {{ officeUploading || uploadName }}</span>
+        <span>上传中 · {{ uploadName }}</span>
       </div>
       <div v-if="uploadFailure && note?.id === uploadFailure.request.noteId && panel === 'note'" class="asset-upload-status upload-failure" role="alert">
         <span>{{ uploadFailure.file.name }} 上传失败：{{ uploadFailure.message }}</span>
@@ -3640,7 +3858,7 @@ async function closeNotebookDrawer() {
               @click="quickNote"
               >快速记录</AButton
             >
-            <AButton :disabled="!!officeUploading" @click="chooseNotebookFiles()">上传文件</AButton>
+            <AButton :disabled="!!libraryUpload" @click="pickLibraryFiles('files')">上传文件</AButton>
             <AButton type="text" @click="openImport">导入 Markdown</AButton>
           </div>
         </div>
@@ -3653,7 +3871,8 @@ async function closeNotebookDrawer() {
               <h1>{{ folder.split('/').at(-1) }}</h1>
               <p class="folder-info">
                 {{ folderEntries.filter((x) => x.type === 'folder').length }} 个文件夹 ·
-                {{ folderEntries.filter((x) => x.type !== 'folder').length }} 个文档
+                {{ folderEntries.filter((x) => x.type === 'note').length }} 篇笔记 ·
+                {{ folderEntries.filter((x) => x.type === 'file' || x.type === 'office').length }} 个文件
               </p>
             </div>
             <div class="folder-actions">
@@ -3662,8 +3881,28 @@ async function closeNotebookDrawer() {
               >
               <AButton @click="create('folder')"
                 ><template #icon><Icon name="plus" /></template>新建文件夹</AButton
-              ><AButton :disabled="!!officeUploading" @click="chooseNotebookFiles(folder)">上传文件</AButton>
-              <AButton @click="openImport">导入 Markdown</AButton>
+              >
+              <AButton.Group role="group" aria-label="上传">
+                <AButton :disabled="!!libraryUpload" @click="pickLibraryFiles('files')">
+                  <template #icon><Icon name="upload" /></template>上传文件
+                </AButton>
+                <ADropdown v-model:open="uploadMenuOpen" :trigger="['click']" placement="bottomRight">
+                  <AButton
+                    class="folder-upload-toggle"
+                    aria-label="更多上传选项"
+                    aria-haspopup="menu"
+                    :aria-expanded="uploadMenuOpen"
+                    :disabled="!!libraryUpload"
+                  >
+                    <template #icon><Icon name="chevron" /></template>
+                  </AButton>
+                  <template #overlay>
+                    <AMenu :selectable="false">
+                      <AMenuItem key="folder" @click="pickLibraryFiles('folder')">上传文件夹</AMenuItem>
+                    </AMenu>
+                  </template>
+                </ADropdown>
+              </AButton.Group>
             </div>
           </div>
         </header>
@@ -3691,7 +3930,7 @@ async function closeNotebookDrawer() {
                   }}</span>
                 </button>
               </td>
-              <td>{{ entry.type === 'folder' ? '文件夹' : entry.type === 'office' ? officeLabels[entry.fileType] : entry.documentType==='mindmap'?'脑图':entry.documentType==='flowchart'?'流程图':entry.documentType==='whiteboard'?'白板':'Markdown' }}</td>
+              <td>{{ entry.type === 'folder' ? '文件夹' : entry.type === 'office' ? officeLabels[entry.fileType] : entry.type === 'file' ? (/\.([^.]+)$/.exec(entry.name)?.[1]?.toUpperCase() || '文件') : entry.documentType==='mindmap'?'脑图':entry.documentType==='flowchart'?'流程图':entry.documentType==='whiteboard'?'白板':'Markdown' }}</td>
               <td :title="entry.path">
                 {{
                   entry.updatedAt
@@ -3720,7 +3959,7 @@ async function closeNotebookDrawer() {
         <div class="folder-empty">
           <Icon name="file" :size="44" />
           <p>
-            {{ folderEntries.length ? '选择文件即可打开' : '这里还没有笔记，记录第一个想法吧' }}
+            {{ folderEntries.length ? '选择文件以打开或下载' : '这个文件夹为空' }}
           </p>
           <AButton v-if="!folderEntries.length" type="primary" @click="create('note')"
             >新建笔记</AButton
@@ -3768,6 +4007,41 @@ async function closeNotebookDrawer() {
       :favorite-busy="favoriteBusy"
       @action="treeAction"
     />
+    <input ref="libraryFilesInput" type="file" multiple hidden aria-label="选择要上传的文件" @change="uploadLibraryFiles" />
+    <input ref="libraryFolderInput" type="file" multiple webkitdirectory hidden aria-label="选择要上传的文件夹" @change="uploadLibraryFiles" />
+    <NModal
+      :show="!!libraryFileAction"
+      preset="card"
+      class="dialog-card"
+      :title="libraryFileAction?.kind === 'move' ? (libraryFileAction.entry.type === 'folder' ? '重命名或移动文件夹' : '重命名或移动文件') : '文件移入回收站？'"
+      :aria-label="libraryFileAction?.kind === 'move' ? (libraryFileAction.entry.type === 'folder' ? '重命名或移动文件夹' : '重命名或移动文件') : '文件移入回收站？'"
+      :mask-closable="!libraryFileBusy"
+      :close-on-esc="!libraryFileBusy"
+      :closable="!libraryFileBusy"
+      @update:show="libraryFileAction = undefined"
+    >
+      <form v-if="libraryFileAction" @submit.prevent="applyLibraryFileAction">
+        <p>{{ libraryFileAction.entry.path }}</p>
+        <template v-if="libraryFileAction.kind === 'move'">
+          <MoveReferenceReview :path="libraryFileAction.entry.path" :subtree="libraryFileAction.entry.type === 'folder'" @ready="libraryReferencesReady = $event" />
+          <label><input v-model="updateLibraryReferences" type="checkbox" :disabled="libraryFileBusy" /> 同时更新引用链接</label>
+          <DirectoryTreeSelect v-model:value="libraryFileAction.folder"
+            :folders="libraryFileAction.entry.type === 'folder'
+              ? folders.filter(({ value }) => value !== libraryFileAction?.entry.path && !value.startsWith(libraryFileAction?.entry.path + '/'))
+              : folders"
+            label="目标目录" :disabled="libraryFileBusy" />
+          <AInput v-model:value="libraryFileAction.name" :aria-label="libraryFileAction.entry.type === 'folder' ? '文件夹名' : '文件名'" :maxlength="180" :disabled="libraryFileBusy" />
+        </template>
+        <AAlert v-if="libraryFileError" type="error" :message="libraryFileError" role="alert" />
+        <div class="dialog-actions">
+          <AButton :disabled="libraryFileBusy" @click="libraryFileAction = undefined">取消</AButton>
+          <AButton type="primary" :danger="libraryFileAction.kind === 'delete'" :loading="libraryFileBusy"
+            :disabled="libraryFileAction.kind === 'move' && !libraryReferencesReady" html-type="submit">
+            {{ libraryFileAction.kind === 'move' ? '保存位置' : '移入回收站' }}
+          </AButton>
+        </div>
+      </form>
+    </NModal>
     <NoteMoveDialog
       v-model:show="moveOpen"
       :note-id="moveTarget?.id"
@@ -3901,7 +4175,7 @@ async function closeNotebookDrawer() {
           @click="quickNote"
           >快速记录到收集箱</AButton
         >
-        <AButton v-if="createKind === 'note'" type="text" :disabled="createBusy || inboxBusy || !!officeUploading" @click="chooseNotebookFiles(newFolder)"><Icon name="upload" :size="15" /> 上传文件</AButton>
+        <AButton v-if="createKind === 'note'" type="text" :disabled="createBusy || inboxBusy || !!libraryUpload" @click="pickLibraryFiles('files', newFolder)"><Icon name="upload" :size="15" /> 上传文件</AButton>
         <AAlert v-if="dialogError" type="error" :message="dialogError" role="alert" />
         <label>所在目录</label
         ><DirectoryTreeSelect

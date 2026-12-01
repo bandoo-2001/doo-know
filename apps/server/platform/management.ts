@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { basename, dirname } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { HostConfig } from '../../../shared/platform-contracts.js';
@@ -30,6 +30,7 @@ import { workspaceWriteSync, workspaceExclusive } from '../../../packages/core/w
 import { releaseInfo } from './release.js';
 import { managementStorage } from './management-storage.js';
 import { trashFile, purgeTrashFile } from './management-trash.js';
+import { libraryFileDestination, moveLibraryFile } from '../knowledge/library-files.js';
 import { folderTrashSize, restoreFolder, recoverFolders } from '../../../packages/core/folders.js';
 import { shareState, type ShareRow } from '../../../packages/core/share-policy.js';
 
@@ -305,14 +306,14 @@ export function registerManagementRoutes(
     recoverFolders(runtime.config, db);
     const rows = db
       .prepare(
-        `SELECT * FROM (SELECT n.id,n.path,n.trash_path,(SELECT max(o.updated_at) FROM write_intents w JOIN operations o ON o.id=w.id WHERE w.note_id=n.id AND w.kind='archive' AND w.status='recorded') deleted_at,'note' type,NULL identity FROM notes n WHERE n.active=0 AND n.trash_path IS NOT NULL UNION ALL SELECT id,path,NULL,deleted_at,'folder',identity FROM folder_trash WHERE state='trashed') WHERE id>? AND (?='' OR instr(lower(path),lower(?))>0) ORDER BY id LIMIT ?`,
+        `SELECT * FROM (SELECT n.id,n.path,n.trash_path,(SELECT max(o.updated_at) FROM write_intents w JOIN operations o ON o.id=w.id WHERE w.note_id=n.id AND w.kind='archive' AND w.status='recorded') deleted_at,'note' type,NULL identity FROM notes n WHERE n.active=0 AND n.trash_path IS NOT NULL UNION ALL SELECT id,path,NULL,deleted_at,'folder',identity FROM folder_trash WHERE state='trashed' UNION ALL SELECT id,path,trash_path,deleted_at,'file',NULL FROM library_file_trash) WHERE id>? AND (?='' OR instr(lower(path),lower(?))>0) ORDER BY id LIMIT ?`,
       )
       .all(after, filter, filter, limit + 1) as {
       id: string;
       path: string;
       trash_path: string;
       deleted_at: number | null;
-      type: 'note' | 'folder';
+      type: 'note' | 'folder' | 'file';
       identity: string;
     }[];
     const proof: Record<string, TrashProof> = Object.create(null);
@@ -335,7 +336,7 @@ export function registerManagementRoutes(
       }
       return {
         id: r.id,
-        title: r.type === 'folder' ? basename(r.path) : basename(r.path, '.md'),
+        title: basename(r.path, r.type === 'note' ? '.md' : undefined),
         type: r.type,
         relativePath: r.path,
         deletedAt: r.deleted_at ? new Date(r.deleted_at).toISOString() : null,
@@ -384,6 +385,21 @@ export function registerManagementRoutes(
                 sha256(JSON.stringify([ownerId, input.requestId, id])),
               );
               return { id, ok: true, relativePath: result.relativePath };
+            }
+            if (id.startsWith('file-')) {
+              const row = db.prepare('SELECT path,trash_path FROM library_file_trash WHERE id=?').get(id) as
+                { path: string; trash_path: string } | undefined;
+              if (!row) fail(409, 'RESTORE_UNAVAILABLE');
+              const parent = dirname(row.path);
+              const target = libraryFileDestination(
+                runtime.config.knowledgeRoot, parent === '.' ? '' : parent,
+                (fileNames[id] as string | undefined) || basename(row.path),
+              );
+              trashFile(runtime.config.knowledgeRoot, id, row.trash_path, (file) =>
+                moveLibraryFile(file, target.file),
+              );
+              db.prepare('DELETE FROM library_file_trash WHERE id=?').run(id);
+              return { id, ok: true, relativePath: target.path };
             }
             runtime.recovery.restore(
               id,

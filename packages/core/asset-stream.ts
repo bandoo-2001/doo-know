@@ -8,7 +8,7 @@ import {
   readSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { HttpError } from './errors.js';
 export type AssetDescriptor = {
   path: string;
@@ -44,6 +44,8 @@ export function openAsset(
       throw new HttpError(409, '附件已变化');
   };
   check();
+  if (!descriptor.sizeBytes && options.start === undefined && options.end === undefined)
+    return Readable.from([]);
   const start = options.start ?? 0,
     end = options.end ?? descriptor.sizeBytes - 1;
   if (

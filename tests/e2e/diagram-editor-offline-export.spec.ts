@@ -7,7 +7,7 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import MarkdownIt from 'markdown-it';
-import { extractArchive } from '../../apps/server/platform/archive';
+import { extractDownloadedZip } from '../support/portable-zip';
 import type { DiagramDocumentType } from '../../shared/diagram-document';
 import type { DiagramResource } from '../../shared/diagram-resource';
 import type { NoteDocument } from '../../shared/contracts';
@@ -154,16 +154,16 @@ for (const [type, label] of [
     const downloading = page.waitForEvent('download');
     await clickNoteAction(page, '下载完整文档');
     const download = await downloading;
-    expect(download.suggestedFilename()).toMatch(/\.tar\.gz$/);
+    expect(download.suggestedFilename()).toMatch(/\.zip$/);
     await mkdir(artifacts, { recursive: true });
-    const archive = join(artifacts, type + '.tar.gz');
+    const archive = join(artifacts, type + '.zip');
     await download.saveAs(archive);
     const temporary = await mkdtemp(join(tmpdir(), 'dooknow-real-editor-offline-'));
     let server: Server | undefined, context: BrowserContext | undefined;
     try {
       const extracted = join(temporary, 'extracted');
       await mkdir(extracted);
-      await extractArchive(archive, extracted);
+      await extractDownloadedZip(archive, extracted);
       const moved = join(temporary, '另一个目录 空格 (relocated)');
       await rename(extracted, moved);
       const manifest = JSON.parse(

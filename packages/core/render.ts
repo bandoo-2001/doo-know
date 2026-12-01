@@ -3,9 +3,15 @@ import {knowledgeMarkdown} from '../../shared/knowledge-markdown.js';
 import {diagramFences} from '../../shared/diagram-fences.js';
 import {whiteboardReference} from '../../shared/whiteboard.js';
 import MarkdownIt from 'markdown-it';
-import sanitizeHtml from 'sanitize-html';
+import { createRequire } from 'node:module';
 import { dirname, posix } from 'node:path';
 import { markdownStyles } from '../../shared/markdown-styles.js';
+const require = createRequire(import.meta.url);
+// The CommonJS sanitizer requires the same ESM parser used by web capture.
+// Load it after the server graph has linked that parser.
+export function loadHtmlSanitizer(): typeof import('sanitize-html') {
+  return require('sanitize-html');
+}
 export const markdown = new MarkdownIt({ html: false, linkify: true, breaks: false }).use(
   markdownStyles,
 ).use(markdownTasks).use(knowledgeMarkdown).use(diagramFences);
@@ -99,6 +105,7 @@ export function renderMarkdown(
     }
   };
   visit(tokens);
+  const sanitizeHtml = loadHtmlSanitizer();
   const html = sanitizeHtml(markdown.renderer.render(tokens, markdown.options, {}), {
     allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img'],
     allowedAttributes: {

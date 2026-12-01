@@ -39,6 +39,7 @@ const allowed: Record<string, string> = {
   ...MEDIA_MIMES,
 };
 const max = 10 * 1024 * 1024;
+export const isNoteAsset = (path: string) => Object.hasOwn(allowed, extname(path).toLowerCase());
 function sniff(bytes: Buffer) {
   if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
     return 'image/png';

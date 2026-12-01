@@ -27,12 +27,12 @@ export function filenameResults(
     if (directory && entry.path !== directory && !entry.path.startsWith(directory + '/')) continue;
     if (entry.type === 'note' && !entry.id) continue;
     const path = entry.type === 'office' ? entry.relativePath ?? entry.name : entry.path;
-    const rank = filenameMatchRank(path, query, entry.type === 'folder' ? 'folder' : 'note');
+    const rank = filenameMatchRank(path, query, entry.type === 'office' ? 'file' : entry.type);
     if (rank === undefined || buckets[rank].length >= limit) continue;
     buckets[rank].push({
-      id: entry.type === 'folder' ? 'folder:' + entry.path : entry.id!,
+      id: entry.type === 'note' || entry.type === 'office' ? entry.id! : entry.type + ':' + entry.path,
       type: entry.type,
-      title: entry.name.replace(/\.md$/i, ''),
+      title: entry.type === 'note' ? entry.name.replace(/\.md$/i, '') : entry.name,
       relativePath: path,
       snippet: entry.type === 'folder' ? '文件夹 · 打开查看内容' : '文件名与目录位置匹配',
       line: 1,

@@ -52,6 +52,7 @@ export function collectNativeLinkChanges(
     archive?: ArchivedDiagramContext;
     noteTrash?: ArchivedNoteDiagramContext;
     referenceMapping?: ReadonlyMap<string, string>;
+    rewriteFileUrls?: boolean;
   } = {},
 ) {
   const registry = diagramOperationPreviewRegistry(config, db, p),
@@ -114,6 +115,9 @@ export function collectNativeLinkChanges(
       note.path,
       target,
       moves,
+      false,
+      undefined,
+      options.rewriteFileUrls ? config.origin : undefined,
     ).content;
     let primary: PreparedDiagramPrimary | undefined;
     const prepare = (
@@ -137,9 +141,12 @@ export function collectNativeLinkChanges(
         sourcePath ? nextBase : target,
         moves,
         true,
+        undefined,
+        options.rewriteFileUrls ? config.origin : undefined,
       );
       const existingChanges = sourcePath
-        ? rewriteLibraryReferences(source, sourcePath, relocatePath(sourcePath, moves), moves, true)
+        ? rewriteLibraryReferences(source, sourcePath, relocatePath(sourcePath, moves), moves, true,
+            undefined, options.rewriteFileUrls ? config.origin : undefined)
             .changed
         : false;
       if (!final.changed && !existingChanges) return;
@@ -430,8 +437,9 @@ export function planNativeLinkChanges(
   db: AppDatabase,
   p: Principal,
   moves: { from: string; to: string }[],
+  options?: Parameters<typeof collectNativeLinkChanges>[4],
 ) {
-  const { rewrites, needs } = collectNativeLinkChanges(config, db, p, moves);
+  const { rewrites, needs } = collectNativeLinkChanges(config, db, p, moves, options);
   if (needs.length)
     fail(409, 'DIAGRAM_PREVIEW_REQUIRED', '请为操作计划的最终源码生成预览后继续', false, {
       planId: needs[0].snapshotId,

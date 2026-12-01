@@ -68,13 +68,14 @@ export function rewriteDestinations(
   const replacements = markdownDestinationSpans(markdown)
     .flatMap((span) => {
       const own = navigation && internalNoteNavigation(span.url, navigation.origin);
+      const file = navigation && internalFileNavigation(span.url, navigation.origin);
       const local = own
           ? navigation!.notePaths.get(own.noteId)
-          : localReference(sourcePath, span.url),
+          : file?.path ?? localReference(sourcePath, span.url),
         mapped = (local && mapping.get(local)) || mapping.get(span.url);
       if (!mapped) return [];
       const suffix = (
-        own ? own.fragment : mapping.has(span.url) ? '' : span.url.match(/[?#].*$/)?.[0] || ''
+        own ? own.fragment : file?.suffix ?? (mapping.has(span.url) ? '' : span.url.match(/[?#].*$/)?.[0] || '')
       ).replace(/[!'()*]/g, encodePortablePathSegment);
       const url =
         posix
@@ -118,6 +119,15 @@ export function internalNoteNavigation(
     return;
   }
 }
+export function internalFileNavigation(value: string, origin: string) {
+  try {
+    const url = new URL(value, origin);
+    if (url.origin !== new URL(origin).origin ||
+      !/^\/api\/library-files\/(?:download|pdf)$/.test(url.pathname)) return;
+    const path = url.searchParams.get('path');
+    if (path) return { path, suffix: url.hash };
+  } catch {}
+}
 /** Catch app-owned autolinks/other navigation forms for which no safe source
  * destination span was available. Code examples remain opaque. */
 export function unresolvedInternalNavigation(markdown: string, origin: string): string | undefined {
@@ -125,7 +135,7 @@ export function unresolvedInternalNavigation(markdown: string, origin: string): 
     for (const token of tokens) {
       if (token.type === 'link_open') {
         const url = String(token.attrGet('href') || '');
-        if (internalNoteNavigation(url, origin)) return url;
+        if (internalNoteNavigation(url, origin) || internalFileNavigation(url, origin)) return url;
         try {
           const asset = new URL(url, origin);
           if (

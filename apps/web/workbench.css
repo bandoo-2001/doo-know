@@ -353,6 +353,7 @@
 }
 .folder-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
@@ -374,6 +375,7 @@
 }
 .folder-actions {
   display: flex;
+  flex-wrap: wrap;
   max-width: 100%;
   align-items: center;
   justify-content: flex-end;
@@ -393,6 +395,13 @@
 .folder-actions svg {
   width: 15px;
   height: 15px;
+}
+.folder-actions .folder-upload-toggle.ant-btn {
+  width: 32px;
+  padding-inline: 0;
+}
+.folder-upload-toggle svg {
+  transform: rotate(90deg);
 }
 .folder-table thead {
   background: var(--surface-soft);

@@ -196,6 +196,7 @@ export function moveService(config: AppConfig, db: AppDatabase, record: (intent:
     fileName: string,
     expectedModifiedAt: string,
     requestId: string,
+    updateIncoming?: boolean,
   ) {
     if (p.policyVersion === 2) requireScope(p, 'knowledge:organize');
     assertRoot(config, db);
@@ -214,13 +215,15 @@ export function moveService(config: AppConfig, db: AppDatabase, record: (intent:
 
     authorizePath(p, note.path, 'knowledge:write');
     authorizePath(p, path, 'knowledge:write');
+    const params = { id, folderPath, fileName, expectedModifiedAt,
+      ...(updateIncoming !== undefined ? { updateIncoming } : {}) };
     const prior = db
       .prepare(
         "SELECT * FROM operations WHERE principal=? AND client_id=? AND kind='move' AND request_id=?",
       )
       .get(p.id, p.clientId, requestId) as any;
     if (prior) {
-      beginOperation(db, p, 'move', requestId, { id, folderPath, fileName, expectedModifiedAt });
+      beginOperation(db, p, 'move', requestId, params);
       if (prior.status === 'succeeded') return existingResult(prior);
       const recovered = recoverJournalDocumentMove(config, db, p, prior);
       if (recovered) return recovered;
@@ -243,19 +246,17 @@ export function moveService(config: AppConfig, db: AppDatabase, record: (intent:
     const moves = [{ from: note.path, to: path }];
     let native: ReturnType<typeof planNativeLinkChanges>;
     try {
-      native = planNativeLinkChanges(config, db, p, moves);
+      native = planNativeLinkChanges(config, db, p, moves, {
+        notes: updateIncoming === false ? [{ id, path: note.path }] : undefined,
+        rewriteFileUrls: updateIncoming === true,
+      });
     } catch (error) {
       if (
         error instanceof KnowledgeError &&
         error.code === 'DIAGRAM_PREVIEW_REQUIRED' &&
         Array.isArray(error.details.documents)
       ) {
-        const pending = beginOperation(db, p, 'move', requestId, {
-          id,
-          folderPath,
-          fileName,
-          expectedModifiedAt,
-        });
+        const pending = beginOperation(db, p, 'move', requestId, params);
         db.prepare(
           "UPDATE operations SET status='awaiting_preview',error=?,updated_at=? WHERE id=?",
         ).run(
@@ -294,6 +295,7 @@ export function moveService(config: AppConfig, db: AppDatabase, record: (intent:
       false,
     );
     if (
+      (updateIncoming === true && path !== note.path) ||
       native.size ||
       rewrite.changed ||
       (dirname(note.path) !== dirname(path) &&
@@ -306,11 +308,12 @@ export function moveService(config: AppConfig, db: AppDatabase, record: (intent:
         expectedModifiedAt,
         requestId,
         hash: sha256(currentContent),
+        updateIncoming,
       });
       return result;
     }
     const op = workspaceBegin(db, () =>
-      beginOperation(db, p, 'move', requestId, { id, folderPath, fileName, expectedModifiedAt }),
+      beginOperation(db, p, 'move', requestId, params),
     );
     if (!op.fresh) return existingResult(op.operation);
     let prepared = false,
