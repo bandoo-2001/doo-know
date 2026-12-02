@@ -15,10 +15,14 @@ it('serves fixed OAuth discovery and public client registration while protecting
     const resource = await f.app.inject({ url: '/.well-known/oauth-protected-resource/mcp' });
     expect(resource.statusCode).toBe(200); expect(resource.json().resource).toBe(f.config.origin + '/mcp');
     expect(resource.json().authorization_servers).toEqual([metadata.json().issuer]);
+    const headers = await loginFixtureOwner(f);
+    const enabled = await f.app.inject({
+      method: 'PUT', url: '/api/platform/mcp/enabled', headers, payload: { enabled: true },
+    });
+    expect(enabled.statusCode, enabled.body).toBe(200);
     const client = await f.app.inject({ method: 'POST', url: '/api/auth/oauth2/register',
       payload: { client_name: 'fixture', redirect_uris: ['https://client.example/callback'], token_endpoint_auth_method: 'none', scope: 'knowledge:read offline_access' } });
-    expect(client.statusCode).toBe(201);
-    const headers = await loginFixtureOwner(f);
+    expect(client.statusCode, client.body).toBe(201);
     expect((await f.app.inject({ method: 'POST', url: '/api/platform/mcp/oauth/consent',
       headers: { cookie: headers.cookie, origin: f.config.origin }, payload: {} })).statusCode).toBe(403);
     expect((await f.app.inject({ method: 'POST', url: '/api/auth/sign-up/email', payload: {} })).statusCode).toBe(404);
