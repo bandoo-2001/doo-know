@@ -1,4 +1,8 @@
-import { isAllowedOrigin } from '../../packages/core/auth/allowed-origins.js';
+import {
+  isAllowedOrigin,
+  matchingRequestOrigin,
+  requestOrigin,
+} from '../../packages/core/auth/allowed-origins.js';
 import { portableResourceLimits } from '../../shared/portable-resource-limits.js';
 import { mediaMime } from '../../shared/media.js';
 import type { AssetDescriptor } from '../../packages/core/assets.js';
@@ -134,6 +138,19 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     },
     getToken: (req) => req.headers['x-csrf-token'] as string,
   });
+  app.addHook('onSend', async (req, reply, payload) => {
+    const header = reply.getHeader('set-cookie');
+    if (header && typeof header !== 'number' && requestOrigin(req)?.startsWith('https:')) {
+      const cookies = Array.isArray(header) ? header : [header];
+      reply.removeHeader('set-cookie').header(
+        'set-cookie',
+        cookies.map((value) =>
+          /;\s*secure(?:\s*;|\s*$)/i.test(value) ? value : value + '; Secure',
+        ),
+      );
+    }
+    return payload;
+  });
   await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0 } });
   await app.register(rateLimit, { global: false });
   app.addContentTypeParser(
@@ -167,7 +184,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     )
       return reply.code(503).send({ error: '维护中，请稍后重试' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      if (!isAllowedOrigin(config, req.headers.origin))
+      if (!isAllowedOrigin(config, req))
         return reply.code(403).send({ error: '请求来源不被允许' });
       await new Promise<void>((resolve, reject) => {
         app.csrfProtection(req, reply, () => resolve());
@@ -206,12 +223,10 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
       if (path.startsWith('/api/auth/oauth2/') && !path.endsWith('/revoke') &&
           (!features.enabled('mcp') || features.settings('mcp').config.oauthEnabled === false))
         return reply.code(404).send({ error: 'MCP 的 OAuth 连接已关闭', code: 'MCP_DISABLED' });
-      if (
-        req.method === 'POST' &&
-        !path.startsWith('/api/auth/oauth2/') &&
-        !isAllowedOrigin(config, req.headers.origin)
-      )
+      const browserPost = req.method === 'POST' && !path.startsWith('/api/auth/oauth2/');
+      if (browserPost && !isAllowedOrigin(config, req))
         return reply.code(403).send({ error: '请求来源不被允许' });
+      const authOrigin = (browserPost && matchingRequestOrigin(config, req)) || config.origin;
       if (path.endsWith('change-password') && req.body && typeof req.body === 'object')
         Object.assign(req.body, { revokeOtherSessions: true });
       const changingOwner = path.endsWith('change-password')
@@ -219,7 +234,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
         : undefined;
       const handle = () =>
         auth.handler(
-          new Request(new URL(req.url, config.origin), {
+          new Request(new URL(req.url, authOrigin), {
             method: req.method,
             headers: fromNodeHeaders(req.headers),
             ...(req.body

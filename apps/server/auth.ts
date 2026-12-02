@@ -12,11 +12,20 @@ import { invalidateRemoteAuth } from '../../packages/core/auth/remote-auth.js';
 import { revokeOAuthClient } from './platform/oauth.js';
 import { MIN_PASSWORD_LENGTH, validateNewPassword } from '../../shared/password-policy.js';
 export async function createAuth(config: HostConfig, db: AppDatabase) {
+  const origins = allowedOrigins(config);
   const auth = betterAuth({
     database: db,
     baseURL: config.origin,
     secret: config.secret,
-    trustedOrigins: allowedOrigins(config),
+    trustedOrigins(request) {
+      // The browser auth routes use the request URL's origin only after the
+      // application's same-origin check has matched it to the connection.
+      if (!config.autoAllowedOrigins || !request) return origins;
+      const origin = new URL(request.url).origin;
+      return request.headers.get('origin') === origin && !origins.includes(origin)
+        ? [...origins, origin]
+        : origins;
+    },
     disabledPaths: ['/token'],
     emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: MIN_PASSWORD_LENGTH },
     session: { expiresIn: 86400, cookieCache: { enabled: false } },
