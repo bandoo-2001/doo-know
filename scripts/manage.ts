@@ -67,7 +67,11 @@ import {
   rememberDownloadProxy,
 } from '../apps/server/platform/download-proxy.js';
 
+const args = process.argv.slice(2);
+// Bare version flags are queries. The update command still takes --version <target>.
+const versionQuery = args.length === 1 && (args[0] === '-v' || args[0] === '--version');
 const { values, positionals } = parseArgs({
+  args: versionQuery ? ['version'] : args,
   allowPositionals: true,
   options: {
     profile: { type: 'string' },
@@ -388,8 +392,12 @@ function effectiveConfig() {
 async function main() {
   if (values.help) {
     console.log(
-      'dooknow install | start | stop | restart | status | doctor | update | rollback | backup | restore | reset-password | uninstall\n备份：backup --destination <文件> [--key-file <私钥文件>]\n恢复到空目录：restore --source <备份> --key-file <私钥文件> --profile <新配置> --data-root <空目录> --knowledge-root <空目录>\n更新：update [--source <受控发行源>] [--version <版本>]\n卸载：uninstall [--purge]；--purge 清理旧版独立安装包、检索依赖、模型、缓存及向量索引，保留原文、数据库、配置、密钥和备份',
+      'dooknow install | start | stop | restart | status | doctor | update | rollback | backup | restore | reset-password | uninstall\n版本：dooknow -v | --version | version\n备份：backup --destination <文件> [--key-file <私钥文件>]\n恢复到空目录：restore --source <备份> --key-file <私钥文件> --profile <新配置> --data-root <空目录> --knowledge-root <空目录>\n更新：update [--source <受控发行源>] [--version <版本>]\n卸载：uninstall [--purge]；--purge 清理旧版独立安装包、检索依赖、模型、缓存及向量索引，保留原文、数据库、配置、密钥和备份',
     );
+    return;
+  }
+  if (command === 'version') {
+    console.log(releaseInfo().version);
     return;
   }
   if (command === 'install') return install();
@@ -635,13 +643,17 @@ async function main() {
   }
   throw new Error('未知命令：' + command);
 }
-withEnvironmentProxy(main, () => {
-  if (!['update', 'serve'].includes(command || '') || values.help) return;
-  const selected = resolveProfileFile(values.profile, process.env, {
-    installRoot: values['install-root'],
-  });
-  return loadDownloadProxy(selected);
-}).catch((e: Error) => {
+const run =
+  command === 'version'
+    ? main()
+    : withEnvironmentProxy(main, () => {
+        if (!['update', 'serve'].includes(command || '') || values.help) return;
+        const selected = resolveProfileFile(values.profile, process.env, {
+          installRoot: values['install-root'],
+        });
+        return loadDownloadProxy(selected);
+      });
+run.catch((e: Error) => {
   if (e instanceof UpgradeSourceUnavailableError) {
     if (command === 'self-check' && process.env.DOOKNOW_UPGRADE_CHECK === '1') {
       console.log(JSON.stringify(e.knowledgeRoot));
