@@ -315,6 +315,7 @@ main() (
       fi
     fi
     local instances="${XDG_DATA_HOME:-$HOME/.local/share}/doo-know-instances" fresh_root fresh_port
+    local fresh_host="${DOOKNOW_HOST:-0.0.0.0}"
     make_directory '独立实例目录' "$instances"
     fresh_root="$(mktemp -d -- "$instances/instance-XXXXXXXX")" ||
       fail '无法创建独立实例目录。请检查数据目录的权限和磁盘空间。'
@@ -322,20 +323,20 @@ main() (
     fresh_port="$("$release/runtime/node/bin/node" --input-type=module -e '
       import { createServer } from "node:net";
       const probe = createServer();
-      probe.listen(0, "127.0.0.1", () => {
+      probe.listen(0, process.argv[1], () => {
         console.log(probe.address().port);
         probe.close();
       });
-    ')" || fail '无法为新实例选择空闲端口。'
+    ' -- "$fresh_host")" || fail '无法为新实例选择空闲端口。'
     [[ "$fresh_port" =~ ^[0-9]+$ ]] || fail '无法识别新实例的监听端口。'
-    message '1;36' "$(printf '新实例目录 %q，访问地址 http://127.0.0.1:%s。' "$fresh_root" "$fresh_port")"
+    message '1;36' "$(printf '新实例目录 %q，监听地址 %s，端口 %s。安装完成后会显示访问地址。' "$fresh_root" "$fresh_host" "$fresh_port")"
     message '33' '接下来设置新的账号，登录后即可创建知识库。旧实例的程序、账号和数据会保留。'
     unset DATA_ROOT KNOWLEDGE_ROOT AUTH_SECRET_FILE APP_ORIGIN PORT HOST VECTOR_RUNTIME_ROOT \
       MODEL_DIR TOKENIZER_PYTHON VECTOR_SERVICE_URL VECTOR_SERVICE_TOKEN_FILE EMBEDDING_SPACE_ID \
       AGENT_CONFIG_FILE DOOKNOW_APP_ORIGIN DOOKNOW_ALLOW_ROOT
     export XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$fresh_root/share"
     export DOOKNOW_INSTALL_ROOT="$fresh_root/share/doo-know" DOOKNOW_PROFILE="$fresh_root/config/profile.json"
-    export DOOKNOW_BIN_DIR="$fresh_root/bin" DOOKNOW_HOST=127.0.0.1 DOOKNOW_PORT="$fresh_port"
+    export DOOKNOW_BIN_DIR="$fresh_root/bin" DOOKNOW_HOST="$fresh_host" DOOKNOW_PORT="$fresh_port"
     export DOOKNOW_SERVICE_NAME="doo-know-${fresh_root##*/}.service" DOOKNOW_SOURCE="$source"
     main 8>&- 9>&-
   )

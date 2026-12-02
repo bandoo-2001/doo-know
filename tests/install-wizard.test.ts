@@ -179,12 +179,22 @@ it('retries or starts an independent instance only after an explicit terminal ch
     const instance = join(instances, name);
     const created = JSON.parse(await readFile(join(instance, 'config/profile.json'), 'utf8'));
     expect(created).toMatchObject({
-      host: '127.0.0.1',
+      host: '0.0.0.0',
       dataRoot: join(instance, 'share/doo-know/data'),
       serviceName: `doo-know-${name}.service`,
     });
     expect(created.port).toBeGreaterThan(0);
     expect(await readFile(join(instance, 'bin/dooknow'), 'utf8')).toContain(instance);
+
+    const bound = await oldInstallation('bound-host');
+    const ownHost = await terminal({ ...bound.env, DOOKNOW_HOST: '127.0.0.1' }, [
+      { after: '创建独立的新实例？', input: 'Y' },
+    ]);
+    expect(ownHost.code, ownHost.output).toBe(0);
+    const boundInstances = join(bound.home, '.local/share/doo-know-instances');
+    const [boundName] = await readdir(boundInstances);
+    expect(JSON.parse(await readFile(join(boundInstances, boundName, 'config/profile.json'), 'utf8')))
+      .toMatchObject({ host: '127.0.0.1' });
 
     const quit = await oldInstallation('quit');
     const cancelled = await terminal(quit.env, [{ after: '创建独立的新实例？', input: 'Q' }]);
