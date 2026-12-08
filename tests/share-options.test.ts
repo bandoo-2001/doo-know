@@ -259,7 +259,7 @@ it('saves anonymous edits with a share CSRF token, version conflicts and idempot
         await f.app.inject({
           method: 'PUT',
           url: `${base}/source`,
-          headers: { ...publicHeaders, origin: 'https://another.invalid' },
+          headers: { ...publicHeaders, 'x-csrf-token': 'invalid' },
           payload,
         })
       ).statusCode,
@@ -267,7 +267,7 @@ it('saves anonymous edits with a share CSRF token, version conflicts and idempot
     const saved = await f.app.inject({
       method: 'PUT',
       url: `${base}/source`,
-      headers: publicHeaders,
+      headers: { ...publicHeaders, origin: 'https://another.invalid' },
       payload,
     });
     expect(saved.statusCode, saved.body).toBe(200);

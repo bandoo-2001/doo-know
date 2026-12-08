@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -35,7 +36,7 @@ it('isolates Vite serve caches by the final inline port while respecting explici
   expect(explicit.cacheDir).toBe(resolve(tmpdir(), 'dooknow-explicit-vite-cache'));
 });
 
-it('starts the built-in features and authenticated API on isolated developer ports', async () => {
+it('starts the built-in features and supports writes through a forwarded local preview', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dooknow-dev-bootstrap-'));
   const reservations = [createServer(), createServer()];
   let child: ChildProcess | undefined;
@@ -142,16 +143,24 @@ net.Socket.prototype.connect = function (...args) { check(args); return connect.
     expect(dependency.pathname).toContain(String(vitePort));
     const optimized = await fetch(dependency, { signal: AbortSignal.timeout(15000) });
     expect(optimized.status, 'optimized dependencies stay usable for this instance').toBe(200);
-    const login = await fetch(origin + '/api/auth/sign-in/username', {
+    // Use the Vite port for the connection while simulating a browser on a
+    // forwarded port whose Host was replaced by the local preview proxy.
+    const previewOrigin = `http://localhost:${apiPort}`;
+    const browserHeaders = {
+      origin: previewOrigin,
+      'content-type': 'application/json',
+    };
+    const signIn = (headers: HeadersInit) => fetch(origin + '/api/auth/sign-in/username', {
       method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({ username: 'dev_fixture', password: testPassword }),
     });
-    expect(login.status, 'owner login uses the chosen Vite origin and API proxy').toBe(200);
-    const cookie = login.headers
-      .getSetCookie()
-      .map((value) => value.split(';')[0])
-      .join('; ');
+    expect((await signIn({ ...browserHeaders, origin })).status).toBe(200);
+    const login = await signIn(browserHeaders);
+    expect(login.status, await login.text()).toBe(200);
+    const cookies = (response: Response) => response.headers.getSetCookie()
+      .map((value) => value.split(';')[0]).join('; ');
+    const cookie = cookies(login);
     const registry = await fetch(origin + '/api/platform/features', { headers: { cookie } });
     expect(registry.status).toBe(200);
     const features = (await registry.json()) as any;
@@ -160,6 +169,38 @@ net.Socket.prototype.connect = function (...args) { check(args); return connect.
     const tree = await fetch(origin + '/api/tree', { headers: { cookie } });
     expect(tree.status).toBe(200);
     expect(JSON.stringify(await tree.json())).toContain('00-Inbox/bootstrap.md');
+
+    const csrf = await fetch(origin + '/api/security/csrf', { headers: { cookie } });
+    expect(csrf.status).toBe(200);
+    const ownerHeaders = {
+      ...browserHeaders,
+      cookie: [cookie, cookies(csrf)].join('; '),
+      'x-csrf-token': (await csrf.json()).token,
+    };
+    const created = await fetch(origin + '/api/notes', {
+      method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({ folderPath: '00-Inbox', fileName: 'preview.md', content: '# Preview' }),
+    });
+    expect(created.status).toBe(201);
+    const { id } = await created.json();
+    const shared = await fetch(`${origin}/api/notes/${id}/share`, {
+      method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({ permission: 'edit', expiresAt: null }),
+    });
+    expect(shared.status).toBe(200);
+    const { token } = await shared.json();
+    const share = `${origin}/api/public/shares/${token}`;
+    const source = await fetch(`${share}/source`);
+    expect(source.status).toBe(200);
+    const { modifiedAt } = await source.json();
+    const guestCsrf = await fetch(`${share}/csrf`);
+    expect(guestCsrf.status).toBe(200);
+    const saved = await fetch(`${share}/source`, {
+      method: 'PUT',
+      headers: { ...browserHeaders, cookie: cookies(guestCsrf), 'x-csrf-token': (await guestCsrf.json()).token },
+      body: JSON.stringify({ content: '# Saved through the preview', expectedModifiedAt: modifiedAt, requestId: randomUUID() }),
+    });
+    expect(saved.status, await saved.text()).toBe(200);
   } finally {
     if (child?.pid) {
       try {

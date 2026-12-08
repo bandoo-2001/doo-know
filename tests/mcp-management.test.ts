@@ -58,7 +58,7 @@ it('shows honest preparation state before enabling MCP and keeps authorization m
           await f.app.inject({
             method: 'POST',
             url: '/api/platform/mcp/clients/revoke',
-            headers: { ...headers, origin: 'https://untrusted.invalid' },
+            headers: { ...headers, 'x-csrf-token': 'invalid' },
             payload: { clientId: 'tutorial-client' },
           })
         ).statusCode,

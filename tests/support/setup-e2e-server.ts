@@ -21,7 +21,6 @@ async function reset() {
     dataRoot: join(fixtureRoot, 'data'),
     secret: 'setup-e2e-fixture-secret-at-least-thirty-two-characters',
     origin: 'http://127.0.0.1:4178',
-    allowedOrigins: ['http://setup.audit.test:4178'],
     allowedKnowledgeBases: [join(fixtureRoot, 'libraries')],
     indexing: { enabled: false, watch: false },
   };
@@ -77,7 +76,6 @@ const vite = await createServer({
     host: '127.0.0.1',
     port: 4178,
     strictPort: true,
-    allowedHosts: ['setup.audit.test'],
     proxy: { '/api/': 'http://127.0.0.1:4181' },
   },
 });

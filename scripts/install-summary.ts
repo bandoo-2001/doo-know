@@ -1,16 +1,18 @@
+import { installNetwork } from './install-network.js';
+
 export function installSummary(
   config: {
     host?: string;
     port?: number;
     origin: string;
-    allowedOrigins?: string[];
     serviceManaged?: boolean;
   },
   sourceUnavailable = false,
+  interfaces?: Parameters<typeof installNetwork>[1],
 ) {
   const host = config.host || '127.0.0.1';
   const port = config.port || 5173;
-  const addresses = [...new Set([config.origin, ...(config.allowedOrigins || [])])];
+  const { accessUrls } = installNetwork({ host, port: String(port), origin: config.origin }, interfaces);
   const local = host === 'localhost' || host.startsWith('127.') || host === '::1';
   const listener = host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
   return [
@@ -18,8 +20,8 @@ export function installSummary(
     sourceUnavailable ? 'DooKnow 程序安装完成，知识库待恢复' : 'DooKnow 安装完成',
     '────────────────────────────────────────',
     '',
-    '访问地址（以下地址均已允许登录）',
-    ...addresses.map((address) => `  ${address}`),
+    '访问地址',
+    ...accessUrls.map((address) => `  ${address}`),
     '',
     '网络监听',
     `  监听地址：${listener}`,

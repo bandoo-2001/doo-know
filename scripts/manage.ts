@@ -272,7 +272,7 @@ async function initializeInstallation(progress: InstallProgress) {
     ...(requestedInstallRoot ? { installRoot: resolve(requestedInstallRoot) } : {}),
     serviceName: values['service-name'] || 'doo-know.service',
     serviceManaged: !values['no-service'],
-    ...installNetwork(values),
+    ...installNetwork(values).config,
     allowedKnowledgeBases: values['allow-root'] || [homedir()],
   };
   if (
@@ -294,7 +294,7 @@ async function initializeInstallation(progress: InstallProgress) {
       flag: 'wx',
     });
   }
-  stage('保存并验证实例配置', '请核对实例文件权限，以及监听地址、端口和访问来源的设置。');
+  stage('保存并验证实例配置', '请核对实例文件权限，以及监听地址、端口和主访问地址。');
   const distributionChanged = configureDistribution(profile);
   if (!existing || distributionChanged || installRootChanged) atomicJson(profileFile, profile);
   const config = effectiveConfig();

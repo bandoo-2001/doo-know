@@ -1,8 +1,3 @@
-import {
-  isAllowedOrigin,
-  matchingRequestOrigin,
-  requestOrigin,
-} from '../../packages/core/auth/allowed-origins.js';
 import { portableResourceLimits } from '../../shared/portable-resource-limits.js';
 import { mediaMime } from '../../shared/media.js';
 import type { AssetDescriptor } from '../../packages/core/assets.js';
@@ -140,7 +135,10 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   });
   app.addHook('onSend', async (req, reply, payload) => {
     const header = reply.getHeader('set-cookie');
-    if (header && typeof header !== 'number' && requestOrigin(req)?.startsWith('https:')) {
+    const peer = req.raw.socket.remoteAddress;
+    const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+    const secure = req.protocol === 'https' || (loopback && req.headers['x-forwarded-proto'] === 'https');
+    if (header && typeof header !== 'number' && secure) {
       const cookies = Array.isArray(header) ? header : [header];
       reply.removeHeader('set-cookie').header(
         'set-cookie',
@@ -184,9 +182,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     )
       return reply.code(503).send({ error: '维护中，请稍后重试' });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      if (!isAllowedOrigin(config, req))
-        return reply.code(403).send({ error: '请求来源不被允许' });
-      await new Promise<void>((resolve, reject) => {
+      await new Promise<void>((resolve) => {
         app.csrfProtection(req, reply, () => resolve());
         if (reply.sent) resolve();
       });
@@ -224,9 +220,9 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
           (!features.enabled('mcp') || features.settings('mcp').config.oauthEnabled === false))
         return reply.code(404).send({ error: 'MCP 的 OAuth 连接已关闭', code: 'MCP_DISABLED' });
       const browserPost = req.method === 'POST' && !path.startsWith('/api/auth/oauth2/');
-      if (browserPost && !isAllowedOrigin(config, req))
-        return reply.code(403).send({ error: '请求来源不被允许' });
-      const authOrigin = (browserPost && matchingRequestOrigin(config, req)) || config.origin;
+      // Browser forms cannot submit JSON, and the session API does not grant CORS access.
+      if (browserPost && !/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || ''))
+        return reply.code(415).send({ error: '账号操作必须使用 JSON' });
       if (path.endsWith('change-password') && req.body && typeof req.body === 'object')
         Object.assign(req.body, { revokeOtherSessions: true });
       const changingOwner = path.endsWith('change-password')
@@ -234,7 +230,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
         : undefined;
       const handle = () =>
         auth.handler(
-          new Request(new URL(req.url, authOrigin), {
+          new Request(new URL(req.url, config.origin), {
             method: req.method,
             headers: fromNodeHeaders(req.headers),
             ...(req.body

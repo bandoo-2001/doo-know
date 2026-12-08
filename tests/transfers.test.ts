@@ -384,7 +384,7 @@ it('retries only failed import items and marks interrupted persisted jobs on sta
   }
 });
 
-it('enforces actual application owner, CSRF and origin checks on transfer and key endpoints', async () => {
+it('enforces actual application owner and CSRF checks on transfer endpoints', async () => {
   const { createFixture, loginFixtureOwner } = await import('./support/fixture.js');
   const f = await createFixture();
   try {
@@ -405,7 +405,7 @@ it('enforces actual application owner, CSRF and origin checks on transfer and ke
         await f.app.inject({
           method: 'POST',
           url: '/api/manage/import',
-          headers: { ...headers, origin: 'https://other.invalid' },
+          headers: { ...headers, 'x-csrf-token': 'invalid' },
           payload: body([note('forbidden.md')]),
         })
       ).statusCode,

@@ -205,7 +205,7 @@ watch(() => [props.feature.state, props.feature.configVersion], load);
           <details class="guide-troubleshooting">
             <summary>连接与验证步骤</summary>
             <p v-if="path === 'oauth' && origin && !publicOrigin" class="guide-muted">
-              请管理员配置 HTTPS 域名、反向代理和部署访问来源 APP_ORIGIN，再检查授权地址。
+              请管理员配置 HTTPS 域名、反向代理和主访问地址 APP_ORIGIN，再检查授权地址。
             </p>
             <ul class="connection-progress" aria-label="连接进度">
               <li>

@@ -34,7 +34,7 @@ describe('single owner authentication', () => {
       await f.close();
     }
   });
-  it('blocks sign up, wrong passwords and foreign origin', async () => {
+  it('blocks sign up, wrong passwords and form submissions', async () => {
     const f = await createFixture();
     try {
       await loginFixtureOwner(f);
@@ -61,16 +61,16 @@ describe('single owner authentication', () => {
           await f.app.inject({
             method: 'POST',
             url: '/api/auth/sign-in/username',
-            headers: { origin: 'http://evil.invalid' },
-            payload: { username: 'owner', password: testPassword },
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            payload: new URLSearchParams({ username: 'owner', password: testPassword }).toString(),
           })
         ).statusCode,
-      ).toBe(403);
+      ).toBe(415);
     } finally {
       await f.close();
     }
   });
-  it('requires both origin and csrf for writes', async () => {
+  it('requires a CSRF token for writes', async () => {
     const f = await createFixture();
     try {
       const h = await loginFixtureOwner(f);
@@ -89,15 +89,15 @@ describe('single owner authentication', () => {
     }
   });
 
-  it('allows detected HTTP and local HTTPS proxy origins while protecting sessions and writes', async () => {
-    const f = await createFixture({ autoAllowedOrigins: true });
+  it('sets secure cookies for HTTPS requests forwarded by the local proxy', async () => {
+    const f = await createFixture();
     const browser = { host: 'know.example.invalid', origin: 'https://know.example.invalid', 'x-forwarded-proto': 'https' };
     const signIn = { username: 'owner', password: testPassword };
     try {
       await initializeOwner(f.config, 'owner', testPassword);
       const direct = await f.app.inject({
         method: 'POST', url: '/api/auth/sign-in/username', remoteAddress: '192.0.2.10',
-        headers: { host: 'server.lan:5173', origin: 'http://server.lan:5173' }, payload: signIn,
+        headers: browser, payload: signIn,
       });
       expect(direct.statusCode, direct.body).toBe(200);
       expect(direct.cookies[0].secure).toBeFalsy();
@@ -118,7 +118,7 @@ describe('single owner authentication', () => {
       const cookies = [session, ...csrf.cookies.map(({ name, value }) => `${name}=${value}`)].join('; ');
       const write = {
         method: 'POST' as const, url: '/api/folders', remoteAddress: '127.0.0.1',
-        payload: { parent: '00-Inbox', name: 'same-origin' },
+        payload: { parent: '00-Inbox', name: 'proxied' },
       };
       expect((await f.app.inject({ ...write, headers: { ...browser, cookie: cookies } })).statusCode).toBe(403);
       const written = await f.app.inject({
@@ -126,42 +126,11 @@ describe('single owner authentication', () => {
       });
       expect(written.statusCode, written.body).toBe(201);
 
-      for (const headers of [
-        browser,
-        { ...browser, origin: 'http://evil.invalid', 'x-forwarded-host': 'evil.invalid' },
-        { ...browser, origin: 'null' },
-      ]) {
-        const rejected = await f.app.inject({
-          method: 'POST', url: '/api/auth/sign-in/username', remoteAddress: '192.0.2.10',
-          headers, payload: signIn,
-        });
-        expect(rejected.statusCode, rejected.body).toBe(403);
-        expect(rejected.json().error).toBe('请求来源不被允许');
-      }
-      expect((await f.app.inject({
-        ...write, headers: { ...browser, origin: 'https://evil.invalid', cookie: cookies, 'x-csrf-token': csrf.json().token },
-      })).statusCode).toBe(403);
     } finally {
       await f.close();
     }
   });
 
-  it('keeps an explicit allowlist or HTTPS-only origin restricted', async () => {
-    for (const config of [{ autoAllowedOrigins: false }, { autoAllowedOrigins: true, origin: 'https://know.example.invalid' }]) {
-      const f = await createFixture(config);
-      try {
-        const result = await f.app.inject({
-          method: 'POST', url: '/api/auth/sign-in/username',
-          headers: { host: 'server.lan', origin: 'http://server.lan' },
-          payload: { username: 'owner', password: testPassword },
-        });
-        expect(result.statusCode).toBe(403);
-        expect(result.json().error).toBe('请求来源不被允许');
-      } finally {
-        await f.close();
-      }
-    }
-  });
 });
 
 it('rejects short initialization, reset and web changes while retaining an existing short-password login', async () => {

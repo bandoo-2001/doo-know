@@ -11,14 +11,14 @@ const interfaces = {
     { address: 'fe80::1234', family: 'IPv6', internal: false },
   ],
 } as unknown as ReturnType<typeof networkInterfaces>;
-it('prefers the LAN URL and allows exact interface addresses including Tailscale and loopback', () => {
-  const config = installNetwork({}, interfaces);
+it('prefers the LAN URL and lists access URLs including Tailscale and loopback', () => {
+  const { config, accessUrls } = installNetwork({}, interfaces);
   expect(config).toMatchObject({
     host: '0.0.0.0',
     port: 5173,
     origin: 'http://192.168.1.233:5173',
   });
-  expect(config.allowedOrigins).toEqual(
+  expect(accessUrls).toEqual(
     expect.arrayContaining([
       'http://192.168.1.233:5173',
       'http://100.93.35.65:5173',
@@ -27,31 +27,28 @@ it('prefers the LAN URL and allows exact interface addresses including Tailscale
       'http://localhost:5173',
     ]),
   );
-  expect(config.allowedOrigins).not.toContain('http://0.0.0.0:5173');
-  expect(config.allowedOrigins).not.toContain('http://[2001:db8::1]:5173');
-  expect(new Set(config.allowedOrigins).size).toBe(config.allowedOrigins.length);
+  expect(accessUrls).not.toContain('http://0.0.0.0:5173');
+  expect(accessUrls).not.toContain('http://[2001:db8::1]:5173');
+  expect(new Set(accessUrls).size).toBe(accessUrls.length);
 });
 it('restricts an explicit loopback listener and preserves explicit origin and port', () => {
   expect(installNetwork({ host: '127.0.0.1', port: '6000' }, interfaces)).toEqual({
-    host: '127.0.0.1',
-    port: 6000,
-    origin: 'http://127.0.0.1:6000',
-    allowedOrigins: ['http://127.0.0.1:6000'],
-    autoAllowedOrigins: true,
+    config: { host: '127.0.0.1', port: 6000, origin: 'http://127.0.0.1:6000' },
+    accessUrls: ['http://127.0.0.1:6000'],
   });
-  expect(installNetwork({ origin: 'https://know.example.com' }, interfaces).allowedOrigins).toEqual(
+  expect(installNetwork({ origin: 'https://know.example.com' }, interfaces).accessUrls).toEqual(
     ['https://know.example.com'],
   );
 });
 it('formats IPv6, excludes link-local aliases and falls back to loopback without interfaces', () => {
-  const config = installNetwork({ host: '::' }, interfaces);
+  const { config, accessUrls } = installNetwork({ host: '::' }, interfaces);
   expect(config.origin).toBe('http://[2001:db8::1]:5173');
-  expect(config.allowedOrigins).toEqual([
+  expect(accessUrls).toEqual([
     'http://[2001:db8::1]:5173',
     'http://[::1]:5173',
     'http://localhost:5173',
   ]);
-  expect(installNetwork({}, {}).allowedOrigins).toEqual([
+  expect(installNetwork({}, {}).accessUrls).toEqual([
     'http://127.0.0.1:5173',
     'http://localhost:5173',
   ]);

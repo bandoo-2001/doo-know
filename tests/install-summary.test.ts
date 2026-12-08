@@ -7,23 +7,22 @@ it('explains loopback-only listening without advertising unconfigured addresses'
   expect(output).toContain('仅允许本机');
   expect(output).not.toContain('192.168.1.233');
 });
-it('lists only configured login origins with reachability guidance', () => {
+it('lists detected access URLs with reachability guidance', () => {
   const output = installSummary({
     host: '0.0.0.0',
     port: 6000,
     origin: 'http://192.168.1.233:6000',
-    allowedOrigins: [
-      'http://192.168.1.233:6000',
-      'http://100.93.35.65:6000',
-      'http://127.0.0.1:6000',
-    ],
+  }, false, {
+    tailscale0: [{
+      address: '100.93.35.65', family: 'IPv4', internal: false,
+      netmask: '255.255.255.255', mac: '00:00:00:00:00:00', cidr: '100.93.35.65/32',
+    }],
   });
   expect(output).toContain('http://192.168.1.233:6000');
   expect(output).toContain('http://100.93.35.65:6000');
-  expect(output).toContain('均已允许登录');
+  expect(output).toContain('访问地址');
   expect(output).toContain('防火墙');
   expect(output.match(/http:\/\/192\.168\.1\.233:6000/g)).toHaveLength(1);
-  expect(output).not.toContain('登录及写入请求需使用配置地址');
 });
 it('formats IPv6 listener and distinguishes foreground mode', () => {
   const output = installSummary({

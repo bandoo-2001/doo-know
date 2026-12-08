@@ -233,12 +233,12 @@ describe('immutable diagram source and PNG groups', () => {
     expect((await app.inject({ url: `/api/notes/${n.id}/assets`, headers })).json()).toEqual([]);
   });
 
-  it('requires login, origin and CSRF for artifact creation', async () => {
+  it('requires login and CSRF for artifact creation', async () => {
     const n = await note();
     for (const [requestHeaders, status] of [
       [{}, 401],
       [{ cookie: headers.cookie, origin: headers.origin }, 403],
-      [{ ...headers, origin: 'https://invalid.test' }, 403],
+      [{ ...headers, 'x-csrf-token': 'invalid' }, 403],
     ] as const) {
       const response = await app.inject({ method: 'POST', url: `/api/notes/${n.id}/diagram-artifacts`, headers: requestHeaders, payload: body() });
       expect(response.statusCode).toBe(status);

@@ -13,7 +13,7 @@ it('keeps notes usable when local search is unprepared and protects preparation 
         await f.app.inject({
           method: 'POST',
           url: '/api/platform/search-runtime/prepare',
-          headers: { ...headers, origin: 'https://untrusted.invalid' },
+          headers: { ...headers, 'x-csrf-token': 'invalid' },
           payload: { requestId: 'prepare' },
         })
       ).statusCode,

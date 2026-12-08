@@ -44,6 +44,7 @@ export default defineConfig({
   } },
   server: {
     host: '127.0.0.1',
+    allowedHosts: true,
     port: Number(process.env.VITE_PORT || 5173),
     strictPort: true,
     fs: {

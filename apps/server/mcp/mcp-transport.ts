@@ -64,15 +64,8 @@ export function mcpTransports(app: FastifyInstance, features: Features, auth: Aw
         if (!available(mode)) fail(404, 'MCP_DISABLED');
         if (req.headers['content-encoding']) fail(415, 'COMPRESSED_REQUEST_NOT_ALLOWED');
         if (url.searchParams.has('access_token')) fail(401, 'UNAUTHORIZED');
-        const allowedHosts = new Set([new URL(config.origin).host]);
-        const listener = app.server.address();
-        if (listener && typeof listener !== 'string') {
-          for (const name of ['localhost', '127.0.0.1', '[::1]']) allowedHosts.add(name + ':' + listener.port);
-        }
-        if (!req.headers.host || !allowedHosts.has(req.headers.host)) fail(403, 'FORBIDDEN');
-        const origin = req.headers.origin;
-        if (origin && origin !== config.origin) fail(403, 'FORBIDDEN');
-        if (origin) reply.header('Access-Control-Allow-Origin', origin).header('Vary', 'Origin').header('Access-Control-Expose-Headers', 'WWW-Authenticate,MCP-Protocol-Version,Retry-After');
+        reply.header('Access-Control-Allow-Origin', '*')
+          .header('Access-Control-Expose-Headers', 'WWW-Authenticate,MCP-Protocol-Version,Retry-After');
         reply.header('Cache-Control', 'no-store');
         if (req.method === 'OPTIONS') {
           if (req.headers['access-control-request-method'] && req.headers['access-control-request-method'] !== 'POST') fail(403, 'FORBIDDEN');

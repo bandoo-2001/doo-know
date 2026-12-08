@@ -123,7 +123,7 @@ describe('full content-aware graph API', () => {
     });
     expect(test.statusCode, test.body).toBe(200);
     expect(test.json().ok).toBe(false);
-    const forbiddenHeaders = { ...headers, origin: 'https://another.invalid' };
+    const forbiddenHeaders = { ...headers, 'x-csrf-token': 'invalid' };
     expect(
       (
         await f.app.inject({

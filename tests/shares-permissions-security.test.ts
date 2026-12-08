@@ -108,7 +108,7 @@ const scene = (text: string) => JSON.stringify({
 const fence = (id: string) => `\n\n\`\`\`excalidraw\n${id}\n\`\`\`\n`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7i8AAAAASUVORK5CYII=', 'base64');
 
-it('requires anonymous CSRF and the same Origin, preserves CAS, and scopes retry receipts to the exact grant', async () => {
+it('requires anonymous CSRF, preserves CAS, and scopes retry receipts to the exact grant', async () => {
   const f = await createFixture();
   try {
     const owner = await loginFixtureOwner(f);
@@ -127,8 +127,6 @@ it('requires anonymous CSRF and the same Origin, preserves CAS, and scopes retry
     expect(tamperedCookie).not.toBe(headers.cookie);
     for (const invalid of [
       { origin },
-      { ...headers, origin: 'https://attacker.invalid' },
-      { ...headers, origin: '' },
       { ...headers, cookie: tamperedCookie },
       { ...headers, 'x-csrf-token': 'forged-token' },
     ]) {

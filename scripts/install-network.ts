@@ -34,8 +34,7 @@ export function installNetwork(
   const wildcard = host === '0.0.0.0' || host === '::';
   const address = wildcard ? candidates[0]?.address || (host === '::' ? '::1' : '127.0.0.1') : host;
   const origin = options.origin || addressOrigin(address, port);
-  // HTTPS is normally terminated by a reverse proxy. Do not advertise HTTPS on
-  // the plain HTTP listener or issue secure-cookie sessions over HTTP aliases.
+  // Advertise the public HTTPS URL when the instance uses a reverse proxy.
   const aliases =
     new URL(origin).protocol === 'http:'
       ? wildcard
@@ -46,8 +45,8 @@ export function installNetwork(
           ]
         : [host]
       : [];
-  const allowedOrigins = [
+  const accessUrls = [
     ...new Set([origin, ...aliases.map((alias) => addressOrigin(alias, port))]),
   ];
-  return { host, port, origin, allowedOrigins, autoAllowedOrigins: true };
+  return { config: { host, port, origin }, accessUrls };
 }

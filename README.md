@@ -63,7 +63,7 @@ wget -qO- 'https://raw.githubusercontent.com/bandoo-2001/doo-know/txj/doo-know-p
 | 下载工具 | curl 或 wget                                             |
 | Git 版本管理 | 另外需要系统 Git ≥ 2.39                                  |
 
-新安装默认监听 `0.0.0.0:5173`（所有 IPv4 网卡），安装完成后打印本机、局域网及 Tailscale 的访问链接。端口被占用时安装会停止，已有实例沿用原配置。启用自动访问来源时，也可以通过指向本服务的同源主机名登录。本机 HTTPS 反向代理需保留原 `Host` 并传入 `X-Forwarded-Proto: https`。可通过 `DOOKNOW_HOST` 和 `DOOKNOW_APP_ORIGIN` 显式指定监听与主访问地址。标准 OAuth 需要浏览器可达的 HTTPS 地址。用户服务未启用 linger 时，安装器会说明登录会话限制。
+新安装默认监听 `0.0.0.0:5173`（所有 IPv4 网卡），安装完成后打印本机、局域网及 Tailscale 的访问链接。端口被占用时安装会停止，已有实例沿用原配置。浏览器可通过能访问该服务的域名或代理地址登录。可通过 `DOOKNOW_HOST` 指定监听地址，通过 `DOOKNOW_APP_ORIGIN` 指定生成链接和 OAuth 使用的主访问地址。标准 OAuth 需要浏览器可达的 HTTPS 地址，本机 HTTPS 反向代理应传入 `X-Forwarded-Proto: https`。用户服务未启用 linger 时，安装器会说明登录会话限制。
 
 ### 首次使用
 
@@ -213,7 +213,7 @@ npm run account -- init
 npm run dev
 ```
 
-开发启动时可在设置中直接启用内置 Git 和 MCP。若本机已有正式服务占用默认端口，可指定独立端口；访问来源默认跟随 `VITE_PORT`，通过转发地址访问时仍需明确设置与浏览器一致的 `APP_ORIGIN`：
+开发启动时可在设置中直接启用内置 Git 和 MCP。若本机已有正式服务占用默认端口，可按下例指定独立端口。开发版也支持浏览器通过任意可达的预览地址访问，`APP_ORIGIN` 用于指定生成链接和 OAuth 使用的主访问地址。
 
 ```bash
 PORT=3011 VITE_PORT=5180 npm run dev

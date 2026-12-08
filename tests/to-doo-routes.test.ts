@@ -28,7 +28,7 @@ it('provides current navigation preferences without loading a full workbench sna
   expect((await f.app.inject({ url: '/api/to-doo/settings' })).statusCode).toBe(401);
 });
 
-it('rejects cross-origin and CSRF-free task mutations', async () => {
+it('requires CSRF for task mutations regardless of Origin', async () => {
   const payload = {
     requestId: randomUUID(),
     action: 'create_task',
@@ -47,7 +47,7 @@ it('rejects cross-origin and CSRF-free task mutations', async () => {
     headers: { ...headers, origin: 'https://untrusted.example' },
     payload,
   });
-  expect(crossOrigin.statusCode).toBe(403);
+  expect(crossOrigin.statusCode).toBe(200);
 });
 
 it('rejects invalid dates, collection names, malformed filters and trusted-only full export flags', async () => {

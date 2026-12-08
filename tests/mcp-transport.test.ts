@@ -95,7 +95,7 @@ async function connectedFixture(options: { toDoo?: boolean } = {}) {
       },
     });
     const address = await f.app.listen({ host: '127.0.0.1', port: 0 });
-    // Keep the configured Host while connecting to an ephemeral real HTTP listener.
+    // Connect to the ephemeral listener regardless of the public request URL.
     const httpFetch = async (
       input: string | URL | Request,
       init?: RequestInit,
@@ -113,7 +113,7 @@ async function connectedFixture(options: { toDoo?: boolean } = {}) {
             method: request.method,
             headers: {
               ...Object.fromEntries(request.headers),
-              host: new URL(f.config.origin).host,
+              host: request.headers.get('host') ?? target.host,
             },
             signal: request.signal,
           },
@@ -279,7 +279,7 @@ it('serves both packaged MCP endpoints through the SDK with independent authenti
   }
 }, 60000);
 
-it('preserves protocol method, origin, host, preflight and request validation without REST adapters', async () => {
+it('accepts arbitrary hosts and origins while preserving MCP protocol validation', async () => {
   const fixture = await connectedFixture();
   try {
     for (const [path, token] of [
@@ -298,27 +298,24 @@ it('preserves protocol method, origin, host, preflight and request validation wi
         (await fixture.rpc(path, token, { jsonrpc: '2.0', method: 'notifications/initialized' }))
           .status,
       ).toBe(202);
-      expect(
-        (await fixture.rpc(path, token, undefined, { origin: 'https://untrusted.example' })).status,
-      ).toBe(403);
-      const invalidHost = await fixture.f.app.inject({
-        method: 'POST',
-        url: path,
-        headers: { host: 'untrusted.example', authorization: 'Bearer ' + token },
-        payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-      });
-      expect(invalidHost.statusCode).toBe(403);
+      const address = { host: 'another.example', origin: 'https://proxy.example' };
+      const result = await fixture.rpc(path, token, undefined, address);
+      expect(result.status).toBe(200);
+      expect(result.headers.get('access-control-allow-origin')).toBe('*');
+      const anonymous = await fixture.rpc(path, 'invalid-token', undefined, address);
+      expect(anonymous.status).toBe(401);
+      expect(anonymous.headers.get('access-control-allow-origin')).toBe('*');
       const preflight = await fixture.httpFetch(fixture.f.config.origin + path, {
         method: 'OPTIONS',
         headers: {
-          origin: fixture.f.config.origin,
+          origin: address.origin,
           'access-control-request-method': 'POST',
           'access-control-request-headers':
             'authorization,content-type,mcp-protocol-version,mcp-method,mcp-name',
         },
       });
       expect(preflight.status).toBe(204);
-      expect(preflight.headers.get('access-control-allow-origin')).toBe(fixture.f.config.origin);
+      expect(preflight.headers.get('access-control-allow-origin')).toBe('*');
       const deniedPreflight = await fixture.httpFetch(fixture.f.config.origin + path, {
         method: 'OPTIONS',
         headers: { origin: fixture.f.config.origin, 'access-control-request-method': 'DELETE' },

@@ -14,7 +14,7 @@ it('requires owner authentication and CSRF, never returns credentials, and rejec
     const unauthorized = await f.app.inject({
       method: 'POST',
       url: '/api/platform/git/credentials',
-      headers: { ...headers, origin: 'https://other.invalid' },
+      headers: { ...headers, 'x-csrf-token': 'invalid' },
       payload: { name: 'Unsafe', kind: 'https', host: 'github.com', token },
     });
     expect(unauthorized.statusCode).toBe(403);

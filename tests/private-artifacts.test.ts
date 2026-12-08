@@ -15,6 +15,7 @@ it('serves only regular release files on the loopback publisher and rejects othe
     const port = (server.address() as any).port,
       url = 'http://127.0.0.1:' + port;
     expect(await (await fetch(url + '/install.sh')).text()).toBe('#!/bin/bash\n');
+    expect((await fetch(url + '/install.sh', { headers: { host: 'artifacts.example' } })).status).toBe(200);
     expect((await fetch(url + '/private.key')).status).toBe(404);
     expect((await fetch(url + '/release.json')).status).toBe(404);
     expect((await fetch(url + '/install.sh', { method: 'POST' })).status).toBe(405);

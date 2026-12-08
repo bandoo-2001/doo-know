@@ -15,7 +15,7 @@ export function loadConfig(): AppConfig {
       !process.env.AUTH_SECRET_FILE ||
       !process.env.APP_ORIGIN)
   )
-    throw new Error('生产运行需要明确配置原文、数据、密钥和访问来源');
+    throw new Error('生产运行需要明确配置原文、数据、密钥和主访问地址');
   const knowledgeRoot = resolve(process.env.KNOWLEDGE_ROOT || join(base, 'knowledge')),
     dataRoot = resolve(process.env.DATA_ROOT || join(base, 'data')),
     secretFile = resolve(process.env.AUTH_SECRET_FILE || join(base, 'secrets/auth.key'));

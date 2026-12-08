@@ -21,8 +21,6 @@ export function createArtifactServer(directory: string) {
       const url = new URL(request.url || '/', 'http://127.0.0.1');
       filename = url.pathname.slice(1);
       if (!allowed.test(filename) || url.search || url.hash) throw Error();
-      const host = new URL('http://' + request.headers.host).hostname;
-      if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) throw Error();
     } catch {
       response.writeHead(404).end();
       return;
