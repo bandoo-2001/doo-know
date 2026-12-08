@@ -31,9 +31,11 @@ const stale = computed(
 const enableBlocked = computed(() => stale.value || hasUnsavedMcpSettings());
 const busy = ref(false);
 const error = ref('');
+const saveError = ref('');
 const notice = ref('');
 const invalidPrefixes = ref(false);
 const legacyOpen = ref(false);
+const advancedOpen = ref(hasUnsavedMcpSettings());
 const expectedSession = mcpDraftSession();
 let active = true;
 const current = () => active && expectedSession === mcpDraftSession();
@@ -89,17 +91,29 @@ watch(
   { immediate: true },
 );
 
-async function run(work: () => Promise<void>) {
+function interrupted(failure: unknown) {
+  return (
+    (failure instanceof DOMException && failure.name === 'TimeoutError') ||
+    failure instanceof TypeError ||
+    (failure instanceof ApiError && failure.status === 0)
+  );
+}
+async function run(work: () => Promise<void>, targetError = error) {
   if (busy.value || !current()) return;
   busy.value = true;
   error.value = '';
+  saveError.value = '';
   notice.value = '';
   invalidPrefixes.value = false;
   try {
     await work();
   } catch (failure) {
     if (!current()) return;
-    error.value = failure instanceof Error ? failure.message : '操作失败，请重试。';
+    targetError.value = interrupted(failure)
+      ? '请求中断，请检查连接后重试。'
+      : failure instanceof Error
+        ? failure.message
+        : '操作失败，请重试。';
     if (failure instanceof ApiError && failure.data.code === 'CONFIG_VERSION_CONFLICT')
       await refreshFeatures().catch(() => {});
   } finally {
@@ -120,10 +134,10 @@ function reload() {
     if (current() && mcp.value) loadMcpDraft(mcp.value, expectedSession, true);
   });
 }
-function save() {
+async function save() {
   const draft = mcpSettingsDraft.value;
   if (!draft || stale.value) return;
-  void run(async () => {
+  await run(async () => {
     const allowedPrefixes = draft.values.allowedPrefixes.split(/\r?\n/);
     if (allowedPrefixes.at(-1) === '') allowedPrefixes.pop();
     if (
@@ -136,31 +150,51 @@ function save() {
       )
     ) {
       invalidPrefixes.value = true;
+      advancedOpen.value = true;
       legacyOpen.value = true;
-      await nextTick();
-      document.getElementById('mcp-allowed-prefixes')?.focus();
       throw Error(
         '每行填写一个知识库相对目录或文件，最多 64 项。请移除空行、绝对路径、上级目录和隐藏目录。',
       );
     }
-    const saved = await saveFeatureConfig(
-      'mcp',
-      { ...draft.values, allowedPrefixes },
-      draft.configVersion,
-    );
+    const submitted = JSON.parse(JSON.stringify({ ...draft.values, allowedPrefixes }));
+    let saved;
+    try {
+      saved = await saveFeatureConfig('mcp', submitted, draft.configVersion);
+    } catch (failure) {
+      if (!interrupted(failure)) throw failure;
+      await refreshFeatures().catch(() => {});
+      if (!current()) return;
+      const latest = mcp.value;
+      if (
+        !latest ||
+        latest.configVersion <= draft.configVersion ||
+        !Object.entries(submitted).every(
+          ([key, value]) => JSON.stringify(latest.config[key]) === JSON.stringify(value),
+        )
+      )
+        throw Error('暂时无法确认配置是否保存，已保留输入。请检查连接后重试。');
+      saved = latest;
+    }
     if (current()) {
       loadMcpDraft(saved, expectedSession, true);
       notice.value = 'MCP 配置已保存。';
     }
-  });
+  }, saveError);
+  await nextTick();
+  if (current() && invalidPrefixes.value) document.getElementById('mcp-allowed-prefixes')?.focus();
 }
 </script>
 
 <template>
   <div class="settings-stack" role="region" aria-label="MCP 服务设置">
-    <section class="settings-card">
+    <section class="settings-card mcp-service-card">
       <div class="mcp-service-header">
-        <h2 class="settings-section-title"><Icon name="link" :size="18" />MCP 服务</h2>
+        <div>
+          <h2 class="settings-section-title"><Icon name="link" :size="18" />MCP 服务</h2>
+          <p class="settings-muted">
+            {{ mcp?.state === 'enabled' ? '已启用' : mcp ? '未启用' : '正在读取设置…' }}
+          </p>
+        </div>
         <ASwitch
           aria-label="启用 MCP 服务"
           :checked="mcp?.desiredEnabled ?? false"
@@ -168,7 +202,6 @@ function save() {
           :disabled="!mcp || busy || (!mcp.desiredEnabled && enableBlocked)"
           @change="(enabled) => toggle(enabled === true)"
         />
-        <p class="settings-muted">允许已授权的客户端访问知识库、博客和 To Doo。</p>
       </div>
       <p v-if="mcp && !mcp.desiredEnabled && enableBlocked" role="status">
         保存当前权限和连接配置后即可启用 MCP。
@@ -211,40 +244,38 @@ function save() {
             v-model="values.permissionPolicy"
             :disabled="busy"
           />
-          <div
-            v-for="key in ['oauthEnabled', 'apiKeyEnabled'] as const"
-            :key="key"
-            class="mcp-config-field mcp-config-toggle"
-          >
-            <label :for="'mcp-' + key">{{ fields[key].title }}</label>
-            <ASwitch
-              :id="'mcp-' + key"
-              v-model:checked="values[key]"
-              :aria-label="fields[key].title"
-              :disabled="busy"
-            />
-          </div>
-          <div class="mcp-config-field">
-            <label for="mcp-external-origin">{{ fields.externalWebOrigin.title }}</label>
-            <AInput
-              id="mcp-external-origin"
-              v-model:value="values.externalWebOrigin"
-              :maxlength="2048"
-              :disabled="busy"
-            />
-            <p>{{ fields.externalWebOrigin.description }}</p>
-          </div>
+          <details v-if="toDooEnabled" class="mcp-config-details">
+            <summary>To Doo 访问范围</summary>
+            <div class="mcp-config-field">
+              <label for="mcp-to-doo-lists">{{ fields.toDooListIds.title }}</label>
+              <ASelect
+                id="mcp-to-doo-lists"
+                v-model:value="values.toDooListIds"
+                mode="multiple"
+                :options="listOptions"
+                :disabled="busy"
+                placeholder="全部清单"
+              />
+            </div>
+            <div class="mcp-config-field">
+              <label for="mcp-to-doo-domains">{{ fields.toDooDomains.title }}</label>
+              <ASelect
+                id="mcp-to-doo-domains"
+                v-model:value="values.toDooDomains"
+                mode="multiple"
+                :options="taskDomainOptions"
+                :disabled="busy"
+              />
+            </div>
+          </details>
           <details
-            v-if="!values.permissionPolicy"
-            :open="legacyOpen"
-            @toggle="legacyOpen = ($event.target as HTMLDetailsElement).open"
+            class="mcp-config-details"
+            :open="advancedOpen"
+            @toggle.self="advancedOpen = ($event.target as HTMLDetailsElement).open"
           >
-            <summary>旧版兼容设置</summary>
-            <p>
-              旧连接仍按原目录与只读设置授权。保存上方的分域权限后，使用独立的业务权限和资源范围。
-            </p>
+            <summary>高级设置</summary>
             <div
-              v-for="key in legacyMcpSwitches"
+              v-for="key in ['oauthEnabled', 'apiKeyEnabled'] as const"
               :key="key"
               class="mcp-config-field mcp-config-toggle"
             >
@@ -257,40 +288,54 @@ function save() {
               />
             </div>
             <div class="mcp-config-field">
-              <label for="mcp-allowed-prefixes">{{ fields.allowedPrefixes.title }}</label>
-              <AInput.TextArea
-                id="mcp-allowed-prefixes"
-                v-model:value="values.allowedPrefixes"
-                spellcheck="false"
+              <label for="mcp-external-origin">{{ fields.externalWebOrigin.title }}</label>
+              <AInput
+                id="mcp-external-origin"
+                v-model:value="values.externalWebOrigin"
+                :maxlength="2048"
                 :disabled="busy"
-                :aria-invalid="invalidPrefixes"
-                :status="invalidPrefixes ? 'error' : undefined"
-                :auto-size="{ minRows: 4, maxRows: 10 }"
               />
-              <p>每行一个知识库相对目录或文件，最多 64 项。</p>
+              <p>{{ fields.externalWebOrigin.description }}</p>
             </div>
+            <details
+              v-if="!values.permissionPolicy"
+              :open="legacyOpen"
+              class="mcp-config-details"
+              @toggle.self="legacyOpen = ($event.target as HTMLDetailsElement).open"
+            >
+              <summary>旧版兼容设置</summary>
+              <p>
+                旧连接仍按原目录与只读设置授权。保存上方的分域权限后，使用独立的业务权限和资源范围。
+              </p>
+              <div
+                v-for="key in legacyMcpSwitches"
+                :key="key"
+                class="mcp-config-field mcp-config-toggle"
+              >
+                <label :for="'mcp-' + key">{{ fields[key].title }}</label>
+                <ASwitch
+                  :id="'mcp-' + key"
+                  v-model:checked="values[key]"
+                  :aria-label="fields[key].title"
+                  :disabled="busy"
+                />
+              </div>
+              <div class="mcp-config-field">
+                <label for="mcp-allowed-prefixes">{{ fields.allowedPrefixes.title }}</label>
+                <AInput.TextArea
+                  id="mcp-allowed-prefixes"
+                  v-model:value="values.allowedPrefixes"
+                  spellcheck="false"
+                  :disabled="busy"
+                  :aria-invalid="invalidPrefixes"
+                  :status="invalidPrefixes ? 'error' : undefined"
+                  :auto-size="{ minRows: 4, maxRows: 10 }"
+                />
+                <p>每行一个知识库相对目录或文件，最多 64 项。</p>
+              </div>
+            </details>
           </details>
-          <div class="mcp-config-field">
-            <label for="mcp-to-doo-lists">{{ fields.toDooListIds.title }}</label>
-            <ASelect
-              id="mcp-to-doo-lists"
-              v-model:value="values.toDooListIds"
-              mode="multiple"
-              :options="listOptions"
-              :disabled="busy || !toDooEnabled"
-              placeholder="全部清单"
-            />
-          </div>
-          <div class="mcp-config-field">
-            <label for="mcp-to-doo-domains">{{ fields.toDooDomains.title }}</label>
-            <ASelect
-              id="mcp-to-doo-domains"
-              v-model:value="values.toDooDomains"
-              mode="multiple"
-              :options="taskDomainOptions"
-              :disabled="busy || !toDooEnabled"
-            />
-          </div>
+          <AAlert v-if="saveError" type="error" show-icon :message="saveError" />
           <footer class="mcp-config-footer">
             <AButton
               html-type="submit"
@@ -321,7 +366,10 @@ function save() {
   margin: 0;
 }
 .mcp-service-header p {
-  grid-column: 1 / -1;
+  padding-inline-start: 27px;
+}
+.mcp-service-card :deep(.ant-alert) {
+  margin-top: 12px;
 }
 
 .mcp-config-form {
@@ -346,13 +394,13 @@ details p {
   font-size: 12px;
   margin: 0;
 }
-.mcp-config-form details {
-  padding: 12px;
+.mcp-config-details {
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 8px);
 }
-.mcp-config-form details .mcp-config-field {
-  margin-top: 10px;
+.mcp-config-details > :is(.mcp-config-field, .mcp-config-details) {
+  margin-top: 12px;
 }
 details summary {
   cursor: pointer;

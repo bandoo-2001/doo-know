@@ -1,14 +1,24 @@
 <script setup lang="ts">
 import { copyText } from '../copy-text';
-import { computed, onBeforeUnmount, onMounted, ref, useId } from 'vue';
-import { Alert as AAlert, Button as AButton, Input as AInput, Select as ASelect } from 'ant-design-vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue';
+import {
+  Alert as AAlert,
+  Button as AButton,
+  Input as AInput,
+  Select as ASelect,
+} from 'ant-design-vue';
 import type { McpApiClientView } from '../../../shared/mcp-api-contracts';
 import type { PermissionPolicy } from '../../../shared/permissions';
 import { api } from '../api';
-import { defaultConsentPolicy, describePermissionPolicy, policyScopes, validConsentPolicy } from '../mcp-permissions';
+import {
+  defaultConsentPolicy,
+  describePermissionPolicy,
+  policyScopes,
+  validConsentPolicy,
+} from '../mcp-permissions';
 import MCPDomainPermissions from './MCPDomainPermissions.vue';
 
-const props = defineProps<{ disabled?: boolean }>();
+const props = defineProps<{ disabled?: boolean; endpoint?: string }>();
 type EditKind = 'create' | 'rename' | 'permissions' | 'rotate' | 'reauthorize';
 interface ClientForm {
   kind: EditKind;
@@ -32,6 +42,7 @@ const secret = ref(''),
   secretClientId = ref(''),
   pendingRevoke = ref('');
 const conflict = ref(false);
+const createOptionsOpen = ref(false);
 let active = true,
   readSequence = 0,
   mutationEpoch = 0;
@@ -101,7 +112,7 @@ async function load() {
   }
 }
 async function beginCreate() {
-  if (busy.value || props.disabled || secret.value) return;
+  if (busy.value || props.disabled || form.value || secret.value) return;
   busy.value = true;
   error.value = '';
   notice.value = '';
@@ -109,20 +120,26 @@ async function beginCreate() {
   try {
     const inventory = await api<{ policy: PermissionPolicy }>('/api/platform/mcp/permissions');
     if (!active) return;
+    const permissionPolicy = defaultConsentPolicy(inventory.policy, policyScopes(inventory.policy));
+    createOptionsOpen.value = !validConsentPolicy(permissionPolicy);
     form.value = {
       kind: 'create',
       name: '',
       expiry: '90',
       expiresAtCustom: '',
       ceiling: inventory.policy,
-      permissionPolicy: defaultConsentPolicy(inventory.policy, policyScopes(inventory.policy)),
+      permissionPolicy,
     };
   } catch {
     if (active) error.value = '暂时无法读取当前权限，请刷新后重试。';
   } finally {
     if (active) busy.value = false;
   }
+  await nextTick();
+  if (active && form.value?.kind === 'create')
+    document.getElementById(componentId + '-name')?.focus();
 }
+defineExpose({ beginCreate });
 async function beginEdit(client: McpApiClientView, kind: Exclude<EditKind, 'create'>) {
   if (
     busy.value ||
@@ -300,12 +317,12 @@ function dismissSecret() {
   secret.value = '';
   secretClientId.value = '';
 }
-async function copySecret() {
+async function copyValue(value: string, label: string) {
   try {
-    await copyText(secret.value);
-    if (active) notice.value = 'API Key 已复制。';
+    await copyText(value);
+    if (active) notice.value = label + '已复制。';
   } catch {
-    if (active) error.value = '无法自动复制，请选中密钥手动复制。';
+    if (active) error.value = '无法自动复制，请选中内容手动复制。';
   }
 }
 function status(client: McpApiClientView) {
@@ -324,7 +341,7 @@ onMounted(load);
     <header>
       <div>
         <h4>API Key 客户端</h4>
-        <p>每个客户端独立设置资源权限、有效期和撤销。完整密钥仅在签发后显示一次。</p>
+        <p>密钥只在签发时显示一次。每个客户端可以单独撤销。</p>
       </div>
       <div class="client-actions">
         <AButton size="small" :loading="reading" :disabled="busy" @click="load"
@@ -339,7 +356,11 @@ onMounted(load);
     </header>
     <AAlert v-if="error" type="warning" show-icon :message="error" />
     <div v-if="secret" class="one-time-secret" role="region" aria-label="一次性 API Key">
-      <strong>请立即复制密钥并妥善保存，关闭后无法再次查看。</strong>
+      <strong>请在关闭前复制密钥，关闭后无法再次查看。</strong>
+      <div v-if="endpoint" class="issued-endpoint">
+        <code>{{ endpoint }}</code>
+        <AButton size="small" @click="copyValue(endpoint, '连接地址')">复制连接地址</AButton>
+      </div>
       <AInput.TextArea
         :value="secret"
         readonly
@@ -349,7 +370,7 @@ onMounted(load);
         spellcheck="false"
       />
       <div class="client-actions">
-        <AButton size="small" @click="copySecret">复制 API Key</AButton
+        <AButton size="small" @click="copyValue(secret, 'API Key')">复制 API Key</AButton
         ><AButton size="small" @click="dismissSecret">已保存，关闭密钥</AButton>
       </div>
     </div>
@@ -365,34 +386,51 @@ onMounted(load);
           :disabled="busy"
           autocomplete="off"
       /></template>
-      <template v-if="issuesKey">
-        <label :for="componentId + '-expiry'">密钥有效期</label
-        ><ASelect
-          :id="componentId + '-expiry'"
-          v-model:value="form.expiry"
-          :options="expiryOptions"
-          aria-label="密钥有效期"
-          :disabled="busy"
-        />
-        <template v-if="form.expiry === 'custom'"
-          ><label :for="componentId + '-custom'">自定义到期时间</label
-          ><input
-            :id="componentId + '-custom'"
-            v-model="form.expiresAtCustom"
-            type="datetime-local"
-            aria-label="自定义到期时间"
-            :disabled="busy"
-        /></template>
-        <p v-if="form.kind === 'rotate'">签发后旧密钥立即失效；客户端身份和已授予权限保持不变。</p>
-        <p v-if="form.expiry === 'forever'">密钥没有到期时间；仍可随时撤销或轮换。</p>
-      </template>
-      <MCPDomainPermissions
-        v-if="editsPolicy"
-        v-model="form.permissionPolicy"
-        :ceiling="form.ceiling"
-        :disabled="busy || disabled"
-        consent
-      />
+      <p v-if="form.kind === 'create'" class="client-create-summary">
+        {{ describePermissionPolicy(form.permissionPolicy) }} ·
+        {{ expiryOptions.find((option) => option.value === form?.expiry)?.label }}
+      </p>
+      <component
+        :is="form.kind === 'create' ? 'details' : 'div'"
+        v-if="issuesKey || editsPolicy"
+        class="client-form-options"
+        :open="form.kind === 'create' ? createOptionsOpen : undefined"
+        @toggle.self="createOptionsOpen = ($event.target as HTMLDetailsElement).open"
+      >
+        <summary v-if="form.kind === 'create'">自定义权限与有效期</summary>
+        <div class="client-form-fields">
+          <template v-if="issuesKey">
+            <label :for="componentId + '-expiry'">密钥有效期</label
+            ><ASelect
+              :id="componentId + '-expiry'"
+              v-model:value="form.expiry"
+              :options="expiryOptions"
+              aria-label="密钥有效期"
+              :disabled="busy"
+            />
+            <template v-if="form.expiry === 'custom'"
+              ><label :for="componentId + '-custom'">自定义到期时间</label
+              ><input
+                :id="componentId + '-custom'"
+                v-model="form.expiresAtCustom"
+                type="datetime-local"
+                aria-label="自定义到期时间"
+                :disabled="busy"
+            /></template>
+            <p v-if="form.kind === 'rotate'">
+              签发后旧密钥立即失效；客户端身份和已授予权限保持不变。
+            </p>
+            <p v-if="form.expiry === 'forever'">密钥没有到期时间；仍可随时撤销或轮换。</p>
+          </template>
+          <MCPDomainPermissions
+            v-if="editsPolicy && (form.kind !== 'create' || createOptionsOpen)"
+            v-model="form.permissionPolicy"
+            :ceiling="form.ceiling"
+            :disabled="busy || disabled"
+            consent
+          />
+        </div>
+      </component>
       <div class="client-actions">
         <AButton
           html-type="submit"
@@ -529,9 +567,28 @@ onMounted(load);
   min-width: 0;
 }
 .client-form,
-.one-time-secret {
+.one-time-secret,
+.client-form-fields {
   display: grid;
   gap: 10px;
+}
+.client-form-fields {
+  min-width: 0;
+}
+details.client-form-options > summary {
+  margin-bottom: 10px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.issued-endpoint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.issued-endpoint code {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .client-form :deep(.ant-select) {
   width: 100%;

@@ -3,6 +3,7 @@ import { test, expect } from '../support/browser-test';
 import { showMainMenu, showSidebar, closeSidebar } from '../support/settings-navigation';
 import { expandFolderPath } from '../support/notebook-tree';
 import { openDocumentNote } from '../support/document-editor';
+import { showSource } from '../support/editor-navigation';
 import type { Page } from '@playwright/test';
 
 test.use({ sourceEditorPreference: true });
@@ -71,7 +72,7 @@ test('application navigation retains the mounted note, expanded directories and 
 }, info) => {
   const original = '# 切换应用\n\n原文保持不变。\n';
   const note = await openDocumentNote(page, context, original);
-  await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
+  await showSource(page);
   const editor = page.locator('.cm-content');
   await editor.fill('# 切换应用\n\n未保存的编辑仍应保留。\n');
   const handle = await editor.elementHandle();

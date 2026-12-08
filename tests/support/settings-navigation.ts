@@ -92,6 +92,9 @@ export async function openMcpTab(page: Page, name: '接入指南' | '客户端' 
 /** Legacy compatibility scenarios deliberately open the v1 form. */
 export async function openLegacyMcpSettings(page: Page) {
   await openMcpTab(page, '权限设置');
+  const advanced = page.locator('summary').filter({ hasText: /^高级设置$/ });
+  if (!await advanced.evaluate(el => (el.parentElement as HTMLDetailsElement).open))
+    await advanced.click();
   await expect(page.getByRole('switch', { name: '启用 OAuth 连接', exact: true })).toBeVisible();
   const summary = page.locator('summary').filter({ hasText: '旧版兼容设置' });
   if (await summary.isVisible() && !await summary.evaluate(el => (el.parentElement as HTMLDetailsElement).open))

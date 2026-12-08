@@ -170,107 +170,74 @@ watch(
     @open-note="(id, line) => emit('open-note', id, line)"
   />
   <section v-else class="apps-home" aria-labelledby="apps-title">
-    <div class="apps-eyebrow">YOUR WORKSPACE, EXTENDED</div>
-    <h1 id="apps-title">应用</h1>
-    <p class="apps-description">让知识走得更远。为你的笔记，打开新的可能。</p>
-    <div class="apps-grid">
-      <div v-for="item in workspaceApps" :key="item.id" class="app-entry">
-        <button
+    <div class="apps-content">
+      <h1 id="apps-title">应用</h1>
+      <div class="apps-grid">
+        <article
+          v-for="item in workspaceApps"
+          :key="item.id"
           class="app-card"
-          type="button"
-          @click="emit('navigate', item.id, item.id === 'to-doo' ? undefined : 'overview')"
+          :data-app="item.id"
+          :aria-labelledby="`app-name-${item.id}`"
         >
-          <div class="app-card-top">
-            <span class="blog-app-icon"><Icon :name="item.icon" :size="28" /></span
-            ><span class="app-native">原生应用</span>
+          <div class="app-card-art" aria-hidden="true">
+            <div v-if="item.id === 'graph'" class="app-art-graph">
+              <span v-for="branch in 6" :key="branch" class="app-art-branch"></span>
+              <span class="app-art-node"><Icon name="file" :size="18" /></span>
+            </div>
+            <div v-else-if="item.id === 'blog'" class="app-art-blog">
+              <div class="app-art-sheet">
+                <div class="app-art-cover"></div>
+                <span class="app-art-line"></span>
+                <span class="app-art-line"></span>
+              </div>
+            </div>
+            <div v-else class="app-art-tasks">
+              <div class="app-art-checklist">
+                <div v-for="row in 3" :key="row" class="app-art-task">
+                  <span><Icon v-if="row < 3" name="check" :size="10" /></span>
+                  <span class="app-art-line"></span>
+                </div>
+              </div>
+              <span class="app-art-calendar"><Icon name="calendar" :size="20" /></span>
+            </div>
           </div>
-          <h2>{{ item.name }}</h2>
-          <p>{{ item.description }}</p>
-          <div class="app-card-preview" aria-hidden="true">
-            <span class="app-preview-dot"></span><span></span><span></span>
-            <div></div>
-            <i></i><i></i><i></i>
+          <div class="app-card-body">
+            <div class="app-card-heading">
+              <span class="app-card-icon"><Icon :name="item.icon" :size="20" /></span>
+              <h2 :id="`app-name-${item.id}`">{{ item.name }}</h2>
+            </div>
+            <p :id="`app-description-${item.id}`">{{ item.description }}</p>
           </div>
-          <div class="app-card-bottom">
-            <span>{{ item.summary }}</span
-            ><Icon name="forward" :size="18" />
+          <div class="app-card-actions">
+            <button
+              class="app-open-button"
+              type="button"
+              :aria-labelledby="`app-open-${item.id} app-name-${item.id} app-description-${item.id}`"
+              @click="emit('navigate', item.id, item.id === 'to-doo' ? undefined : 'overview')"
+            >
+              <span :id="`app-open-${item.id}`">打开</span>
+              <Icon name="forward" :size="15" />
+            </button>
+            <button
+              class="app-pin-button"
+              type="button"
+              :aria-label="
+                pinnedApps.includes(item.id)
+                  ? `将${item.name}从左侧菜单移除`
+                  : `将${item.name}加入左侧菜单`
+              "
+              :aria-pressed="pinnedApps.includes(item.id)"
+              @click="emit('toggle-pin', item.id)"
+            >
+              <Icon :name="pinnedApps.includes(item.id) ? 'check' : 'sidebar'" :size="16" />
+              {{ pinnedApps.includes(item.id) ? '已固定' : '固定到侧栏' }}
+            </button>
           </div>
-        </button>
-        <button
-          class="app-pin-button"
-          type="button"
-          :aria-label="
-            pinnedApps.includes(item.id)
-              ? `将${item.name}从左侧菜单移除`
-              : `将${item.name}加入左侧菜单`
-          "
-          :aria-pressed="pinnedApps.includes(item.id)"
-          @click="emit('toggle-pin', item.id)"
-        >
-          <Icon :name="pinnedApps.includes(item.id) ? 'check' : 'plus'" :size="15" />
-          {{ pinnedApps.includes(item.id) ? '从左侧菜单移除' : '加入左侧菜单' }}
-        </button>
+        </article>
       </div>
-
     </div>
-    <p class="apps-footnote">
-      <Icon name="lock" :size="14" /> 资料与应用数据由你掌握，公开分享由你决定。
-    </p>
   </section>
 </template>
 
-<style scoped>
-/* The application directory shares the owner palette; blog content owns its
-   independent brand values in BlogWorkspace rather than this entry surface. */
-.apps-home {
-  --blog-ink: var(--text);
-  --blog-muted: var(--muted);
-  --blog-line: var(--border);
-  --blog-surface: var(--panel);
-  --blog-soft: var(--surface);
-  --blog-accent: var(--blue);
-  --blog-accent-soft: var(--blue-soft);
-  padding: 24px;
-  color: var(--text);
-  background: var(--panel);
-}
-.apps-home h1 { font-size: 24px; letter-spacing: -0.02em; }
-.apps-eyebrow { color: var(--muted); letter-spacing: 0.08em; }
-.apps-description { line-height: 1.7; overflow-wrap: anywhere; }
-.apps-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 330px));
-  gap: 16px;
-  margin-top: 24px;
-}
-.app-card {
-  padding: 20px 20px 0;
-  border-radius: var(--ui-radius, 8px);
-  border-color: var(--border);
-  box-shadow: none;
-  transition: border-color 0.15s;
-}
-.app-card:hover { transform: none; box-shadow: none; border-color: var(--blue); }
-.blog-app-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: var(--ui-radius, 8px);
-  border-color: var(--border);
-  color: var(--blue);
-  background: var(--blue-soft);
-}
-.app-native { border-radius: var(--ui-radius, 8px); }
-.app-card h2 { margin-top: 16px; font-size: 20px; }
-.app-card-preview > span,
-.app-card-preview > i { background: var(--border); }
-.app-card-preview > span:first-child,
-.app-card-preview > div { background: var(--blue-soft); }
-.app-card-bottom { margin-inline: -20px; padding-inline: 20px; }
-.app-pin-button { border-radius: var(--ui-radius, 8px); white-space: normal; }
-.apps-footnote { display: flex; align-items: flex-start; gap: 8px; line-height: 1.7; }
-.apps-footnote > svg { flex: 0 0 auto; margin-top: 3px; }
-@media (max-width: 600px) {
-  .apps-home { padding: 20px 16px; }
-  .apps-grid { grid-template-columns: minmax(0, 1fr); }
-}
-@media (prefers-reduced-motion: reduce) { .app-card { transition: none; } }
-</style>
+<style scoped src="../apps-home.css"></style>

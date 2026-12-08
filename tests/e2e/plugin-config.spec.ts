@@ -105,6 +105,39 @@ test('preserves input on remote changes, requires explicit reload and saves agai
   }
 });
 
+test('confirms a saved MCP configuration after the response is interrupted', async ({ page }) => {
+  await openMcp(page);
+  const before = await mcp(page);
+  const address = 'https://mcp-recovery.example.invalid';
+  const endpoint = '**/api/platform/mcp/config';
+  await page.getByLabel('外部网页地址', { exact: true }).fill(address);
+  try {
+    await page.route(endpoint, async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.abort('timedout');
+    }, { times: 1 });
+    await page.getByRole('button', { name: '保存 MCP 配置', exact: true }).click();
+    await expect(page.locator('.mcp-config-footer [role="status"]')).toHaveText('MCP 配置已保存。');
+    const saved = await mcp(page);
+    expect(saved.config.externalWebOrigin).toBe(address);
+    expect(saved.configVersion).toBe(before.configVersion + 1);
+
+    const draftAddress = 'https://mcp-pending.example.invalid';
+    const input = page.getByLabel('外部网页地址', { exact: true });
+    await input.fill(draftAddress);
+    await page.route(endpoint, (route) => route.abort('timedout'), { times: 1 });
+    await page.getByRole('button', { name: '保存 MCP 配置', exact: true }).click();
+    await expect(page.getByRole('alert').filter({ hasText: '暂时无法确认配置是否保存' })).toBeVisible();
+    await expect(input).toHaveValue(draftAddress);
+    expect((await mcp(page)).configVersion).toBe(saved.configVersion);
+  } finally {
+    await page.unroute(endpoint);
+    const current = await mcp(page);
+    await saveRemote(page, before.config, current.configVersion);
+  }
+});
+
 test('selects full-library autonomous organization while archive, index and public disclosure stay independent',async({page})=>{
   await openMcp(page);
   const saved=await mcp(page);

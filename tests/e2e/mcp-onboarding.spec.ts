@@ -36,6 +36,14 @@ test('guides a new MCP user before enablement and keeps local readiness separate
   await expect(page.locator('.settings-workspace')).toBeVisible();
   await openFeatureSettings(page, 'MCP 服务');
   await expect(page.getByLabel('允许访问的目录', { exact: true })).toHaveValue('00-Inbox');
+  await setFeatureSwitch(page, 'MCP 服务', true);
+  await openMcpTab(page, '接入指南');
+  await page.getByRole('button', { name: '创建 API Key', exact: true }).click();
+  const form = page.getByRole('form', { name: '创建 API 客户端', exact: true });
+  await expect(form.getByRole('textbox', { name: '客户端名称', exact: true })).toBeFocused();
+  await expect(form.getByText('自定义权限与有效期', { exact: true })).toBeVisible();
+  await expect(form.getByRole('combobox', { name: '密钥有效期', exact: true })).toBeHidden();
+  await form.getByRole('button', { name: '取消', exact: true }).click();
   await returnToNotes(page);
 });
 

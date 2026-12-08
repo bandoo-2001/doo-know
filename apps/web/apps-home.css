@@ -1,0 +1,334 @@
+.apps-home {
+  container: apps-home / inline-size;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  padding: clamp(24px, 4.5vw, 64px) clamp(16px, 4vw, 56px);
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 52%, var(--bg));
+}
+
+.apps-content {
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.apps-content > h1 {
+  margin: 0 0 24px;
+  font-size: clamp(26px, 2.8vw, 36px);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(16px, 1.8vw, 24px);
+}
+
+.app-card {
+  --app-accent: #6469d3;
+  --app-wash: color-mix(in srgb, var(--app-accent) 14%, var(--panel));
+  --app-ink: color-mix(in srgb, var(--app-accent) 57%, var(--text));
+  --art-border: color-mix(in srgb, var(--app-accent) 26%, var(--panel));
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 2px 4px rgb(24 35 65 / 4%);
+}
+
+.app-card[data-app='blog'] { --app-accent: #b36638; }
+.app-card[data-app='to-doo'] { --app-accent: #27846a; }
+
+.app-card:has(.app-open-button:hover) {
+  border-color: color-mix(in srgb, var(--app-accent) 48%, var(--border));
+  box-shadow: 0 8px 26px rgb(24 35 65 / 8%);
+}
+
+.app-card:has(.app-open-button:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.app-card-art {
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  height: 150px;
+  margin: 9px 9px 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: radial-gradient(ellipse at 50% 40%, var(--app-wash),
+    color-mix(in srgb, var(--app-accent) 22%, var(--panel)));
+}
+
+.app-card-body { padding: 18px 20px 21px; }
+
+.app-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.app-card-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 680;
+  line-height: 1.25;
+}
+
+.app-card-icon {
+  display: grid;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--app-ink);
+  background: var(--app-wash);
+}
+
+.app-card-body p {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.app-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.app-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.app-card-actions button svg { flex: none; }
+
+.app-open-button {
+  color: var(--app-ink);
+  font-weight: 650;
+}
+
+/* Stretch the open action across the card. The pin button sits above it. */
+.app-open-button::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: '';
+}
+
+.app-open-button:hover { background: var(--app-wash); }
+.app-open-button:focus-visible { outline: none; }
+
+.app-pin-button {
+  position: relative;
+  z-index: 1;
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+
+.app-card-actions .app-pin-button:hover { background: var(--surface); }
+.app-card-actions .app-pin-button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.app-art-graph {
+  position: relative;
+  width: 190px;
+  height: 110px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--app-accent) 34%, transparent) 1px, transparent 1.2px)
+    center / 12px 12px;
+  mask-image: radial-gradient(ellipse farthest-side, #000 55%, transparent 100%);
+}
+
+.app-art-branch {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: var(--length);
+  height: 2px;
+  transform: rotate(var(--angle));
+  transform-origin: left center;
+  background: color-mix(in srgb, var(--app-accent) 58%, var(--panel));
+}
+
+.app-art-branch:nth-child(1) { --angle: -149deg; --length: 68px; }
+.app-art-branch:nth-child(2) { --angle: -96deg; --length: 41px; }
+.app-art-branch:nth-child(3) { --angle: -27deg; --length: 66px; }
+.app-art-branch:nth-child(4) { --angle: 18deg; --length: 70px; }
+.app-art-branch:nth-child(5) { --angle: 65deg; --length: 43px; }
+.app-art-branch:nth-child(6) { --angle: 151deg; --length: 60px; }
+
+.app-art-branch::after {
+  position: absolute;
+  top: 50%;
+  right: -5px;
+  width: 13px;
+  height: 13px;
+  transform: translateY(-50%);
+  border: 2px solid color-mix(in srgb, var(--app-accent) 70%, var(--panel));
+  border-radius: 50%;
+  background: var(--panel);
+  content: '';
+}
+
+.app-art-node {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 39px;
+  height: 39px;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  color: white;
+  background: var(--app-accent);
+  box-shadow: 0 0 0 6px var(--art-border);
+}
+
+.app-art-blog,
+.app-art-tasks { position: relative; }
+
+.app-art-blog::before,
+.app-art-sheet,
+.app-art-checklist,
+.app-art-calendar {
+  border: 1px solid var(--art-border);
+  background: var(--panel);
+  box-shadow: 0 5px 13px rgb(24 35 65 / 10%);
+}
+
+.app-art-blog::before {
+  position: absolute;
+  inset: 4px 10px 2px -10px;
+  transform: rotate(-11deg);
+  border-radius: 8px;
+  background: var(--app-wash);
+  content: '';
+}
+
+.app-art-sheet {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  width: 123px;
+  padding: 10px;
+  transform: rotate(6deg);
+  border-radius: 8px;
+}
+
+.app-art-cover {
+  position: relative;
+  height: 53px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: radial-gradient(circle at 70% 31%, #f7d3a0 0 9%, transparent 10%),
+    linear-gradient(155deg, #f2bd86, #d87857);
+}
+
+.app-art-cover::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(124deg, #b15d42, #76384b);
+  clip-path: polygon(0 64%, 30% 38%, 54% 69%, 79% 56%, 100% 82%, 100% 100%, 0 100%);
+  content: '';
+}
+
+.app-art-line {
+  display: block;
+  height: 4px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--app-accent) 39%, var(--panel));
+}
+
+.app-art-sheet > .app-art-line { width: 72%; }
+.app-art-sheet > .app-art-line:last-child { width: 47%; }
+
+.app-art-checklist {
+  display: grid;
+  gap: 9px;
+  width: 124px;
+  padding: 13px 14px;
+  transform: translateX(-8px) rotate(-6deg);
+  border-radius: 8px;
+}
+
+.app-art-task {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  align-items: center;
+  gap: 7px;
+}
+
+.app-art-task > span:first-child {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border: 1px solid var(--app-accent);
+  border-radius: 4px;
+  color: var(--app-ink);
+  background: var(--app-wash);
+}
+
+.app-art-task:last-child > span:first-child { background: transparent; }
+.app-art-task:nth-child(2) .app-art-line { width: 77%; }
+.app-art-task:nth-child(3) .app-art-line { width: 93%; }
+
+.app-art-calendar {
+  position: absolute;
+  right: -23px;
+  bottom: -8px;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  transform: rotate(11deg);
+  border-radius: 10px;
+  color: var(--app-ink);
+  background: var(--app-wash);
+}
+
+@container apps-home (max-width: 735px) {
+  .apps-content > h1 { margin-bottom: 17px; }
+  .apps-grid { grid-template-columns: minmax(0, 1fr); }
+  .app-card { grid-template: 'body art' auto 'actions actions' auto / minmax(0, 1fr) clamp(104px, 32%, 180px); }
+  .app-card-art { grid-area: art; align-self: center; height: 88px; margin: 9px 9px 9px 0; }
+  .app-card-art > div { scale: 0.54; }
+  .app-card-body { grid-area: body; align-self: center; padding: 11px 14px; }
+  .app-card-heading { gap: 8px; }
+  .app-card-heading h2 { font-size: 18px; }
+  .app-card-icon { width: 30px; height: 30px; }
+  .app-card-body p { margin-top: 6px; }
+  .app-card-actions { grid-area: actions; padding-block: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-card { transition: none; }
+}
