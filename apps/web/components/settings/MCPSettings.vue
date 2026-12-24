@@ -239,6 +239,22 @@ async function save() {
           </template>
         </AAlert>
         <form v-if="mcp && values" class="mcp-config-form" @submit.prevent="save">
+          <div class="mcp-config-field">
+            <label for="mcp-tool-profile">AI 工具目录</label>
+            <ASelect
+              id="mcp-tool-profile"
+              v-model:value="values.toolProfile"
+              aria-label="AI 工具目录"
+              :disabled="busy"
+              :options="[
+                { value: 'core', label: '日常精简 · 笔记、任务与博客查询' },
+                { value: 'granted', label: '按授权范围展示' },
+                { value: 'full', label: '完整目录 · 兼容已有客户端' },
+              ]"
+            />
+            <p>对所有 MCP 连接生效。精简目录只列常用工具，省略输出结构说明。需要整理、发布、导入导出或客户端校验输出时，选按授权范围展示或完整目录。</p>
+            <p>仅调整工具发现，不授予或撤销权限。保存后请让客户端刷新工具列表或重新连接。</p>
+          </div>
           <MCPDomainPermissions
             :key="mcpSettingsDraft?.configVersion"
             v-model="values.permissionPolicy"

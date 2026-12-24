@@ -136,7 +136,7 @@ async function beginCreate() {
     if (active) busy.value = false;
   }
   await nextTick();
-  if (active && form.value?.kind === 'create')
+  if (active && form.value?.kind === 'create' && typeof document !== 'undefined')
     document.getElementById(componentId + '-name')?.focus();
 }
 defineExpose({ beginCreate });

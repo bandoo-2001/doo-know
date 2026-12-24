@@ -8,7 +8,7 @@ import { createOperations, registerOperations } from './operations.js';
 import { hostClient } from './service.js';
 import { budgets, assertRequest } from './budgets.js';
 import { BridgeError, errorBody } from './errors.js';
-import { makeAgentInstructions, toDooAgentGuidance } from './agent-guidance.js';
+import { makeAgentInstructions } from './agent-guidance.js';
 import { permissionPolicy } from './contracts.js';
 import { permissionDomains } from '../../../shared/permissions.js';
 import { fail } from '../../../packages/core/knowledge/errors.js';
@@ -46,16 +46,24 @@ export function activate(ctx: FeatureRuntimeContext) {
   const calls = new AsyncLocalStorage<IntegrationServices>();
   const client = hostClient(() => { const value = calls.getStore(); if (!value) throw new BridgeError('FORBIDDEN',403); return value; }, ctx.config, ctx.track);
   const registry = createOperations({ objectIdSecret: ctx.secrets.getOrCreate('objects') }, client);
+  const known = new Set(registry.operations.map(op => op.name));
   const execute = registry.execute;
   registry.execute = async (tool, principal, args, options) => {
     const started = Date.now(), correlationId = randomUUID(); let code = 'OK';
-    try { return await execute(tool, principal, args, options); }
+    let resultBytes: number | undefined;
+    try {
+      const result = await execute(tool, principal, args, options);
+      // Only the size of validated structured content is useful to the owner.
+      // Never persist tool inputs, note titles, or the result itself.
+      resultBytes = Buffer.byteLength(JSON.stringify(result));
+      return result;
+    }
     catch (e) { code = errorBody(e).error.code; throw e; }
     finally {
       const rows = ctx.storage.get<any[]>('calls') || [];
       rows.unshift({ id: correlationId, at: new Date(started).toISOString(), principal: principal.id,
         authentication: principal.credentialKind || 'oauth', keyId: principal.credentialKind === 'api-key' ? principal.credentialRef : undefined,
-        client: principal.clientId, tool: registry.operations.some(operation => operation.name === tool) ? tool : 'unknown', elapsedMs: Date.now()-started, code });
+        client: principal.clientId, tool: known.has(tool) ? tool : 'unknown', elapsedMs: Date.now()-started, code, resultBytes });
       ctx.storage.set('calls', rows.slice(0,500));
     }
   };
@@ -94,7 +102,8 @@ export function activate(ctx: FeatureRuntimeContext) {
         if (activeRequests.size >= 128) throw new BridgeError('CALL_CONCURRENCY_LIMIT', 429, true);
         activeKey = key; activeRequests.set(key, controller);
       }
-      const server = new McpServer({ name: 'doo-know', version: '2.0.5' }, { instructions: makeAgentInstructions(ctx.config()) + '\n' + toDooAgentGuidance });
+      const settings = ctx.config();
+      const server = new McpServer({ name: 'doo-know', version: '2.0.5' }, { instructions: makeAgentInstructions(settings, principal.scopes) });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: budgets.request });
       const send = transport.send.bind(transport);
       transport.send = async (message, options) => {
@@ -105,7 +114,7 @@ export function activate(ctx: FeatureRuntimeContext) {
         }
         return send(message, options);
       };
-      registerOperations(server, registry, principal, { signal: controller.signal, deadline });
+      registerOperations(server, registry, principal, { signal: controller.signal, deadline }, settings.toolProfile);
       await server.connect(transport);
       try { await transport.handleRequest(request,response,body); }
       finally { await server.close(); }

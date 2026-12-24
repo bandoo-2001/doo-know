@@ -12,6 +12,7 @@ type Call = {
   client: string;
   code: string;
   elapsedMs: number;
+  resultBytes?: number;
 };
 const rows = ref<Call[]>([]);
 const cursor = ref<string>();
@@ -48,7 +49,7 @@ watch(
   <div class="settings-item-header">
     <div>
       <h2 class="settings-section-title">最近调用</h2>
-      <p>显示工具名、客户端、耗时和结果。</p>
+      <p>大小按成功返回的结构化内容计算，不含协议封装，不能直接换算为模型费用。</p>
     </div>
     <AButton size="small" :loading="busy" @click="load(false, true)">刷新记录</AButton>
   </div>
@@ -57,7 +58,7 @@ watch(
   <ul v-if="rows.length" class="mcp-call-list">
     <li v-for="row in rows" :key="row.id">
       <strong>{{ row.tool }}</strong>
-      <span>{{ row.code }} · {{ row.elapsedMs }} ms</span>
+      <span>{{ row.code }} · {{ row.elapsedMs }} ms<template v-if="row.resultBytes != null"> · {{ row.resultBytes.toLocaleString() }} B</template></span>
       <small>{{ new Date(row.at).toLocaleString() }} · {{ row.client }}</small>
     </li>
   </ul>

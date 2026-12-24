@@ -4,6 +4,9 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Principal } from "./contracts.js";
 import * as c from "./contracts.js";
+import * as brief from './brief.js';
+import { catalogFor, toolPage } from './catalog.js';
+import type { McpToolProfile } from '../../../shared/feature-config.js';
 import type { KnowledgeClient, CallOptions } from "./service.js";
 import { requireScope, authorizePath } from "./auth.js";
 import {
@@ -15,7 +18,7 @@ import {
   budgets,
   resultSize,
 } from "./budgets.js";
-import { BridgeError, errorBody, invalidInput, annotateError, bridgeErrorSchema } from "./errors.js";
+import { BridgeError, errorBody, invalidInput, annotateError } from "./errors.js";
 import { createToDooOperations } from './to-doo-operations.js';
 import { createKnowledgeToolOperations } from './knowledge-operations.js';
 import { createBlogToolOperations } from './blog-tools.js';
@@ -361,17 +364,17 @@ export function createOperations(
     {
       name: "search_notes",
       description:
-        "按 text/semantic/hybrid、过滤与 cursor 检索，严格新鲜度不降级冒充最新。最多50篇，每篇最多三个片段。",
+        "找笔记用 detail=brief，每篇返回首个片段和行号。full 含最多三个片段及版本。核对 degraded/reasons。",
       scope: "knowledge:read",
       readOnly: true,
-      input: c.searchInput,
-      output: dataSchema(c.searchOutput),
-      run: async (p, a, o) => {
+      input: brief.searchInput,
+      output: dataSchema(brief.searchOutput),
+      run: async (p, { detail, ...a }, o) => {
         if (a.filters?.directory)
           authorizePath(p, relative(a.filters.directory));
         const v = await client.search(p, a, o);
         for (const n of v.results) authorizePath(p, n.relativePath);
-        return v;
+        return detail === "brief" ? brief.searchSummary(v) : v;
       },
     },
     {
@@ -411,12 +414,12 @@ export function createOperations(
     },
     {
       name: "list_notes",
-      description: "按允许目录分页列出笔记摘要，不批量读取正文。",
+      description: "按目录浏览用 detail=brief 取 ID、标题、路径和大小。full 含各笔记版本与编辑状态。",
       scope: "knowledge:read",
       readOnly: true,
-      input: c.listInput,
-      output: dataSchema(c.listOutput),
-      run: async (p, a, o) => {
+      input: brief.listInput,
+      output: dataSchema(brief.listOutput),
+      run: async (p, { detail, ...a }, o) => {
         if (a.directory) authorizePath(p, relative(a.directory));
         let input = a;
         if (a.cursor?.startsWith('dklist1.')) {
@@ -428,8 +431,9 @@ export function createOperations(
           for (const n of v.items) authorizePath(p, n.relativePath);
           try {
             const result = { ...v, ...(v.nextCursor ? { nextCursor: listCursor(p, v.nextCursor, input.limit, a.limit, a.directory) } : {}) };
-            assertResponse({ data: result });
-            return result;
+            const page = detail === "brief" ? brief.listSummary(result) : result;
+            assertResponse({ data: page });
+            return page;
           } catch (e) {
             if (
               !(e instanceof BridgeError) ||
@@ -582,6 +586,7 @@ export function createOperations(
   operations.push(...createToDooOperations(client));
   operations.push(...createKnowledgeToolOperations(client), ...createBlogToolOperations(client), ...createToDooFullToolOperations(client));
   operations.push(...createTransferToolOperations(client));
+  const byName = new Map(operations.map(op => [op.name, op]));
   const execute = async (
     name: string,
     p: Principal,
@@ -589,7 +594,7 @@ export function createOperations(
     options: CallOptions = {},
   ) => {
     try {
-      const op = operations.find((v) => v.name === name);
+      const op = byName.get(name);
       if (!op) throw new BridgeError("UNKNOWN_TOOL", 404);
       if (op.scope) requireScope(p, op.scope);
       for (const scope of op.additionalScopes || []) requireScope(p, scope);
@@ -621,13 +626,8 @@ export function registerOperations(
   registry: ReturnType<typeof createOperations>,
   p: Principal,
   options: CallOptions = {},
+  profile: McpToolProfile = "full",
 ) {
-  const annotations = (op: Operation) => ({
-    readOnlyHint: op.readOnly,
-    destructiveHint: !!op.destructive,
-    idempotentHint: op.name !== "cancel_operation",
-    openWorldHint: false,
-  });
   const call = async (name: string, args: unknown, extra: { signal: AbortSignal }) => {
     try {
       return mcpResult(await registry.execute(name, p, args, {
@@ -638,68 +638,13 @@ export function registerOperations(
       return { ...mcpResult(errorBody(error)), isError: true };
     }
   };
-  for (const op of registry.operations)
-    server.registerTool(
-      op.name,
-      {
-        description: op.description,
-        inputSchema: op.input,
-        outputSchema: op.output,
-        annotations: annotations(op),
-      },
-      (args, extra) => call(op.name, args, extra),
-    );
-  // Keep the registered schemas for discovery. The public request handler
-  // receives raw arguments so registry validation can return safe structured
-  // errors instead of the SDK's text-only schema error. Envelope validation is
-  // still performed by Server.setRequestHandler(CallToolRequestSchema, ...).
+  // We own both handlers. Register the capability once rather than building
+  // 142 SDK tool handlers on every stateless request only to replace them.
+  server.server.registerCapabilities({ tools: {} });
   server.server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
     call(request.params.name, request.params.arguments ?? {}, extra),
   );
-  // SDK clients validate structured errors against the advertised output schema
-  // after discovery. Keep success validation exact and add the shared error
-  // core. Optional error metadata remains bounded by errorBody; repeating its
-  // detailed recovery schema for all tools would exceed the discovery budget.
-  const core = bridgeErrorSchema.properties.error;
-  const errorEnvelope = {
-    type: bridgeErrorSchema.type,
-    additionalProperties: bridgeErrorSchema.additionalProperties,
-    required: bridgeErrorSchema.required,
-    properties: { error: {
-      type: core.type,
-      required: core.required,
-      properties: { code: core.properties.code, message: core.properties.message, retryable: core.properties.retryable },
-      additionalProperties: true,
-    } },
-  };
-  server.server.setRequestHandler(ListToolsRequestSchema, (request) => {
-    const cursor = request.params?.cursor;
-    if (cursor && !/^tools-v1:(?:0|[1-9]\d{0,5})$/.test(cursor)) throw new BridgeError('INVALID_INPUT');
-    const start = cursor ? Number(cursor.slice('tools-v1:'.length)) : 0;
-    if (start > registry.operations.length) throw new BridgeError('INVALID_INPUT');
-    const tools: any[] = [];
-    // Keep the original first page stable; the expanded application tools use
-    // standard MCP pagination instead of increasing the transport frame limit.
-    const end = start === 0 ? Math.min(18, registry.operations.length) : registry.operations.length;
-    for (let index = start; index < end; index++) {
-      const op = registry.operations[index];
-      const { $schema, ...success } = z.toJSONSchema(op.output, { target: "draft-07", io: "output" });
-      const tool = {
-        name: op.name,
-        description: op.description,
-        inputSchema: z.toJSONSchema(op.input, { target: "draft-07", io: "input" }) as { type: "object" },
-        outputSchema: { $schema, type: "object" as const, anyOf: [success, errorEnvelope] },
-        annotations: annotations(op),
-      };
-      const nextCursor = index + 1 < registry.operations.length ? `tools-v1:${index + 1}` : undefined;
-      const frame = { jsonrpc: '2.0', id: '\0'.repeat(128), result: { tools: [...tools, tool], ...(nextCursor ? { nextCursor } : {}) } };
-      if (Buffer.byteLength(JSON.stringify(frame)) > budgets.response) {
-        if (!tools.length) throw new BridgeError('RESPONSE_TOO_LARGE', 413);
-        break;
-      }
-      tools.push(tool);
-    }
-    const next = start + tools.length;
-    return { tools, ...(next < registry.operations.length ? { nextCursor: `tools-v1:${next}` } : {}) };
-  });
+  server.server.setRequestHandler(ListToolsRequestSchema, (request) =>
+    toolPage(catalogFor(registry.operations, p, profile), request.params?.cursor),
+  );
 }

@@ -67,3 +67,22 @@ test('shows one MCP tab at a time and supports keyboard navigation at desktop an
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
 });
+
+test('MCP discovery profile is explicit, persisted and reversible', async ({page,context})=>{
+  await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
+  await page.goto('/?view=settings&section=mcp');
+  await openMcpTab(page, '权限设置');
+  const select = page.locator('.mcp-config-field').filter({hasText:'AI 工具目录'}).locator('.ant-select');
+  const save = page.getByRole('button',{name:'保存 MCP 配置',exact:true});
+  await expect(select).toContainText('完整目录');
+  for (const label of ['日常精简','按授权范围展示','完整目录']){
+    await select.click();
+    await page.locator('.ant-select-item-option').filter({hasText:label}).first().click();
+    await save.click();
+    await expect(page.getByRole('status').filter({hasText:'MCP 配置已保存'})).toBeVisible();
+    await page.reload();
+    await openMcpTab(page,'权限设置');
+    await expect(select).toContainText(label);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  }
+});

@@ -1,4 +1,5 @@
 export const featureIds = ['git', 'mcp'] as const;
+export type McpToolProfile = 'full' | 'granted' | 'core';
 export type FeatureId = (typeof featureIds)[number];
 
 export const featureConfig = {
@@ -26,6 +27,12 @@ export const featureConfig = {
     type: 'object',
     additionalProperties: false,
     properties: {
+      toolProfile: {
+        type: 'string',
+        title: 'AI 工具目录',
+        enum: ['full', 'granted', 'core'],
+        default: 'full',
+      },
       oauthEnabled: {
         type: 'boolean',
         title: '启用 OAuth 连接',

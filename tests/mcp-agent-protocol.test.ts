@@ -115,6 +115,9 @@ it('retains request and response budgets without exposing rejected data', async 
     })) });
     const response = await session.client.callTool({ name: 'list_notes', arguments: {} });
     expect(response).toMatchObject({ isError: true, structuredContent: { error: { code: 'RESPONSE_TOO_LARGE' } } });
+    expect(response.structuredContent).toMatchObject({error:{
+      recovery:{action:'restart_read',tool:'list_notes',message:expect.stringContaining('brief')},
+    }});
     expect(JSON.stringify(response)).not.toContain('private-output-');
     session.registry.operations.find((operation) => operation.name === 'list_notes')!.run = async () => { throw new Error('private-backend-message'); };
     const unexpected = await session.client.callTool({ name: 'list_notes', arguments: {} });

@@ -279,6 +279,54 @@ it('serves both packaged MCP endpoints through the SDK with independent authenti
   }
 }, 60000);
 
+it('switches discovery profiles on both transports without changing the existing grants', async () => {
+  const f = await connectedFixture();
+  try {
+    await f.configure({ toolProfile: 'core' });
+    for (const [path, token] of [['/mcp', f.oauthToken], ['/mcp/api-key', f.apiKey]]) {
+      const client = new Client({ name: 'lean-reader', version: '1' });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(f.f.config.origin + path), {
+          fetch: f.httpFetch,
+          requestInit: { headers: { authorization: 'Bearer ' + token } },
+        }));
+        expect(client.getInstructions()).toContain('detail="brief"');
+        expect(client.getInstructions()).not.toContain('query_to_doos');
+        const page = await client.listTools();
+        expect(page.nextCursor).toBeUndefined();
+        const names = page.tools.map(t => t.name);
+        expect(names).toContain('list_notes');
+        expect(names).not.toContain('create_note');
+        expect(names).not.toContain('manage_to_doo');
+        expect(page.tools.every(t => t.outputSchema === undefined)).toBe(true);
+        const brief = await client.callTool({name:'list_notes',arguments:{detail:'brief'}});
+        expect(brief.structuredContent).toEqual({data:{detail:'brief',items:[]}});
+        expect(brief.content).toEqual([{ type:'text', text:JSON.stringify(brief.structuredContent)}]);
+        expect(await client.callTool({name:'create_note',arguments:{}})).toMatchObject({
+          isError:true, structuredContent:{error:{code:'INSUFFICIENT_SCOPE'}},
+        });
+      } finally {
+        await client.close();
+      }
+    }
+    const logs = await f.post('/api/platform/mcp/actions', {kind:'provider',id:'mcp.calls',input:{}});
+    const read=logs.json().items.find((item: {tool:string})=>item.tool==='list_notes');
+    expect(read.resultBytes).toBe(Buffer.byteLength(JSON.stringify({data:{detail:'brief',items:[]}})));
+    expect(read).not.toHaveProperty('arguments');
+    expect(read).not.toHaveProperty('result');
+    await f.configure({toolProfile:'granted'});
+    const granted = await (await f.rpc('/mcp',f.oauthToken)).json() as any;
+    expect(granted.result.tools.find((t:any)=>t.name==='list_notes').outputSchema).toBeDefined();
+    expect(granted.result.tools.some((t:any)=>t.name==='create_note')).toBe(false);
+    await f.configure({toolProfile:'full'});
+    const full = await (await f.rpc('/mcp/api-key', f.apiKey)).json() as any;
+    expect(full.result.tools).toHaveLength(18);
+    expect(full.result.tools.some((t:any)=>t.name==='create_note')).toBe(true);
+  } finally {
+    await f.close();
+  }
+}, 60000);
+
 it('accepts arbitrary hosts and origins while preserving MCP protocol validation', async () => {
   const fixture = await connectedFixture();
   try {

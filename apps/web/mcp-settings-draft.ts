@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import type { FeatureView } from '../../shared/feature-contracts';
+import type { McpToolProfile } from '../../shared/feature-config';
 import type { PermissionPolicy } from '../../shared/permissions';
 
 export const legacyMcpSwitches = [
@@ -11,6 +12,7 @@ export const legacyMcpSwitches = [
 ] as const;
 type LegacySwitch = (typeof legacyMcpSwitches)[number];
 type McpValues = Record<LegacySwitch, boolean> & {
+  toolProfile: McpToolProfile;
   oauthEnabled: boolean;
   apiKeyEnabled: boolean;
   externalWebOrigin: string;
