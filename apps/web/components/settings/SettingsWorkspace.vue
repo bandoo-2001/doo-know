@@ -1,18 +1,19 @@
 <script setup lang="ts">
+import { asyncPanel } from '../../async-panel';
 import { computed } from 'vue';
 import { Button as AButton } from 'ant-design-vue';
 import Icon from '../Icon.vue';
 import type { SettingsSection } from '../../../../shared/settings-contracts';
 import { settingsSections } from '../../settings';
-import EditorSettings from './EditorSettings.vue';
-import LibrarySettings from './LibrarySettings.vue';
-import GitSettings from './GitSettings.vue';
-import SearchSettings from './SearchSettings.vue';
-import BackupSettings from './BackupSettings.vue';
-import MCPSettings from './MCPSettings.vue';
-import AccountSettings from './AccountSettings.vue';
-import AboutSettings from './AboutSettings.vue';
-import StatusSettings from './StatusSettings.vue';
+const EditorSettings = asyncPanel(() => import('./EditorSettings.vue'));
+const LibrarySettings = asyncPanel(() => import('./LibrarySettings.vue'));
+const GitSettings = asyncPanel(() => import('./GitSettings.vue'));
+const SearchSettings = asyncPanel(() => import('./SearchSettings.vue'));
+const BackupSettings = asyncPanel(() => import('./BackupSettings.vue'));
+const MCPSettings = asyncPanel(() => import('./MCPSettings.vue'));
+const AccountSettings = asyncPanel(() => import('./AccountSettings.vue'));
+const AboutSettings = asyncPanel(() => import('./AboutSettings.vue'));
+const StatusSettings = asyncPanel(() => import('./StatusSettings.vue'));
 const props = defineProps<{ section: SettingsSection; username: string }>();
 const emit = defineEmits<{
   settings: [section: SettingsSection];

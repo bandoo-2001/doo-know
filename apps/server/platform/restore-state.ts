@@ -35,6 +35,7 @@ export function resetRestoredState(
   db.transaction(() => {
     if (tables.has('session')) db.prepare('DELETE FROM session').run();
     db.prepare('UPDATE shares SET enabled=0').run();
+    if (tables.has('resource_sites')) db.prepare('DELETE FROM resource_sites').run();
     if (tables.has('blog_settings'))
       db.prepare(
         "UPDATE blog_settings SET settings_json=json_set(settings_json,'$.enabled',json('false'),'$.version',json_extract(settings_json,'$.version')+1)",

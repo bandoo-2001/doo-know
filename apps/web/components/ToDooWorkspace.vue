@@ -91,7 +91,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{
   navigate: [section: ToDooAppSection, selection?: ToDooSelection];
-  'open-note': [id: string];
+  'open-note': [id: string, line?: number];
   back: [];
   'note-created': [id: string];
   'open-mcp-settings': [];
@@ -1952,7 +1952,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         @retry="retryOriginal"
         @select="selectTask"
         @edit="edit"
-        @open-note="emit('open-note', $event)"
+        @open-note="(id, line) => emit('open-note', id, line)"
         @child="create"
         @outcome-note="openOutcomeNote"
         @focus="startTaskFocus"

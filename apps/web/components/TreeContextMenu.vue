@@ -8,6 +8,7 @@ export type TreeAction =
   | 'new-folder'
   | 'upload-files'
   | 'upload-folder'
+  | 'publish'
   | 'copy'
   | 'duplicate'
   | 'move'
@@ -49,6 +50,7 @@ const items = computed<{ key: TreeAction; label: string }[]>(() => [
         { key: 'upload-files' as const, label: '上传文件' },
         { key: 'upload-folder' as const, label: '上传文件夹' },
         { key: 'download-complete' as const, label: '下载完整文件夹' },
+        ...(!/^(90-Archive|99-System)(\/|$)/.test(entry.value.path) ? [{ key: 'publish' as const, label: '发布目录资源' }] : []),
       ]
     : entry.value?.type === 'note'
       ? [

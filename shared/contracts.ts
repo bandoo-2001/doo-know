@@ -8,6 +8,8 @@ export interface AppConfig {
   port?: number;
   host?: string;
   staticRoot?: string;
+  resourceOrigin?: string;
+  resourcePort?: number;
   agent?: import('./knowledge-contracts.js').AgentConfig;
   agentConfigFile?: string;
   vectorRuntimeRoot?: string;

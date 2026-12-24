@@ -1,12 +1,13 @@
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { pdfAssets } from './scripts/vite-pdf-assets.js';
+import { compressedAssets } from './scripts/vite-compressed-assets.js';
 import { fileURLToPath } from 'node:url';
 import { resolve, relative } from 'node:path';
 import { readdirSync, readFileSync, createReadStream } from 'node:fs';
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 export default defineConfig({
-  plugins: [vue(), pdfAssets(resolve(projectRoot, 'node_modules/pdfjs-dist')), {
+  plugins: [vue(), compressedAssets(), pdfAssets(resolve(projectRoot, 'node_modules/pdfjs-dist')), {
     name: 'dooknow-excalidraw-fonts',
     configureServer(server) {
       const root=resolve(projectRoot,'node_modules/@excalidraw/excalidraw/dist/prod');
@@ -40,7 +41,21 @@ export default defineConfig({
   build: { manifest: true, cssCodeSplit: false, outDir: resolve(projectRoot, 'dist/web'), emptyOutDir: true, rollupOptions: {
     input: { app: resolve(projectRoot, 'apps/web/index.html') },
     preserveEntrySignatures: 'strict',
-    output: { entryFileNames: 'assets/[name].js' },
+    output: {
+      entryFileNames: 'assets/[name].js',
+      // Consolidate common dependencies without eagerly importing the calendar,
+      // focus, review or settings views into the task page.
+      codeSplitting: {
+        groups: [
+          { name: 'vue', test: /node_modules\/(?:@vue|vue|vue-demi|@vueuse)\// },
+          // Keep first-paint controls together without pulling the richer
+          // workspace widgets into login and public shares.
+          { name: 'shell', tags: ['$initial'], minShareCount: 2, priority: 1 },
+          { name: 'ui', test: /node_modules\/(?:ant-design-vue|@ant-design|naive-ui|vueuc|vooks|vdirs|css-render|@css-render|seemly|treemate|evtd|async-validator)\//, minShareCount: 2 },
+          { name: 'helpers', test: /node_modules\/(?:lodash-es|lodash|dayjs|@babel\/runtime)\//, minShareCount: 2 },
+        ],
+      },
+    },
   } },
   server: {
     host: '127.0.0.1',
@@ -64,6 +79,7 @@ export default defineConfig({
       ],
     },
     proxy: {
+      '/s/': 'http://127.0.0.1:' + (process.env.PORT || 3010),
       '/api/': 'http://127.0.0.1:' + (process.env.PORT || 3010),
       '^/mcp(?:/|\\?|$)': 'http://127.0.0.1:' + (process.env.PORT || 3010),
       '/.well-known/': 'http://127.0.0.1:' + (process.env.PORT || 3010),

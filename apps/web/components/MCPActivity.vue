@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../visible-poll';
 import { ref, watch } from 'vue';
 import { Alert as AAlert, Button as AButton } from 'ant-design-vue';
 import { featureAction } from '../features';
@@ -37,9 +38,7 @@ watch(
   () => props.active,
   (active, _, onCleanup) => {
     if (!active) return;
-    void load();
-    const timer = setInterval(() => void load(), 10_000);
-    onCleanup(() => clearInterval(timer));
+    onCleanup(startVisiblePoll(load, 10_000));
   },
   { immediate: true },
 );

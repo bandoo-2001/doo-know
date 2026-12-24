@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { asyncPanel } from '../async-panel';
 import { copyText } from '../copy-text';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
 import Icon from './Icon.vue';
-import BlogDesignStudio from './blog/BlogDesignStudio.vue';
 import BlogArticleCover from './blog/BlogArticleCover.vue';
 import BlogPublicationReview from './blog/BlogPublicationReview.vue';
 import type { TreeEntry } from '../../../shared/contracts';
@@ -11,6 +11,7 @@ import type { BlogPost } from '../../../shared/blog-contracts';
 import '../blog-admin.css';
 import { blogNotePicker, type BlogSection, type BlogWorkbench } from '../blog-workbench';
 import { useBlogSavebar } from '../blog-savebar';
+const BlogDesignStudio = asyncPanel(() => import('./blog/BlogDesignStudio.vue'));
 const props = defineProps<{
   section: BlogSection;
   tree: TreeEntry[];

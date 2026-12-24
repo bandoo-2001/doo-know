@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../../visible-poll';
 import Icon from '../Icon.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
@@ -135,15 +136,15 @@ function progress(task: TransferTask) {
 }
 const attentionCount = computed(() => matching.value.length - historyCount.value);
 defineExpose({ refresh, loading, attentionCount });
-let timer: ReturnType<typeof setInterval>;
+let stopPolling: (() => void) | undefined;
 onMounted(() => {
   void refresh();
-  timer = setInterval(() => {
+  stopPolling = startVisiblePoll(() => {
     if (props.pollAlways || tasks.value.some((task) => ['queued', 'running'].includes(task.state)))
-      void refresh();
-  }, props.pollInterval);
+      return refresh();
+  }, props.pollInterval, false);
 });
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => stopPolling?.());
 </script>
 <template>
   <section class="settings-card transfer-tasks" :class="{ 'transfer-tasks-compact': compact }">

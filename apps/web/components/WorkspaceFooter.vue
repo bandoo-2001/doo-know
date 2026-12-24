@@ -22,6 +22,7 @@ const shortcuts = computed(() =>
 const emit = defineEmits<{
   settings: [section?: SettingsSection];
   trash: [];
+  'quick-center': [];
   logout: [];
   notes: [];
   apps: [];
@@ -145,6 +146,7 @@ function settings(section: SettingsSection) {
           @keydown.tab.stop="accountTab"
         >
           <strong>{{ username || '当前账户' }}</strong>
+          <button tabindex="0" @click="close();closeMainMenu();emit('quick-center')"><Icon name="search" :size="17"/>统一搜索与快捷操作</button>
           <button tabindex="0" @click="settings('account')"><Icon name="lock" :size="17" />账户设置</button>
           <button tabindex="0" @click="settings('about')"><Icon name="book" :size="17" />帮助与快捷键</button>
           <button

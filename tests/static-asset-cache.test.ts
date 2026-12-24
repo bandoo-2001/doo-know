@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createFixture } from './support/fixture.js';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
+import { readFile } from 'node:fs/promises';
 
 let browser: Browser;
 beforeAll(async () => { browser = await chromium.launch(); });
@@ -24,6 +26,29 @@ async function staticFixture() {
   f.app.addHook('onResponse', async (request, reply) => { requests.push({ path: request.url, status: reply.statusCode }); });
   return { ...f, web, requests, async dispose() { await f.close(); await rm(web, { recursive: true, force: true }); } };
 }
+
+it('serves compressed UI assets without losing cache policy, MIME or identity fallback', async () => {
+  const f = await staticFixture();
+  try {
+    for (const url of ['/assets/chunk-AbCd0123.js', '/assets/style-EfGh4567.css', '/assets/app.js']) {
+      const path = join(f.web, url.slice(1));
+      const source = await readFile(path);
+      const br = brotliCompressSync(source);
+      const gzip = gzipSync(source);
+      await writeFile(path + '.br', br);
+      await writeFile(path + '.gz', gzip);
+      for (const [encoding, bytes] of [['br', br], ['gzip', gzip], ['identity', source]] as const) {
+        const res = await f.app.inject({ url, headers: { 'accept-encoding': encoding } });
+        expect(res.statusCode).toBe(200);
+        expect(res.headers['content-encoding'] || 'identity').toBe(encoding);
+        expect(res.headers.vary).toMatch(/accept-encoding/i);
+        expect(res.headers['content-type']).toMatch(url.endsWith('.css') ? /css/ : /javascript/);
+        expect(res.rawPayload.equals(bytes)).toBe(true);
+        expect(res.headers['cache-control']?.includes('immutable')).toBe(!url.endsWith('/app.js'));
+      }
+    }
+  } finally { await f.dispose(); }
+});
 
 it('reuses fingerprinted assets on reload while a changed entry loads the next release', async () => {
   const f = await staticFixture();

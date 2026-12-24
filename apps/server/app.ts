@@ -63,6 +63,7 @@ import { registerGitRemoteRoutes } from './git/routes.js';
 import type { GitExec } from './git/transport.js';
 import { registerBlogRoutes } from './blog/routes.js';
 import { registerToDooRoutes } from './to-doo/routes.js';
+import { registerNoteTasks } from './to-doo/note-links.js';
 import { registerWatchRoutes, watchDeviceRoutes } from './to-doo/watch-routes.js';
 import { registerToDooInteropRoutes } from './to-doo/interop-routes.js';
 import { registerToDooPushRoutes } from './to-doo/push-routes.js';
@@ -71,6 +72,8 @@ import { createOutcomeNoteService } from './to-doo/outcome-note.js';
 import { createToDooAssets } from '../../packages/core/to-doo/assets.js';
 import { registerToDooAssetRoutes } from './to-doo/asset-routes.js';
 import { registerLibraryFileRoutes } from './knowledge/library-files.js';
+import { registerResourcePublication } from './knowledge/resource-publication.js';
+import { registerNoteProperties } from './knowledge/note-properties.js';
 import { registerReferenceReview } from './knowledge/reference-review.js';
 import { registerOfficeRoutes } from './office/routes.js';
 export async function createApp(config: HostConfig, dependencies: { gitExec?: (db: ReturnType<typeof openDatabase>) => GitExec } = {}) {
@@ -260,6 +263,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   registerGraphRoutes(app, () => platform.get().graph);
   registerSemanticGraphRoutes(app, () => platform.get().knowledgeGraph, () => platform.get().graphModel);
   registerBlogRoutes(app, businessConfig, () => platform.get().blog);
+  registerNoteTasks(app, db, () => platform.get().toDoo);
   registerToDooRoutes(app, () => platform.get().toDoo, () => {
     const runtime = platform.get();
     return createOutcomeNoteService(runtime.config, db, runtime.notes, runtime.toDoo);
@@ -437,6 +441,11 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   await registerDiagramDocumentRoutes(app,db,()=>platform.get());
   await registerDiagramHistoryRoutes(app,db,()=>platform.get());
   registerLibraryFileRoutes(app, db, () => platform.get().config, checkOwnerSession, notes);
+  registerNoteProperties(app, db, notes);
+  registerResourcePublication(app, db, config, () => {
+    const root = platform.get().config.knowledgeRoot;
+    return { root, binding: JSON.stringify([root, platform.status().bindingVersion]) };
+  }, checkOwnerSession);
   registerReferenceReview(app, db, () => platform.get().config, notes);
   registerPortableDeliveryRoutes(app,db,()=>platform.get(),checkOwnerSession);
   const diagramArtifacts = diagramArtifactService(db, notes, assets, webPrincipal);
@@ -654,11 +663,12 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     await app.register(staticPlugin, {
       root: staticRoot,
       index: false,
+      preCompressed: true,
       setHeaders(reply, filePath) {
         // Bundle fingerprints change with their content. Unversioned entries
         // keep revalidating so upgrades remain visible.
         const file = relative(staticRoot, filePath).split(sep).join('/');
-        if (/^assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(file))
+        if (/^assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:m?js|css)(?:\.br|\.gz)?$/.test(file))
           reply.header('Cache-Control', 'public, max-age=31536000, immutable');
       },
     });

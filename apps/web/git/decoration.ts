@@ -16,13 +16,25 @@ function status(code: string) {
   return { color: '#646464', title: '文件包含变更', priority: 0 };
 }
 
+// Index all changed paths once per status snapshot. A direct change wins over
+// its descendants, and equal-priority children retain their original order.
+export function indexGitDecorations(changes: readonly Change[]) {
+  const result = new Map<string, ReturnType<typeof status>>();
+  for (const { path, code } of changes) {
+    if (!result.has(path)) result.set(path, status(code));
+  }
+  const direct = new Set(result.keys());
+  for (const { path, code } of changes) {
+    const change = status(code);
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+      const parent = path.slice(0, i);
+      if (direct.has(parent) || (result.get(parent)?.priority ?? -1) >= change.priority) continue;
+      result.set(parent, { ...change, title: '目录包含变更：' + change.title });
+    }
+  }
+  return result;
+}
+
 export function gitDecoration(changes: Change[], path: string) {
-  const direct = changes.find((change) => change.path === path);
-  if (direct) return status(direct.code);
-  const nested = changes.filter((change) => change.path.startsWith(path + '/'));
-  if (!nested.length) return undefined;
-  const highest = nested
-    .map((change) => status(change.code))
-    .reduce((a, b) => (a.priority >= b.priority ? a : b));
-  return { ...highest, title: `目录包含变更：${highest.title}` };
+  return indexGitDecorations(changes).get(path);
 }

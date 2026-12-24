@@ -5,6 +5,8 @@ import * as Vue from 'vue';
 import MarkdownIt from 'markdown-it';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../apps/web/api';
+import { useNoteTemplates } from '../apps/web/useNoteTemplates';
+import { startVisiblePoll } from '../apps/web/visible-poll';
 import * as primaryCreation from '../apps/web/diagrams/primary-creation';
 import * as historyRestore from '../apps/web/diagrams/history-restore';
 import * as media from '../shared/media';
@@ -106,6 +108,9 @@ async function mount(waitForNote = true) {
       if (id === '../editor/keyboard-shortcuts') return keyboardShortcuts;
       if (id === '../editor/view-transitions') return viewTransitions;
       if (id === '../editor/toolbar-state') return format;
+      if (id === '../async-panel') return { asyncPanel: Vue.defineAsyncComponent };
+      if (id === '../useNoteTemplates') return {useNoteTemplates};
+      if (id === '../visible-poll') return { startVisiblePoll };
       if (id === '../api') return { api: mockApi, ApiError, resetCsrf: vi.fn() };
       if (id === '../navigation') return {
         ...navigation,

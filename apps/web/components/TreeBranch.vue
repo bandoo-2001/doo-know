@@ -1,15 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
-import { features } from '../features';
-import { gitStatus } from '../git/status';
-import { gitDecoration } from '../git/decoration';
+import { gitDecorations as decorations } from '../git/status';
 const props = defineProps<{ entries: TreeEntry[]; selected: string; expanded: ReadonlySet<string>; depth?: number; menuPath?: string }>();
-const decorations = computed(() => {
-  const changes = features.value.git?.state === 'enabled' ? gitStatus.value?.changes || [] : [];
-  return new Map(changes.length ? props.entries.map((entry) => [entry.path, gitDecoration(changes, entry.path)]) : []);
-});
 const emit = defineEmits<{
   select: [entry: TreeEntry];
   menu: [entry: TreeEntry, event: MouseEvent | KeyboardEvent];

@@ -31,7 +31,7 @@ export async function api<T = any>(
   url: string,
   method = 'GET',
   body?: unknown,
-  options: { notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; ifMatch?: string } = {},
+  options: { notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
@@ -43,15 +43,16 @@ export async function api<T = any>(
     if (body !== undefined && !(body instanceof FormData))
       headers['Content-Type'] = 'application/json';
   }
+  const timeout = AbortSignal.timeout(
+    Number.isFinite(options.timeoutMs) && options.timeoutMs! > 0
+      ? Math.min(options.timeoutMs!, 180000)
+      : 15000,
+  );
   const r = await fetch(url, {
     method,
     headers,
     cache: 'no-store',
-    signal: AbortSignal.timeout(
-      Number.isFinite(options.timeoutMs) && options.timeoutMs! > 0
-        ? Math.min(options.timeoutMs!, 180000)
-        : 15000,
-    ),
+    signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     ...(body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}),
   });
   const data = await r.json().catch(() => {

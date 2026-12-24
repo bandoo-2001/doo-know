@@ -15,7 +15,7 @@ const descriptorPath = (directory: FileHandle) => `/proc/self/fd/${directory.fd}
 
 // Pin every directory through an open parent. Neither a root symlink nor a renamed
 // ancestor can redirect this metadata-only scan into a different directory tree.
-async function openDirectory(path: string) {
+export async function openDirectory(path: string) {
   let directory = await open(sep, directoryFlags);
   try {
     for (const part of resolve(path).split(sep).filter(Boolean)) {

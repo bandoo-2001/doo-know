@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { asyncPanel } from '../async-panel';
 import { computed, watch, ref, defineAsyncComponent, defineComponent, h } from 'vue';
 import Icon from './Icon.vue';
-import BlogWorkspace from './BlogWorkspace.vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { BlogSection, BlogWorkbench } from '../blog-workbench';
 import type { ToDooAppSection, WorkspaceRoute } from '../navigation';
@@ -11,6 +11,7 @@ import { workspaceApps, type WorkspaceAppId } from '../app-shortcuts';
 import { useWorkspaceMainMenu, type WorkspaceMainMenuDefinition } from '../workspace-main-menu';
 import ToDooLoadingState from './to-doo/ToDooLoadingState.vue';
 import ToDooAppLoadError from './to-doo/ToDooAppLoadError.vue';
+const BlogWorkspace = asyncPanel(() => import('./BlogWorkspace.vue'));
 const ToDooWorkspace = defineAsyncComponent({
   loader: () => import('./ToDooWorkspace.vue'),
   loadingComponent: defineComponent({
@@ -156,7 +157,7 @@ watch(
     :hosted-navigation="hostedNavigation"
     :tree="tree"
     @navigate="(next, value) => emit('navigate', 'to-doo', next, value)"
-    @open-note="emit('open-note', $event)"
+    @open-note="(id, line) => emit('open-note', id, line)"
     @back="emit('return-app')"
     @note-created="emit('note-created', $event)"
     @open-mcp-settings="emit('open-mcp-settings')"

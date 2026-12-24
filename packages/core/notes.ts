@@ -345,6 +345,23 @@ export function noteService(config: AppConfig, db: AppDatabase) {
       const n = row(id);
       return publishedNoteSource(config, db, id, n.path);
     },
+    // One folder page shares a single verification of the portable library.
+    // Keep publication checks per note, including pending diagram writes.
+    readableSources(ids: readonly string[]) {
+      assertOrganizationReadable(db);
+      assertRoot(config, db);
+      library.refresh();
+      const lookup = db.prepare('SELECT path FROM notes WHERE id=? AND active=1');
+      return ids.map((id) => {
+        const n = lookup.get(id) as { path: string } | undefined;
+        if (!n) return undefined;
+        try {
+          return publishedNoteSource(config, db, id, n.path);
+        } catch {
+          return undefined;
+        }
+      });
+    },
     scan,
     row,
     getNote,

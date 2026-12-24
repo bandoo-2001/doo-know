@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../visible-poll';
 import Icon from './Icon.vue';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import {
@@ -83,14 +84,11 @@ async function cancel() {
     busy.value = false;
   }
 }
-let timer: ReturnType<typeof setInterval>;
+let stopPolling: (() => void) | undefined;
 onMounted(() => {
-  void load();
-  timer = setInterval(() => {
-    if (!busy.value) void load();
-  }, 2000);
+  stopPolling = startVisiblePoll(() => busy.value ? undefined : load(), 2000);
 });
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => stopPolling?.());
 </script>
 <template>
   <section class="search-runtime-settings">

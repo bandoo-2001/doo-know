@@ -7,7 +7,13 @@ import {
   type DocumentPropertyValue,
 } from '../../../shared/frontmatter';
 
-const props = defineProps<{ markdown: string; readOnly?: boolean }>();
+const props = defineProps<{
+  markdown: string;
+  readOnly?: boolean;
+  fileName?: string;
+  saving?: boolean;
+  saveError?: string;
+}>();
 const emit = defineEmits<{ apply: [markdown: string]; close: [] }>();
 type Field = {
   key: string;
@@ -20,6 +26,7 @@ type Field = {
 const parsed = computed(() => readDocumentProperties(props.markdown));
 const fields = ref<Field[]>([]);
 const newKey = ref('');
+const newType = ref<Field['type']>('text');
 const message = ref('');
 const labels: Record<string, string> = {
   title: '标题',
@@ -66,7 +73,7 @@ watch(
 );
 
 function add() {
-  if (props.readOnly || parsed.value.error) return;
+  if (props.readOnly || props.saving || parsed.value.error) return;
   const key = newKey.value.trim();
   if (!key) return;
   if (fields.value.some((field) => field.key === key)) {
@@ -75,18 +82,19 @@ function add() {
   }
   fields.value.push({
     key,
-    text: '',
+    text: newType.value === 'boolean' && !['tags', 'aliases'].includes(key) ? 'false' : '',
     initial: '',
-    type: key === 'tags' || key === 'aliases' ? 'list' : 'text',
+    type: key === 'tags' || key === 'aliases' ? 'list' : newType.value,
     editable: true,
     added: true,
   });
   newKey.value = '';
+  newType.value = 'text';
   message.value = '';
 }
 
 function apply() {
-  if (props.readOnly || parsed.value.error) return;
+  if (props.readOnly || props.saving || parsed.value.error) return;
   const updates: Record<string, DocumentPropertyValue> = Object.create(null);
   for (const field of fields.value) {
     if (!field.editable || (!field.added && field.text === field.initial)) continue;
@@ -111,9 +119,18 @@ function apply() {
 </script>
 
 <template>
-  <AModal centered class="document-properties-dialog" :open="true" title="笔记属性" :width="560" :footer="null" @cancel="emit('close')">
+  <AModal
+    centered
+    class="document-properties-dialog"
+    :open="true"
+    :title="fileName ? '笔记属性 · ' + fileName : '笔记属性'"
+    :width="560"
+    :footer="null"
+    @cancel="!saving && emit('close')"
+  >
     <form class="document-properties" @submit.prevent="apply">
-      <p class="properties-description">
+      <p v-if="fileName" class="properties-description">保存会更新这篇笔记开头的 YAML 属性。</p>
+      <p v-else class="properties-description">
         属性保存在笔记开头的 YAML 中。更改会进入当前草稿，保存笔记后生效。
       </p>
       <p v-if="parsed.error" role="alert" class="properties-message">{{ parsed.error }}</p>
@@ -129,7 +146,7 @@ function apply() {
           v-else-if="field.type === 'list'"
           :id="`document-property-${index}`"
           v-model="field.text"
-          :readonly="readOnly"
+          :readonly="readOnly || saving"
           rows="3"
           placeholder="用逗号、中文逗号或换行分隔"
         />
@@ -137,7 +154,7 @@ function apply() {
           v-else-if="field.type === 'boolean'"
           :id="`document-property-${index}`"
           v-model="field.text"
-          :disabled="readOnly"
+          :disabled="readOnly || saving"
         >
           <option value="true">是</option>
           <option value="false">否</option>
@@ -145,8 +162,9 @@ function apply() {
         <input
           v-else
           :id="`document-property-${index}`"
-          v-model="field.text"
-          :readonly="readOnly"
+          :value="field.text"
+          @input="field.text = ($event.target as HTMLInputElement).value"
+          :readonly="readOnly || saving"
           :type="field.type === 'number' ? 'number' : 'text'"
           step="any"
         />
@@ -159,15 +177,30 @@ function apply() {
           maxlength="128"
           @keydown.enter.prevent="add"
         />
-        <button type="button" class="btn" :disabled="!newKey.trim()" @click="add">添加属性</button>
+        <select v-model="newType" aria-label="新属性类型" :disabled="saving">
+          <option value="text">文字</option>
+          <option value="number">数字</option>
+          <option value="boolean">开关</option>
+          <option value="list">列表</option>
+        </select>
+        <button type="button" class="btn" :disabled="!newKey.trim() || saving" @click="add">
+          添加属性
+        </button>
       </div>
-      <p v-if="message" role="alert" class="properties-message">{{ message }}</p>
+      <p v-if="message || saveError" role="alert" class="properties-message">
+        {{ message || saveError }}
+      </p>
       <div class="properties-actions platform-dialog-actions">
-        <button type="button" class="btn" @click="emit('close')">
+        <button type="button" class="btn" :disabled="saving" @click="emit('close')">
           {{ readOnly ? '关闭' : '取消' }}
         </button>
-        <button v-if="!readOnly" type="submit" class="btn primary" :disabled="!!parsed.error">
-          应用到草稿
+        <button
+          v-if="!readOnly"
+          type="submit"
+          class="btn primary"
+          :disabled="!!parsed.error || saving"
+        >
+          {{ saving ? '保存中…' : fileName ? '保存属性' : '应用到草稿' }}
         </button>
       </div>
     </form>
@@ -181,7 +214,9 @@ function apply() {
   max-height: calc(100dvh - 32px);
   border-radius: var(--ui-radius, 8px);
 }
-:global(.document-properties-dialog .ant-modal-header) { flex-shrink: 0; }
+:global(.document-properties-dialog .ant-modal-header) {
+  flex-shrink: 0;
+}
 :global(.document-properties-dialog .ant-modal-body) {
   min-height: 0;
   overflow: auto;
@@ -208,6 +243,7 @@ function apply() {
 .property-field input,
 .property-field textarea,
 .property-field select,
+.property-add select,
 .property-add input {
   width: 100%;
   padding: 8px 10px;
@@ -229,6 +265,9 @@ function apply() {
 .property-add input {
   min-width: 0;
   flex: 1;
+}
+.property-add select {
+  width: auto;
 }
 .property-add button {
   flex-shrink: 0;

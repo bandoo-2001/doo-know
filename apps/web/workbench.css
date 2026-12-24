@@ -403,6 +403,18 @@
 .folder-upload-toggle svg {
   transform: rotate(90deg);
 }
+.folder-view-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px clamp(10px, 3%, 24px);
+  gap: 6px;
+  border-bottom: 1px solid var(--workbench-line);
+  font-size: 13px;
+  color: var(--muted);
+}
+.folder-view-options select { margin-left: 6px; }
 .folder-table thead {
   background: var(--surface-soft);
 }
@@ -722,3 +734,54 @@ html[data-theme='dark'] {
 }
 
 .to-doo-capture-form{display:grid;gap:16px}.to-doo-capture-form>label{display:grid;gap:7px}.to-doo-capture-form .ant-select{width:100%}
+
+/* The same controls work inside the narrow new-note dialog and on a phone. */
+.template-options {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-radius: 8px;
+  margin-block: 10px;
+}
+.dialog-card .template-options label, .template-period {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.dialog-card .template-options .template-choice { justify-content: start; }
+.template-options select,.template-options input[type=date] {
+  color: var(--text);
+  background: var(--panel);
+  min-width: 0;
+  max-width: 70%;
+  font: inherit;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.template-options .ant-select { width: 100%; min-width: 0; }
+.todo-note-excerpt {
+  border-left: 3px solid var(--blue);
+  margin: 8px 0;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+.template-options small,.template-period {color:var(--muted); font-size:12px; overflow-wrap:anywhere}
+.template-preview { margin-block: 10px; }
+.template-preview pre {
+  margin-block: 8px;
+  padding: 12px;
+  max-height: min(26dvh, 240px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+}

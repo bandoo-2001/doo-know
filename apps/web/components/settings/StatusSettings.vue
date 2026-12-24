@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../../visible-poll';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { Alert as AAlert, Button as AButton, Progress as AProgress } from 'ant-design-vue';
 import type { SettingsSection } from '../../../../shared/settings-contracts';
@@ -69,7 +70,7 @@ const indexUpdating = computed(
     (!!index.value.pending || !!index.value.retrying || index.value.sync.status !== 'idle'),
 );
 let generation = 0,
-  timer: ReturnType<typeof setInterval> | undefined;
+  stopPolling: (() => void) | undefined;
 let refreshRequest = crypto.randomUUID(),
   prepareRequest = crypto.randomUUID();
 async function load() {
@@ -154,12 +155,11 @@ async function refreshAll() {
   }
 }
 onMounted(() => {
-  void load();
-  timer = setInterval(() => void load(), 4000);
+  stopPolling = startVisiblePoll(load, 4000);
 });
 onBeforeUnmount(() => {
   generation++;
-  if (timer) clearInterval(timer);
+  stopPolling?.();
 });
 </script>
 <template>

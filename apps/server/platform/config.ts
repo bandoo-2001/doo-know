@@ -30,6 +30,7 @@ export function loadHostConfig(overrides: Partial<HostConfig> = {}, env: NodeJS.
   const fromEnv = Object.fromEntries(Object.entries({
     knowledgeRoot: env.KNOWLEDGE_ROOT, dataRoot: env.DATA_ROOT, secretFile: env.AUTH_SECRET_FILE,
     origin: env.APP_ORIGIN, port: env.PORT && Number(env.PORT), host: env.HOST,
+    resourceOrigin: env.DOOKNOW_RESOURCE_ORIGIN, resourcePort: env.DOOKNOW_RESOURCE_PORT && Number(env.DOOKNOW_RESOURCE_PORT),
     vectorRuntimeRoot: env.VECTOR_RUNTIME_ROOT, modelDir: env.MODEL_DIR, tokenizerPython: env.TOKENIZER_PYTHON,
     vectorServiceUrl: env.VECTOR_SERVICE_URL, embeddingSpaceId: env.EMBEDDING_SPACE_ID,
     agentConfigFile: env.AGENT_CONFIG_FILE, installRoot:env.DOOKNOW_INSTALL_ROOT,

@@ -64,7 +64,7 @@ const emit = defineEmits<{
   created: [id: string];
   select: [id: string, occurrence?: string];
   edit: [kind: ToDooEntityKind, entity?: Record<string, any>, seed?: Record<string, any>];
-  'open-note': [id: string];
+  'open-note': [id: string, line?: number];
   focus: [occurrenceId?: string];
   child: [id: string];
   'outcome-note': [];
@@ -1070,12 +1070,16 @@ defineExpose({
           aria-label="任务资料"
         >
           <h3>资料</h3>
+          <blockquote v-if="form.task.source?.quote" class="todo-note-excerpt">
+            <small>{{form.task.source.draft ? '创建时的草稿摘录' : '创建时的原文摘录'}}</small>
+            <div>{{form.task.source.quote.slice(0,300)}}{{form.task.source.quote.length>300?'…':''}}</div>
+          </blockquote>
           <AButton
             v-for="note in form.task.noteRefs"
             :key="note.noteId + ':' + note.role"
             type="link"
             class="todo-link"
-            @click="emit('open-note', note.noteId)"
+            @click="emit('open-note', note.noteId, note.noteId===form.task.source?.noteId ? form.task.source.startLineHint : undefined)"
             ><ToDooIcon name="link" :size="16" /><span>{{ note.title || '关联资料' }}</span><ToDooIcon name="external" :size="14" /></AButton
           >
         </section>

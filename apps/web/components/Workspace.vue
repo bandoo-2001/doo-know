@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../visible-poll';
+import { asyncPanel } from '../async-panel';
 import { attachmentAccept } from '../../../shared/media';
 import { restoreHistory } from '../diagrams/history-restore';
 import NoteCopyDialog from './NoteCopyDialog.vue';
@@ -21,7 +23,10 @@ import { deferImageSource } from '../image-requests';
 import { markdownTasks } from '../../../shared/markdown-tasks';
 import { knowledgeMarkdown } from '../../../shared/knowledge-markdown';
 
-import { defineAsyncComponent, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, useId } from 'vue';
+import { defineAsyncComponent, reactive, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, useId } from 'vue';
+import { useNoteTemplates } from '../useNoteTemplates';
+import type { TemplateKey } from '../note-templates';
+import type { NoteTask } from '../../../shared/note-tasks';
 import { NModal, NAlert } from 'naive-ui';
 import { Button as AButton, Input as AInput, Alert as AAlert, Select as ASelect, Popover as APopover, Dropdown as ADropdown, Menu as AMenu, MenuItem as AMenuItem } from 'ant-design-vue';
 import ToDooCaptureDialog from './to-doo/ToDooCaptureDialog.vue';
@@ -60,8 +65,6 @@ import { compactWorkspaceQuery } from '../workspace-layout';
 import { provideWorkspaceMainMenu, createAppNavigationMemory } from '../workspace-main-menu';
 import SettingsWorkspace from './settings/SettingsWorkspace.vue';
 import SettingsOverlay from './settings/SettingsOverlay.vue';
-import TransferPanel from './settings/TransferPanel.vue';
-import TrashWorkspace from './TrashWorkspace.vue';
 import AppsWorkspace from './AppsWorkspace.vue';
 import ToDooReminderCards from './to-doo/ToDooReminderCards.vue';
 import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
@@ -75,7 +78,6 @@ import { editorPreferences, setEditorPreferences } from '../preferences';
 import { createEditorViewTransitions } from '../editor/view-transitions';
 import type { SettingsSection } from '../../../shared/settings-contracts';
 import GitCommitDialog from './GitCommitDialog.vue';
-import GitRemotePanel from './GitRemotePanel.vue';
 import { gitUnsaved, type WorkspaceChangeDetail } from '../git-sync';
 import NoteActions from './NoteActions.vue';
 import SidebarResizer from './SidebarResizer.vue';
@@ -84,7 +86,7 @@ import NoteMoveDialog from './NoteMoveDialog.vue';
 import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
 import SetupImport from './SetupImport.vue';
 import { useNoteDraft } from '../useNoteDraft';
-import { filenameResults, mergeSearchResults } from '../search-results';
+import { filenameResults, mergeSearchResults, type WorkspaceSearchResult } from '../search-results';
 import { searchNeedle } from '../../../shared/search-matching';
 import { previewSource } from '../preview-source';
 import { markdownDestination, markdownAnchorLines } from '../markdown-links';
@@ -101,7 +103,16 @@ import {
 import { refreshFeatures, clearFeatures, features } from '../features';
 import { clearGitStatus, refreshGitStatus } from '../git/status';
 import type { NoteInfo, FileReply, OutlinePage, FileOperation, SearchOutput, MoveNoteResult } from '../../../shared/knowledge-contracts';
+const TransferPanel = asyncPanel(() => import('./settings/TransferPanel.vue'));
+const TrashWorkspace = asyncPanel(() => import('./TrashWorkspace.vue'));
+const GitRemotePanel = asyncPanel(() => import('./GitRemotePanel.vue'));
 const DocumentProperties=defineAsyncComponent(()=>import('./DocumentProperties.vue'));
+const QuickCenter=asyncPanel(()=>import('./QuickCenter.vue'));
+const LinkedTasks=asyncPanel(()=>import('./LinkedTasks.vue'));
+const quickCenter=ref(false),linkedTasks=ref(false);
+const StructuredNotes=defineAsyncComponent(()=>import('./StructuredNotes.vue'));
+const ResourcePublication=defineAsyncComponent(()=>import('./ResourcePublication.vue'));
+const publishFolder=ref<string>();
 const EditorInsertMenu=defineAsyncComponent(()=>import('./EditorInsertMenu.vue'));
 const MarkdownPaste=defineAsyncComponent(()=>import('./MarkdownPaste.vue'));
 const WebCaptureDialog = defineAsyncComponent(() => import('./WebCaptureDialog.vue'));
@@ -266,14 +277,16 @@ const toDooCaptureFormId = 'to-doo-capture-' + useId();
 const capturedTask = ref<CapturedTask>(), capturedList = ref('inbox');
 const captureLists = ref<ToDooSnapshot['lists']>([]);
 let captureRequestId = '';
-async function captureNoteTask() {
+async function captureNoteTask(check?:{from:number;to:number;text:string}) {
+  linkedTasks.value=false;
   if (!note.value) return;
   try {
     await editorRef.value?.flush();
     const markdown = noteInfo.value?.editorMode === 'full' ? draft.value : '';
+    if(check && markdown.slice(check.from,check.to).trim()!==check.text){tell("笔记已变化，请重新选择待办事项");return}
     capturedTask.value = toDooCaptureFromNote({ noteId: note.value.id, title: note.value.title || note.value.relativePath,
       markdown, savedMarkdown: noteInfo.value?.editorMode === 'full' ? savedContent.value : '',
-      selection: mode.value === 'preview' ? undefined : editorRef.value?.selection(), contentHash: noteInfo.value?.contentHash });
+      selection: check ? {anchor:check.from,head:check.to} : mode.value === 'preview' ? undefined : editorRef.value?.selection(), contentHash: noteInfo.value?.contentHash });
     captureRequestId = crypto.randomUUID(); capturedList.value = 'inbox'; toDooCaptureError.value = ''; toDooCaptureOpen.value = true;
     const response = await api<ToDooSnapshot>('/api/to-doo/state?kind=list&limit=1000');
     captureLists.value = response.lists.filter(list => !list.deletedAt && !list.archivedAt);
@@ -737,6 +750,8 @@ async function treeAction(entry: TreeEntry, action: TreeAction) {
       copyTarget.value=entry;copyIntent=navigationIntent;copyOpen.value=true;
     } else if (action === 'new-note' || action === 'new-folder' || action === 'new-whiteboard' || action === 'new-mindmap' || action === 'new-flowchart') {
       create(action === 'new-whiteboard'?'whiteboard':action === 'new-mindmap'?'mindmap':action === 'new-flowchart'?'flowchart':action === 'new-note' ? 'note' : 'folder', entry.path);
+    } else if (action === 'publish') {
+      publishFolder.value=entry.path;
     } else if (action === 'upload-files' || action === 'upload-folder') {
       pickLibraryFiles(action === 'upload-files' ? 'files' : 'folder', entry.path);
     } else if (action === 'open') {
@@ -1087,8 +1102,9 @@ async function applyRoute(route: WorkspaceRoute, intent = ++navigationIntent) {
     selected.value = '';
   }, intent);
 }
-let featuresTimer: ReturnType<typeof setInterval> | undefined;
-let gitStatusTimer: ReturnType<typeof setInterval> | undefined;
+let stopFeaturePoll: (() => void) | undefined;
+let stopCollectionPoll: (() => void) | undefined;
+let stopGitPoll: (() => void) | undefined;
 function workspaceChanged(event: Event) {
   void refreshGitStatus().catch(() => {});
   const change = (event as CustomEvent<WorkspaceChangeDetail>).detail;
@@ -1105,6 +1121,22 @@ function workspaceChanged(event: Event) {
   });
 }
 const md = new MarkdownIt({ html: false, linkify: true }).use(markdownStyles).use(markdownTasks).use(knowledgeMarkdown).use(previewSource).use(diagramFences);
+const uncheckedLines=computed(()=>{
+  if(!linkedTasks.value||noteInfo.value?.editorMode!=='full')return [];
+  const source=draft.value;
+  const start=frontmatterRange(source)?.end||0;
+  const lines=source.split('\n'), offsets:number[]=[];
+  let pos=0;
+  for(const line of lines){ offsets.push(pos);pos+=line.length+1; }
+  const body=source.slice(0,start).replace(/[^\n]/g,' ')+source.slice(start);
+  return md.parse(body,{}).flatMap(token=>{
+    const marker=token.children?.[0];
+    if(marker?.type!=='task_marker'||marker.content!=='未完成'||!token.map)return [];
+    const i=token.map[0],text=lines[i]?.trim();
+    if(!text||!text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s*/,'').trim())return [];
+    return [{text,line:i+1,from:offsets[i],to:offsets[i]+lines[i].length}];
+  });
+});
 const flatten = (items: TreeEntry[]): TreeEntry[] =>
   items.flatMap((x) => [x, ...(x.children ? flatten(x.children) : [])]);
 const flat = computed(() => flatten(tree.value));
@@ -1115,6 +1147,40 @@ const folders = computed(() => [
 const folderEntries = computed(() => {
   if (!folder.value) return [];
   return flat.value.find((x) => x.path === folder.value)?.children || [];
+});
+const folderSort = ref<'name-asc' | 'name-desc' | 'modified-desc' | 'modified-asc'>('name-asc');
+const folderNameOrder = new Intl.Collator('zh-CN', { numeric: true });
+const sortedFolderEntries = computed(() => [...folderEntries.value].sort((a, b) => {
+  if ((a.type === 'folder') !== (b.type === 'folder')) return a.type === 'folder' ? -1 : 1;
+  const nameOrder = folderNameOrder.compare(a.name, b.name);
+  if (folderSort.value === 'name-asc') return nameOrder;
+  if (folderSort.value === 'name-desc') return -nameOrder;
+  const aTime = Date.parse(a.updatedAt || '');
+  const bTime = Date.parse(b.updatedAt || '');
+  if (Number.isNaN(aTime) && Number.isNaN(bTime)) return nameOrder;
+  if (Number.isNaN(aTime)) return 1;
+  if (Number.isNaN(bTime)) return -1;
+  return (folderSort.value === 'modified-desc' ? bTime - aTime : aTime - bTime) || nameOrder;
+}));
+const folderFilter = ref('');
+const folderMode=ref<'files'|'table'|'cards'|'board'|'calendar'>('files');
+const folderModeKey=computed(()=>draftScope.value && 'dooknow.folder-view:'+JSON.stringify([draftScope.value.ownerId,draftScope.value.knowledgeId,folder.value]));
+watch(folderModeKey,key=>{
+  folderMode.value='files';
+  try {
+    const saved=key&&localStorage.getItem(key);
+    if(saved==='table'||saved==='cards'||saved==='board'||saved==='calendar')folderMode.value=saved;
+  } catch {}
+},{immediate:true});
+function rememberFolderMode(){
+  if(folderModeKey.value)try{localStorage.setItem(folderModeKey.value,folderMode.value)}catch{}
+}
+watch(folder, () => { folderFilter.value = ''; });
+const filteredEntries = computed(() => {
+  const needle = folderFilter.value.trim().normalize('NFKC').toLowerCase();
+  return needle
+    ? sortedFolderEntries.value.filter(entry => entry.name.normalize('NFKC').toLowerCase().includes(needle))
+    : sortedFolderEntries.value;
 });
 const notesByPath = computed(() => new Map(flat.value.filter(item => item.type === 'note').map(item => [item.path, item])));
 const assetsByPath = computed(() => new Map(assets.value.map(asset => [asset.relativePath, asset])));
@@ -1897,6 +1963,21 @@ const createOpen = ref(false),
   createKind = ref<'note' | 'folder' | 'whiteboard' | 'mindmap' | 'flowchart'>('note'),
   newName = ref(''),
   newFolder = ref('');
+const tpl=reactive(useNoteTemplates(draftScope,flat,newName,newFolder));
+watch(createOpen,open=>{if(!open)tpl.clearPreview()});
+function chooseTemplate(value:string){
+  tpl.choose(value as TemplateKey,!folder.value);
+  dialogError.value='';
+}
+function openTemplate(type:TemplateKey){
+  createMenuOpen.value=false;
+  create('note');
+  if(createOpen.value)tpl.choose(type,true);
+}
+function togglePeriod(){
+  try{tpl.toggleAuto();dialogError.value=''}
+  catch{dialogError.value='浏览器存储不可用，无法更改周期设置。'}
+}
 const rootFolderPurposes = [
   { value: '00-Inbox', label: '收集箱 · 临时想法和待整理资料' },
   { value: '10-Projects', label: '项目 · 正在推进的任务' },
@@ -1927,6 +2008,7 @@ function create(kind: 'note' | 'folder' | 'whiteboard' | 'mindmap' | 'flowchart'
   dialogError.value = '';
   if(draftScope.value)unfinishedCreation.value=pendingCreation(draftScope.value);
   createRequestId = crypto.randomUUID();
+  tpl.reset();
   createKind.value = kind;
   newFolder.value =
     parent ??
@@ -2023,6 +2105,7 @@ async function prepareInbox() {
 async function submitCreate() {
   if (
     createBusy.value ||
+    tpl.previewBusy ||
     inboxBusy.value ||
     !newName.value.trim() ||
     rootNoteNeedsFolder.value ||
@@ -2033,6 +2116,12 @@ async function submitCreate() {
   const intent = navigationIntent;
   try {
     await run(async () => {
+      if(createKind.value==='note' && tpl.existing){
+        const entry=tpl.existing;
+        createOpen.value=false;
+        await select(entry);
+        return;
+      }
       if (createKind.value === 'folder') {
         await api('/api/folders', 'POST', { parent: newFolder.value, name: newName.value });
         await refresh();
@@ -2044,10 +2133,12 @@ async function submitCreate() {
           const epoch = viewEpoch;
           let n: NoteDocument;
           try {
+            const content=createKind.value==='note'?await tpl.content():'';
+            if(!currentIntent(intent)||viewEpoch!==epoch)return;
             n = createKind.value !== 'note' ? await createPrimaryDocument(draftScope.value!,{path:(newFolder.value?newFolder.value+'/':'')+name,type:createKind.value as 'whiteboard'|'mindmap'|'flowchart',title:newName.value.replace(/\.md$/,''),requestId:createRequestId}) : await api<NoteDocument>('/api/notes', 'POST', {
               folderPath: newFolder.value,
               fileName: name,
-              content: `# ${newName.value.replace(/\.md$/, '')}\n\n`,
+              content,
               requestId: createRequestId,
             });
           } catch (e) {
@@ -2073,6 +2164,21 @@ async function submitCreate() {
 const panel = ref<'empty' | 'folder' | 'note' | 'office' | 'trash' | 'settings' | 'apps' | 'collection'>('empty'),
   revisionsOpen = ref(false),
   deleteOpen = ref(false);
+watch([()=>note.value?.id,panel],()=>{linkedTasks.value=false});
+const taskPinKey=computed(()=>draftScope.value&&note.value&&'dooknow.note-tasks:'+JSON.stringify([draftScope.value.ownerId,draftScope.value.knowledgeId,note.value.id]));
+const tasksPinned=ref(false);
+watch(taskPinKey,key=>{
+  try{tasksPinned.value=!!key&&localStorage.getItem(key)==='1'}
+  catch{tasksPinned.value=false}
+},{immediate:true});
+function toggleTaskPin(){
+  const key=taskPinKey.value;
+  if(!key)return;
+  tasksPinned.value=!tasksPinned.value;
+  linkedTasks.value=false;
+  try{if(tasksPinned.value)localStorage.setItem(key,'1');else localStorage.removeItem(key)}
+  catch{tell('浏览器存储不可用，固定设置仅本次生效')}
+}
 const deleteTarget = ref<NoteDocument>();
 const folderDeleteTarget = ref<{ path: string; requestId: string }>();
 const folderDeleteBusy = ref(false),
@@ -3024,6 +3130,69 @@ watch(flat, () => {
     visibleFilenameMatches(),
   );
 });
+function showQuickCenter(){
+  if (!treeLoaded.value||!draftIdentityReady.value||historyWriteLocked.value)return;
+  drawer.value=false;
+  createMenuOpen.value=false;
+  quickCenter.value=true;
+}
+async function showLinkedTasks(){
+  const target=note.value?.id;
+  if(!target||panel.value!=='note')return;
+  await run(async()=>{
+    await editorRef.value?.flush();
+    if(note.value?.id===target&&panel.value==='note')linkedTasks.value=true;
+  });
+}
+async function openTaskTarget(task?: Pick<NoteTask,'task'|'list'> & {occurrence?:string},section:ToDooAppSection='tasks'){
+  quickCenter.value=false;
+  linkedTasks.value=false;
+  const selection:ToDooSelection=task?{task:task.task,...(task.list?{list:task.list}:{}),...(task.occurrence?{occurrence:task.occurrence}:{})}:{};
+  const intent=++navigationIntent;
+  await run(async()=>{
+    if(panel.value==='apps' && appsApp.value==='to-doo' &&
+      (await appsRef.value?.requestSectionLeave(section))===false)return;
+    if(await retainNoteContext(intent)===false||!currentIntent(intent))return;
+    rememberAppReturnRoute();
+    appsApp.value='to-doo';appsSection.value=section;toDooSelection.value=selection;
+    panel.value='apps'; drawer.value=false;
+    navigation.commit({view:'apps',app:'to-doo',appSection:section,...selection});
+  });
+}
+async function quickCommand(id:string){
+  quickCenter.value=false;
+  await nextTick();
+  if(id==='note')create('note');
+  else if(id==='daily'||id==='weekly'||id==='monthly')openTemplate(id);
+  else if(id==='template')openTemplate('meeting');
+  else if(id==='tasks'||id==='calendar')await openTaskTarget(undefined,id);
+  else if(id==='linked')await showLinkedTasks();
+  else if(id==='home')await browseRoot();
+  else if(id==='settings')await settings();
+  else if(id==='favorites')await showCollection('favorites');
+  else if(id==='trash')await openTrash();
+  else if(id==='apps')await openAppsHome();
+}
+function searchShortcut(event: KeyboardEvent) {
+  if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.defaultPrevented&&!event.isComposing&&event.key.toLowerCase()==='k'){
+    if(!treeLoaded.value||quickCenter.value)return;
+    const overlays=document.querySelectorAll('.n-modal,.ant-modal-mask,.workspace-menu-open,[aria-modal="true"]:not(.workspace-main-menu)');
+    if([...overlays].some(el=>el.getClientRects().length&&!el.closest('[class*="-leave-active"]')))return;
+    if(event.target instanceof HTMLElement&&!event.target.closest('[class*="-leave-active"]')&&(
+      event.target.closest('[role="dialog"],[role="menu"],.excalidraw')||
+      (!event.shiftKey&&event.target.closest('input,textarea,select,[contenteditable="true"],.cm-editor,.ProseMirror'))))return;
+    event.preventDefault();event.stopPropagation();showQuickCenter();return;
+  }
+}
+function openSearchResult(result: WorkspaceSearchResult, needle=query.value) {
+  quickCenter.value=false;
+  return run(async () => {
+    const { type, id, relativePath, title, line, filenameMatch } = result;
+    if (type === 'folder' || type === 'file') await select({ type, name: title, path: relativePath });
+    else if (type === 'office') await openOfficeById(id);
+    else await openNote(id, filenameMatch ? line : { line: line || 1, query: searchNeedle(needle) });
+  });
+}
 function shortcut(e: KeyboardEvent) {
   handleSaveShortcut(e, () => {
     if (panel.value === 'note') void save();
@@ -3053,15 +3222,11 @@ onMounted(() => {
       vectorReady.value = !!state.components?.vectorReady;
     })
     .catch(() => {});
-  void refreshFeatures().catch(() => {});
-  featuresTimer = setInterval(() => {
-    void refreshFeatures().catch(() => {});
-    void refreshCollection();
-  }, 5000);
+  stopFeaturePoll = startVisiblePoll(() => refreshFeatures().catch(() => {}), 5000);
+  stopCollectionPoll = startVisiblePoll(refreshCollection, 5000, false);
   window.addEventListener('focus', refreshCollection);
-  document.addEventListener('visibilitychange', refreshCollection);
   window.addEventListener('dooknow-workspace-changed', workspaceChanged);
-  gitStatusTimer = setInterval(() => void refreshGitStatus().catch(() => {}), 10_000);
+  stopGitPoll = startVisiblePoll(() => refreshGitStatus().catch(() => {}), 10_000, false);
   void run(async () => {
     const intent = navigationIntent;
     await refresh();
@@ -3075,6 +3240,12 @@ onMounted(() => {
     if (legacy.get('view') === 'apps' && legacy.get('app') === 'office') navigation.commit({}, true);
     await applyRoute(readWorkspaceRoute(), intent);
     if (!currentIntent(intent)) return;
+    void tpl.runAuto(()=>alive&&draftIdentityReady.value)
+      .then(async ({changed,missing})=>{
+        if(changed&&alive)await refresh();
+        if(alive&&missing.length)tell('周期目录缺失，已跳过'+missing.join('、')+'。请在新建笔记中检查设置。');
+      })
+      .catch(cause=>{if(alive)showError(cause)});
     if (sessionStorage.getItem('dooknow-welcome-action') === 'create-note') {
       create('note', undefined, intent);
       if (createOpen.value) sessionStorage.removeItem('dooknow-welcome-action');
@@ -3084,6 +3255,7 @@ onMounted(() => {
   window.addEventListener('dooknow-portable-diagram', portableDiagram);
   window.addEventListener('dooknow-edit-diagram-source', editDiagramSource);
   window.addEventListener('dooknow-git-return-save', returnGitSave);
+  window.addEventListener('keydown', searchShortcut, true);
   window.addEventListener('keydown', shortcut);
   window.addEventListener('beforeunload', unload);
 });
@@ -3101,13 +3273,13 @@ onBeforeUnmount(() => {
   gitUnsaved.value = false;
   clearMcpSettings();
   navigation.dispose();
-  clearInterval(featuresTimer);
+  stopFeaturePoll?.();
   window.removeEventListener('focus', refreshCollection);
-  document.removeEventListener('visibilitychange', refreshCollection);
+  stopCollectionPoll?.();
   clearFeatures();
   clearGitStatus();
   window.removeEventListener('dooknow-workspace-changed', workspaceChanged);
-  clearInterval(gitStatusTimer);
+  stopGitPoll?.();
   clearTimeout(searchTimer);
   clearTimeout(noticeTimer);
   window.removeEventListener('dooknow-open-whiteboard', openDiagramEvent);
@@ -3115,6 +3287,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('dooknow-edit-diagram-source', editDiagramSource);
   if(previewRef.value)clearDiagrams(previewRef.value);
   window.removeEventListener('dooknow-git-return-save', returnGitSave);
+  window.removeEventListener('keydown', searchShortcut, true);
   window.removeEventListener('keydown', shortcut);
   window.removeEventListener('beforeunload', unload);
 });
@@ -3237,7 +3410,9 @@ async function closeNotebookDrawer() {
                   >
                     <Icon name="folder" />新建文件夹
                   </button>
+                  <button :disabled="!treeLoaded" @click="openTemplate('daily')"><Icon name="calendar"/>模板与周期笔记</button>
                   <button @click="openImport"><Icon name="file" />导入 Markdown</button>
+                  <button @click="createMenuOpen=false;publishFolder=''"><Icon name="share" />已发布目录</button>
                   <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('files')"><Icon name="upload" />上传文件</button>
                   <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('folder')"><Icon name="folder" />上传文件夹</button>
                   <button :disabled="!treeLoaded" @click="openWebCapture"><Icon name="link" />保存网页</button>
@@ -3257,6 +3432,7 @@ async function closeNotebookDrawer() {
           </div>
         </div>
         <div class="tree-heading">
+          <button type="button" class="icon-button" aria-label="统一搜索与快捷操作" title="统一搜索与快捷操作 (Ctrl / ⌘ K)" :disabled="!treeLoaded" @click="showQuickCenter"><Icon name="search" :size="16"/></button>
           <span>{{
             query
               ? '搜索结果'
@@ -3414,6 +3590,7 @@ async function closeNotebookDrawer() {
       :collection="collection"
       :pinned-apps="pinnedApps"
       :active-app="appsApp"
+      @quick-center="showQuickCenter"
       @collection="showCollection"
       @settings="settings"
       @trash="openTrash()"
@@ -3447,6 +3624,11 @@ async function closeNotebookDrawer() {
       />
     </SettingsOverlay>
     <DocumentProperties v-if="propertiesOpen" :markdown="propertiesSource" :read-only="formatDisabled" @apply="applyProperties" @close="propertiesOpen=false" />
+    <QuickCenter v-if="quickCenter" :entries="flat" :has-note="panel==='note'&&!!note&&!primaryDiagram"
+      @close="quickCenter=false" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
+    <LinkedTasks v-if="linkedTasks&&note" :key="note.id" :note-id="note.id" :checks="uncheckedLines" :pinned="tasksPinned" @pin="toggleTaskPin"
+      @open="openTaskTarget" @close="linkedTasks=false" @capture="captureNoteTask" />
+    <ResourcePublication v-if="publishFolder!==undefined" :key="publishFolder" :folder="publishFolder" @close="publishFolder=undefined" />
     <MarkdownPaste v-if="markdownPasteOpen" :read-only="formatDisabled" @insert="pasteMarkdown" @close="markdownPasteOpen=false" />
     <NoteBacklinks v-if="backlinksOpen && note" :note-id="note.id" @open="openBacklink" @close="backlinksOpen=false" />
     <DiagramSaveDialog v-if="diagramSaveContext" :needs="diagramSaveContext.needs" :busy="diagramSaveBusy" :error="diagramSaveError" @generate="finishDiagramSave(true)" @source-only="finishDiagramSave(false)" @close="diagramSaveContext=undefined" />
@@ -3630,7 +3812,7 @@ async function closeNotebookDrawer() {
               @export-html="exportReading(false)"
               @print="exportReading(true)"
                 @delete="confirmDelete"
-                ><button type="button" @click="captureNoteTask"><Icon name="task" />创建关联任务</button></NoteActions>
+                ><button type="button" @click="showLinkedTasks">关联任务</button><button type="button" @click="captureNoteTask()"><Icon name="task" />创建关联任务</button></NoteActions>
             </div>
           </div>
           <span v-if="note.shared" id="note-sharing-state" class="sr-only">已分享，保存后的修改将同步公开。点击分享可管理公开状态。</span>
@@ -3726,6 +3908,8 @@ async function closeNotebookDrawer() {
             </div>
           </div>
         </header>
+        <LinkedTasks v-if="tasksPinned&&!linkedTasks&&panel==='note'" :key="note.id" inline pinned
+          :note-id="note.id" :checks="[]" @pin="toggleTaskPin" @open="openTaskTarget" @capture="captureNoteTask"/>
         <LargeFileWorkspace
           v-if="noteInfo && noteInfo.editorMode !== 'full'"
           ref="largeRef"
@@ -3906,7 +4090,22 @@ async function closeNotebookDrawer() {
             </div>
           </div>
         </header>
-        <table class="folder-table">
+        <div class="folder-view-options">
+          <label>视图
+            <select v-model="folderMode" class="folder-sort" aria-label="文件夹视图" @change="rememberFolderMode">
+              <option value="files">全部文件</option>
+              <option value="table">笔记表格</option>
+              <option value="cards">笔记卡片</option>
+              <option value="board">笔记看板</option>
+              <option value="calendar">笔记日历</option>
+            </select>
+          </label>
+          <AButton v-if="!/^((90-Archive|99-System)(\/|$))/.test(folder)" type="text" @click="publishFolder=folder">
+            <template #icon><Icon name="share" :size="15" /></template>发布目录资源
+          </AButton>
+        </div>
+        <StructuredNotes v-if="folderMode!=='files'" :key="folderModeKey" :preferences-key="folderModeKey" :entries="sortedFolderEntries" :filter="folderFilter" :mode="folderMode" :scope="draftScope" @open="select($event)" @saved="run(refresh)" />
+        <table v-else class="folder-table">
           <thead>
             <tr>
               <th>名称</th>
@@ -3917,7 +4116,7 @@ async function closeNotebookDrawer() {
           </thead>
           <tbody>
             <tr
-              v-for="entry in folderEntries"
+              v-for="entry in filteredEntries"
               :key="entry.path"
               :class="{ 'menu-open': treeMenuPath === entry.path }"
               @contextmenu.prevent.stop="showTreeMenu(entry, $event)"
@@ -4177,6 +4376,27 @@ async function closeNotebookDrawer() {
         >
         <AButton v-if="createKind === 'note'" type="text" :disabled="createBusy || inboxBusy || !!libraryUpload" @click="pickLibraryFiles('files', newFolder)"><Icon name="upload" :size="15" /> 上传文件</AButton>
         <AAlert v-if="dialogError" type="error" :message="dialogError" role="alert" />
+        <div v-if="createKind==='note'" class="template-options">
+          <label>笔记模板
+            <select aria-label="笔记模板" :value="tpl.kind" :disabled="createBusy||inboxBusy" @change="chooseTemplate(($event.target as HTMLSelectElement).value)">
+              <option v-for="(item,key) in tpl.templates" :key="key" :value="key">{{item.name}}</option>
+            </select>
+          </label>
+          <label v-if="tpl.kind!=='blank'">日期
+            <input aria-label="模板日期" type="date" min="1000-01-01" max="9999-12-31" :value="tpl.date" :disabled="createBusy" @change="tpl.changeDate(($event.target as HTMLInputElement).value)" />
+          </label>
+          <template v-if="tpl.kind==='custom'">
+            <ASelect v-model:value="tpl.customId" show-search option-filter-prop="label" aria-label="模板来源笔记" :options="tpl.customOptions" :disabled="createBusy"
+              :list-height="180" :dropdown-style="{zIndex:3000}" placeholder="搜索模板笔记"/>
+            <small v-pre>复制已保存的 Markdown，支持 {{标题}}、{{日期}}、{{星期}}、{{周次}}、{{月份}}。</small>
+          </template>
+          <label v-if="tpl.kind!=='blank'" class="template-choice"><input v-model="tpl.includeTasks" type="checkbox" :disabled="createBusy||!!tpl.existing"/>带入本期 To Doo 日程、计划、到期和已完成任务快照</label>
+          <div v-if="tpl.periodName" class="template-period">
+            <span v-if="tpl.automatic">自动创建于 {{tpl.automatic}}</span>
+            <span v-else>此浏览器每周期首次进入时生成，仅使用内置模板，不带任务快照。</span>
+            <AButton size="small" :disabled="createBusy||(!newFolder&&!tpl.automatic)" @click="togglePeriod">{{tpl.automatic?'关闭自动创建':'开启自动创建'}}</AButton>
+          </div>
+        </div>
         <label>所在目录</label
         ><DirectoryTreeSelect
           v-model:value="newFolder"
@@ -4203,6 +4423,7 @@ async function closeNotebookDrawer() {
         <label>{{ createKind !== 'folder' ? '文件名' : '文件夹名' }}</label
         ><AInput
           v-model:value="newName"
+          :readonly="createKind==='note'&&!!tpl.periodName"
           :disabled="createBusy || inboxBusy"
           autofocus
           :aria-label="createKind !== 'folder' ? '文件名' : '文件夹名'"
@@ -4214,6 +4435,15 @@ async function closeNotebookDrawer() {
                 : '例如：读书笔记'
           "
         />
+        <div v-if="createKind==='note'&&tpl.kind!=='blank'&&!tpl.existing" class="template-preview">
+          <AButton size="small" :loading="tpl.previewBusy" :disabled="createBusy||!newName.trim()||!tpl.date||(tpl.kind==='custom'&&!tpl.customId)" @click="tpl.showPreview()">
+            {{tpl.preview?'刷新预览':'预览笔记'}}
+          </AButton>
+          <AButton v-if="tpl.preview" size="small" type="text" :disabled="createBusy" @click="tpl.clearPreview()">关闭预览</AButton>
+          <p v-if="tpl.previewError" role="alert">{{tpl.previewError}}</p>
+          <pre v-if="tpl.preview" aria-label="新笔记预览">{{tpl.preview}}</pre>
+        </div>
+        <p v-if="createKind==='note'&&tpl.existing" class="muted">本期笔记已存在，直接打开会保留原文。</p>
         <p v-if="['whiteboard','mindmap','flowchart'].includes(createKind)" class="muted">源与 PNG 预览完整保存后创建 Markdown 图形文档，默认私有。</p>
         <div v-if="unfinishedCreation" class="unfinished-creation" role="status">
           <p class="unfinished-creation-path">未完成的图形：<span>{{ unfinishedCreation.path }}</span></p>
@@ -4245,16 +4475,18 @@ async function closeNotebookDrawer() {
           ><AButton
             html-type="submit"
             type="primary"
-            aria-label="创建"
+            :aria-label="createKind==='note'&&tpl.existing?'打开本期笔记':'创建'"
             :loading="createBusy"
             :disabled="
               createBusy ||
+              tpl.previewBusy ||
               inboxBusy ||
               !newName.trim() ||
+              (createKind==='note' && ((!tpl.date&&tpl.kind!=='blank')||(tpl.kind==='custom'&&!tpl.customId))) ||
               rootNoteNeedsFolder ||
               rootFolderNeedsPurpose
             "
-            >创建</AButton
+            >{{createKind==='note'&&tpl.existing?'打开本期笔记':'创建'}}</AButton
           >
         </div>
       </form></NModal

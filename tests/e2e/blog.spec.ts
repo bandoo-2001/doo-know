@@ -18,7 +18,7 @@ test('blog manual publication keeps the original and public snapshots independen
 }, info) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const headers = { origin: 'http://127.0.0.1:4179', 'x-csrf-token': csrf.token };
+  const headers = { origin: String(info.project.use.baseURL), 'x-csrf-token': csrf.token };
   const initialSettings = await (await page.request.get('/api/blog/settings')).json();
   if (initialSettings.enabled)
     expect(
@@ -97,7 +97,7 @@ test('blog manual publication keeps the original and public snapshots independen
   await page.getByRole('checkbox', { name: '开启博客站点' }).check();
   await page.getByRole('button', { name: '保存站点设置', exact: true }).click();
   await expect(page.getByText('站点已开启，已发布文章可公开访问。')).toBeVisible();
-  const guest = await browser.newContext({ baseURL: 'http://127.0.0.1:4179' });
+  const guest = await browser.newContext({ baseURL: info.project.use.baseURL });
   const visitor = await guest.newPage();
   const publicUrl = '/blog/' + post.slug;
   await visitor.goto(publicUrl);
@@ -199,7 +199,7 @@ test('blog preserves per-article edits through delayed reads and real version co
 }, info) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const headers = { origin: 'http://127.0.0.1:4179', 'x-csrf-token': csrf.token };
+  const headers = { origin: String(info.project.use.baseURL), 'x-csrf-token': csrf.token };
   async function seed(name: string) {
     const created = await page.request.post('/api/notes', {
       headers,
@@ -339,7 +339,7 @@ test('a failed post-save preview refresh cannot publish an unreviewed source in 
 }, info) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const headers = { origin: 'http://127.0.0.1:4179', 'x-csrf-token': csrf.token };
+  const headers = { origin: String(info.project.use.baseURL), 'x-csrf-token': csrf.token };
   const created = await page.request.post('/api/notes', {
     headers,
     data: {

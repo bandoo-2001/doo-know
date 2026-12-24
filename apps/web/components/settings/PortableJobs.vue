@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../../visible-poll';
 import { ref, onMounted, onBeforeUnmount } from 'vue';
 import { Button as AButton, Alert as AAlert } from 'ant-design-vue';
 import { api } from '../../api';
@@ -29,12 +30,16 @@ const download = (job: PortableOwnerJob) =>
   job.kind === 'export' && job.state === 'completed'
     ? (job.result as PortableDelivery | undefined)?.downloadUrl
     : undefined;
+let generation = 0;
 async function refresh() {
+  const current = ++generation;
   try {
-    jobs.value = await api<PortableOwnerJob[]>('/api/portable-jobs');
+    const result = await api<PortableOwnerJob[]>('/api/portable-jobs');
+    if (current !== generation) return;
+    jobs.value = result;
     error.value = '';
   } catch (e) {
-    error.value = (e as Error).message;
+    if (current === generation) error.value = (e as Error).message;
   }
 }
 async function action(job: PortableOwnerJob, kind: 'cancel' | 'retry') {
@@ -59,12 +64,11 @@ async function resumeWithPreviews(job: PortableOwnerJob) {
     busy.value = false;
   }
 }
-let timer: ReturnType<typeof setInterval> | undefined;
+let stopPolling: (() => void) | undefined;
 onMounted(() => {
-  void refresh();
-  timer = setInterval(() => void refresh(), 2000);
+  stopPolling = startVisiblePoll(() => busy.value ? undefined : refresh(), 2000);
 });
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => stopPolling?.());
 defineExpose({ refresh });
 </script>
 <template>

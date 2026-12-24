@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>轻应用 · 读写权限演示</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#193331;background:#f4f6f3;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1050px;padding:36px 24px;margin:auto}
+header,.bar,.tabs,.switch,.pair{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:650;color:#34635b;font-size:14px}
+.badge{background:#e3ebe6;border-radius:18px;font-size:12px;padding:4px 12px}
+h1{font-size:clamp(26px,4vw,37px);line-height:1.3;margin:28px 0 8px;letter-spacing:-.02em}
+h2,h3,p{margin:0}h2{font-size:18px}h3{font-size:14px}
+p,small{color:#536b67}small{font-size:13px}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{border:none;background:transparent;border-radius:9px;padding:9px 18px;font-weight:600}
+button[aria-pressed=true]{color:white;background:#135f52}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #b77a25;outline-offset:3px}
+.tabs{justify-content:start;gap:4px;background:#e5ebe6;border-radius:12px;padding:4px;width:fit-content;margin:26px 0 16px}
+.grid{display:grid;grid-template-columns:minmax(0, .88fr) minmax(0,1.12fr);gap:16px}
+section,aside{background:white;border:1px solid #dce4df;border-radius:17px;padding:24px}
+label{display:block;font-weight:600;font-size:14px;margin-top:17px}
+select{display:block;width:100%;min-height:44px;margin-top:5px;padding:8px;border:1px solid #c6d4cc;border-radius:8px;background:white;font-size:15px;font-weight:400}
+.switch{justify-content:start;gap:9px;cursor:pointer}
+input{accent-color:#135f52;width:18px;height:18px;margin:0}
+#note{display:block;margin-top:8px}
+#result{margin:0 0 18px;padding:18px;background:#e5f4ec;border-radius:11px;color:#145741}
+#result.no{background:#fcf0e5;color:#8b431a}
+#result h2{font-size:24px}
+#why{color:inherit;margin-top:3px}
+ol{margin:14px 0 20px;padding:0;list-style:none}
+li{display:grid;grid-template-columns:72px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid #edf0ed;font-size:14px}
+li span{color:#546b67}li b{font-weight:550}
+#output{margin-top:9px;background:#f4f6f3;padding:14px;border-radius:10px;font-size:14px}
+.pair{align-items:start;flex-wrap:wrap;gap:2px 12px;padding:3px 0}
+.pair span{color:#536b67}
+aside{margin-top:16px;background:#e7eee8;border-color:transparent}
+aside p{margin-top:4px;color:#324f48}
+footer{padding:14px 2px}
+[hidden]{display:none!important}
+@media(max-width:700px){main{padding:20px 14px}.grid{grid-template-columns:1fr}section,aside{padding:17px}h1{margin-top:20px}.tabs{margin-top:20px}button{padding:9px 14px}select{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><span>DooKnow　/　轻应用</span><span class="badge">离线模拟</span></header>
+<h1>这次访问能读写什么？</h1>
+<p>切换身份、记录或操作，观察授权结果。页面只使用虚构数据，不会连接知识库。</p>
+<div class="tabs" role="group" aria-label="演示场景">
+<button id="signup" aria-pressed="true">活动报名</button>
+<button id="family" aria-pressed="false">家庭账本</button>
+</div>
+<div class="grid">
+<section>
+<h2>模拟一次请求</h2>
+<label>谁在访问<select id="actor"></select></label>
+<label id="rowLabel">目标记录<select id="row"></select></label>
+<label>请求的操作<select id="op"></select></label>
+<label class="switch"><input type="checkbox" id="bound" checked>站点已启用并获准连接数据库</label>
+<label class="switch" id="lockLabel" hidden><input type="checkbox" id="locked">这笔账单已锁定</label>
+<small id="note"></small>
+</section>
+<section aria-live="polite" aria-atomic="true">
+<div id="result"><h2 id="decision"></h2><p id="why"></p></div>
+<h3>判断依据</h3><ol id="checks"></ol>
+<h3>调用方收到的内容</h3><div id="output"></div>
+</section>
+</div>
+<aside><h2>如果对方能直接读取 Git 仓库呢？</h2><p id="git"></p></aside>
+<footer><small>这是设计演示。选项变化不保存，允许修改也只展示模拟回执。实际授权必须由服务端逐次执行。</small></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const cases = {
+  signup:{
+    actors:[['guest','匿名访客'],['owner','主人在报名网页内'],['admin','主人在数据库管理端']],
+    rows:[['a','示例甲的报名'],['b','示例乙的报名']],
+    ops:[['add','提交一份新报名'],['read','查看一条报名'],['list','查询全部名单'],['edit','修改审核状态'],['export','导出名单']],
+    git:'有仓库读取权的人可以直接看到已提交的报名资料和历史版本。只给访客报名链接，不授予仓库权限。'
+  },
+  family:{
+    actors:[['a','成员甲 · 一组'],['b','成员乙 · 一组'],['c','成员丙 · 二组'],['guest','无成员身份的访客'],['admin','主人在数据库管理端']],
+    rows:[['b','成员乙的晚餐 · 一组'],['a','成员甲的车费 · 一组'],['c','成员丙的文具 · 二组']],
+    ops:[['read','查看账单详情'],['edit','修改金额'],['note','读取私人备注'],['filter','按私人备注筛选'],['move','直接改写记录归属'],['export','导出整张表']],
+    git:'仓库读者能看到所有组的已提交账目和私人备注，停用网页也不会收回已克隆的内容。需要对仓库读者保密时，请另选受信仓库。'
+  }
+}
+const ledger={a:['车费','18.00 元','周末出行'],b:['晚餐','35.00 元','朋友聚餐'],c:['文具','12.00 元','绘图用纸']}
+let scene='signup'
+function fill(id, options){
+  $(id).replaceChildren(...options.map(([key,label])=>new Option(label,key)))
+}
+function choose(name){
+  scene=name
+  for(const key of Object.keys(cases)) $(key).setAttribute('aria-pressed',String(key===name))
+  const model=cases[scene]
+  fill('actor',model.actors)
+  fill('row',model.rows)
+  fill('op',model.ops)
+  $('bound').checked=true
+  $('locked').checked=false
+  $('git').textContent=model.git
+  render()
+}
+function render(){
+  const a=$('actor').value, r=$('row').value, op=$('op').value
+  const admin=a==='admin', family=scene==='family', own=a===r, locked=$('locked').checked
+  const same=a!=='guest' && (a==='c')===(r==='c')
+  const single=['read','edit','note','move'].includes(op)
+  $('rowLabel').hidden=!single
+  $('lockLabel').hidden=!family || op!=='edit'
+  $('note').textContent=admin?'管理端使用独立主人身份。关闭站点绑定后，主人仍可在后台管理原库。':family?'试试甲查看乙的账单，再读取乙的私人备注。':'试试提交报名，再查询全部名单。主人在网页内也受同样的限制。'
+  const gates=[]
+  function finish(ok,why,data=[]){
+    $('result').className=ok?'':'no'
+    $('decision').textContent=ok?'允许':'拒绝'
+    $('why').textContent=why
+    $('checks').replaceChildren()
+    $('output').replaceChildren()
+    for(const [label,desc] of gates){
+      const li=document.createElement('li'), l=document.createElement('span'), v=document.createElement('b')
+      l.textContent=label
+      v.textContent=desc
+      li.append(l,v)
+      $('checks').append(li)
+    }
+    if(!ok) $('output').textContent='不返回业务数据，也不改变记录。'
+    for(const [label,value] of data){
+      const div=document.createElement('div'),k=document.createElement('span'),v=document.createElement('strong')
+      div.className='pair'
+      k.textContent=label
+      v.textContent=value
+      div.append(k,v)
+      $('output').append(div)
+    }
+  }
+  gates.push(['入口',admin?'数据库管理端独立授权':$('bound').checked?'当前站点绑定有效':'站点停用或绑定已撤销'])
+  if(!admin&&!$('bound').checked) return finish(false,'本次请求没有有效的站点授权。')
+  gates.push(['身份',$('actor').selectedOptions[0].text])
+  if(!family){
+    gates.push(['动作',admin?'主人可管理报名资料':'网页仅获准提交新报名'])
+    if(op==='add')return finish(true,'只受理本次提交，不返回名单或记录编号。',[['受理结果','已收到']])
+    if(!admin)return finish(false,'能提交报名不会获得名单的读取、审核或导出权。')
+    if(op==='read')return finish(true,'可以核对这条报名。',[['姓名',r==='a'?'示例甲':'示例乙'],['审核状态','待审核']])
+    if(op==='edit')return finish(true,'审核动作由管理端执行。',[['模拟回执','已审核']])
+    if(op==='list')return finish(true,'可以查询全部报名记录。',[['示例甲','待审核'],['示例乙','待审核']])
+    return finish(true,'允许管理端单独导出。',[['可导出','2 条报名']])
+  }
+  if(a==='guest')return finish(false,'家庭账本需要有效成员身份。')
+  if(op==='move')return finish(false,'记录归属由服务端维护，普通更新接口不能直接改写。')
+  if(op==='filter'||op==='export'){
+    gates.push(['动作',admin?'主人拥有独立查询与导出权':'成员没有这个表级操作权'])
+    return admin?finish(true,'管理端可操作全表。',op==='filter'?[['模拟匹配','1 条']]:[['可导出','3 笔账单']]):finish(false,op==='filter'?'私人备注不能用作成员的筛选条件。':'成员没有整表导出权。')
+  }
+  gates.push(['记录',admin?'主人可管理全表':!same?'不属于同一家庭组':own?'本人的记录':'同组其他成员的记录'])
+  if(!admin&&!same)return finish(false,'目标记录不可见。实际接口不会透露它是否存在。')
+  const [category,amount,note]=ledger[r]
+  if(op==='edit'){
+    if(!admin&&!own)return finish(false,'只有记录本人或管理端能修改金额。')
+    gates.push(['状态',locked?'已锁定':'未锁定'])
+    return locked?finish(false,'先通过独立管理流程解锁，才能修改。'):finish(true,'金额可修改，正式写入还须核对记录版本。',[['模拟回执','修订号 7 → 8']])
+  }
+  const privateOK=admin||own
+  gates.push(['字段',privateOK?'含私人备注':'只返回共享字段'])
+  if(op==='note')return privateOK?finish(true,'允许读取这条备注。',[['私人备注',note]]):finish(false,'同组成员看不到他人的私人备注。')
+  const fields=[['日期','12 月 24 日'],['分类',category],['金额',amount]]
+  if(privateOK)fields.push(['私人备注',note])
+  finish(true,privateOK?'可查看详情及私人备注。':'同组成员只能看到共享字段。',fields)
+}
+for(const key of Object.keys(cases)) $(key).onclick=()=>choose(key)
+for(const id of ['actor','row','op','bound','locked']) $(id).onchange=render
+choose('signup')
+</script>
+</body>
+</html>

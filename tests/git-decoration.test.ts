@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { gitDecoration } from '../apps/web/git/decoration';
+import { gitDecoration, indexGitDecorations } from '../apps/web/git/decoration';
 
 it('distinguishes new, modified and deleted notes by Git color', () => {
   const changes = [
@@ -45,4 +45,17 @@ it('handles staging and rename codes without confusing staged additions with con
     });
   expect(gitDecoration([{ path: 'b.md', code: 'R ' }], 'b.md')?.color).toBe('#6c6cc4');
   expect(gitDecoration([{ path: 'b.md', code: 'UU' }], 'b.md')?.title).toBe('存在合并冲突');
+});
+
+it('indexes path components once, respects a direct change and propagates conflicts past it', () => {
+  const index = indexGitDecorations([
+    { path: 'root/a', code: ' M' },
+    { path: 'root/a/b/file', code: 'UU' },
+    { path: 'root/abc/file', code: '??' },
+  ]);
+  expect(index.get('root/a')?.title).toBe('文件已修改');
+  expect(index.get('root')?.priority).toBe(5);
+  expect(index.get('root/a/b')?.priority).toBe(5);
+  expect(index.get('root/abc')?.priority).toBe(1);
+  expect(index.has('root/ab')).toBe(false);
 });

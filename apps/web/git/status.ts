@@ -1,4 +1,5 @@
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
+import { indexGitDecorations } from './decoration';
 import { featureAction, features } from '../features';
 
 type GitStatus = {
@@ -9,6 +10,9 @@ type GitStatus = {
   pending?: { operationId: string; commit?: string; requestId: string; phase: string }[];
 };
 export const gitStatus = shallowRef<GitStatus>();
+const gitEnabled = computed(() => features.value.git?.state === 'enabled');
+const changes = computed(() => (gitEnabled.value ? gitStatus.value?.changes : undefined));
+export const gitDecorations = computed(() => indexGitDecorations(changes.value ?? []));
 let pending: Promise<void> | undefined;
 let epoch = 0;
 
@@ -18,7 +22,18 @@ export function refreshGitStatus() {
   const generation = epoch;
   pending = featureAction<GitStatus>('git', 'provider', 'git.status', {})
     .then((result) => {
-      if (generation === epoch && features.value.git?.state === 'enabled') gitStatus.value = result;
+      if (generation !== epoch || !gitEnabled.value) return;
+      const previous = gitStatus.value?.changes;
+      if (
+        previous &&
+        previous.length === result.changes?.length &&
+        previous.every(
+          (entry, i) =>
+            entry.path === result.changes![i].path && entry.code === result.changes![i].code,
+        )
+      )
+        result.changes = previous;
+      gitStatus.value = result;
     })
     .finally(() => {
       if (generation === epoch) pending = undefined;

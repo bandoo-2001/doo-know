@@ -43,6 +43,8 @@ export function loadConfig(): AppConfig {
     secret,
     origin,
     port,
+    resourceOrigin: process.env.DOOKNOW_RESOURCE_ORIGIN,
+    resourcePort: Number(process.env.DOOKNOW_RESOURCE_PORT),
     host: process.env.HOST || '127.0.0.1',
     staticRoot: resolve('dist/web'),
     ...(process.env.VECTOR_RUNTIME_ROOT

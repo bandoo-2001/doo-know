@@ -8,12 +8,13 @@ export function registerKnowledgeReadBarrier(
   app: FastifyInstance,
   db: AppDatabase,
   recoverFolder?: () => Promise<void>,
+  resourceServer = false,
 ) {
   app.addHook('preHandler', (request, reply, done) => {
     const path = request.url.split('?')[0];
     const readsKnowledge =
       request.method === 'GET' || request.method === 'HEAD'
-        ? /^\/api\/(?:tree|notes|assets|library-files|search|collections|graph|index|trash|public)(?:\/|$)/.test(
+        ? resourceServer || /^\/api\/(?:tree|notes|assets|library-files|search|collections|graph|index|trash|public)(?:\/|$)/.test(
             path,
           ) || /^\/api\/agent\/v1\/(?:notes|index|search)(?:\/|$)/.test(path)
         : request.method === 'POST' &&

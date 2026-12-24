@@ -1,5 +1,16 @@
 import { expect, it } from 'vitest';
-import { toDooCaptureFromNote } from '../apps/web/to-doo-capture';
+import { toDooCaptureFromNote, unlinkedChecks } from '../apps/web/to-doo-capture';
+
+it('tracks moved checklist lines without hiding distinct identical items', () => {
+  const text = '- [ ] 交付笔记';
+  const first = { line: 4, text },
+    second = { line: 8, text };
+  const link = { sourceLine: 4, quote: text };
+  expect(unlinkedChecks([second], [link])).toEqual([]);
+  expect(unlinkedChecks([first, second], [link])).toEqual([second]);
+  expect(unlinkedChecks([first, second], [{ ...link, sourceLine: 2 }])).toEqual([first, second]);
+  expect(unlinkedChecks([{ line: 4, text: '- [ ] 另一件事' }], [link])).toHaveLength(1);
+});
 
 it('captures selected Markdown as an editable task while preserving source identity and draft status', () => {
   const markdown = '# Plan\n\n- [ ] Draw the architecture\n';
@@ -35,8 +46,18 @@ it('captures a whole-note follow-up without copying or modifying the entire note
 });
 
 it('retains the unsaved source snapshot when capturing a whole-note follow-up', () => {
-  const result = toDooCaptureFromNote({ noteId:'draft-note',title:'Draft source',markdown:'# Draft\nA new unsaved idea',savedMarkdown:'# Saved' });
+  const result = toDooCaptureFromNote({
+    noteId: 'draft-note',
+    title: 'Draft source',
+    markdown: '# Draft\nA new unsaved idea',
+    savedMarkdown: '# Saved',
+  });
   expect(result.title).toBe('跟进：Draft source');
   expect(result.description).toBe('');
-  expect(result.source).toMatchObject({draft:true,quote:'# Draft\nA new unsaved idea',contentHash:null,startLineHint:1});
+  expect(result.source).toMatchObject({
+    draft: true,
+    quote: '# Draft\nA new unsaved idea',
+    contentHash: null,
+    startLineHint: 1,
+  });
 });

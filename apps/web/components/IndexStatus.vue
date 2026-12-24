@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { startVisiblePoll } from '../visible-poll';
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { Button as AButton, Popover as APopover } from 'ant-design-vue';
 import { api } from '../api';
@@ -24,11 +25,10 @@ let epoch = 0;
 let inFlight: { epoch: number; promise: Promise<void> } | undefined;
 async function loadCurrent(current: number) {
   try {
-    const result = await api(
-      `/api/index/status${props.noteId ? '?noteId=' + encodeURIComponent(props.noteId) : ''}`,
-    );
-    if (current !== epoch) return;
-    const runtime = await api<any>('/api/platform/search-runtime');
+    const [result, runtime] = await Promise.all([
+      api(`/api/index/status${props.noteId ? '?noteId=' + encodeURIComponent(props.noteId) : ''}`),
+      api('/api/platform/search-runtime'),
+    ]);
     if (current !== epoch) return;
     state.value = result;
     components.value = runtime.components;
@@ -84,10 +84,10 @@ watch(
   },
   { immediate: true },
 );
-const timer = setInterval(() => void load(), 10000);
+const stopPolling = startVisiblePoll(load, 10000, false);
 onBeforeUnmount(() => {
   epoch++;
-  clearInterval(timer);
+  stopPolling();
   document.removeEventListener('keydown', closeOnEscape);
 });
 </script>
