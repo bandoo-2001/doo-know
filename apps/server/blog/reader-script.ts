@@ -47,6 +47,39 @@ export const blogReaderScript = `(() => {
   const body = document.querySelector('.reader-article .article-body');
   const progress = document.querySelector('[data-reading-progress]');
   if (!body) return;
+  const tools = document.querySelector('[data-reading-tools]');
+  if (tools) {
+    tools.hidden = false;
+    let step = 0;
+    const updateSize = () => {
+      if (step) document.documentElement.dataset.readerScale = String(step);
+      else delete document.documentElement.dataset.readerScale;
+      for (const button of tools.querySelectorAll('[data-size]')) {
+        const delta = Number(button.dataset.size);
+        button.disabled = delta !== 0 && Math.abs(step + delta) > 2;
+      }
+    };
+    try {
+      const saved = Number(localStorage.getItem('dooknow.blog.font'));
+      if (Number.isInteger(saved) && Math.abs(saved) <= 2) step = saved;
+    } catch {}
+    updateSize();
+    for (const button of tools.querySelectorAll('[data-size]')) button.addEventListener('click', () => {
+      const delta = Number(button.dataset.size);
+      step = delta ? step + delta : 0;
+      updateSize();
+      try { localStorage.setItem('dooknow.blog.font', String(step)); } catch {}
+    });
+    const focus = tools.querySelector('[data-focus-mode]');
+    const setFocus = enabled => {
+      document.documentElement.classList.toggle('reader-focus', enabled);
+      focus.setAttribute('aria-pressed', String(enabled));
+      focus.textContent = enabled ? '退出专注' : '专注阅读';
+    };
+    focus.addEventListener('click', () => setFocus(focus.getAttribute('aria-pressed') !== 'true'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') setFocus(false); });
+    tools.querySelector('[data-print]').addEventListener('click', () => window.print());
+  }
   const sections = Array.from(document.querySelectorAll('.toc-links a')).flatMap(anchor => {
     const heading = document.getElementById(anchor.getAttribute('href').slice(1));
     return heading && body.contains(heading) ? [{ anchor, heading }] : [];

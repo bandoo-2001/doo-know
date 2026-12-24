@@ -82,7 +82,10 @@ function pickerKeys(event: KeyboardEvent) {
 const selected = computed(() => state.details[state.selectedId]);
 const form = computed(() => state.forms[state.selectedId]);
 const posts = computed(() => state.dashboard?.posts || []);
-const visiblePosts = computed(() =>
+const postSort = ref('default');
+const visiblePosts = computed(() => {
+  const terms = query.value.trim().normalize('NFKC').toLowerCase().split(/\s+/);
+  const visible =
   posts.value.filter(
     (post) =>
       (filter.value === 'all' ||
@@ -91,12 +94,13 @@ const visiblePosts = computed(() =>
           : post.state === filter.value)) &&
       (!categoryFilter.value || post.category === categoryFilter.value) &&
       (!tagFilter.value || post.tags.includes(tagFilter.value)) &&
-      [post.title, post.sourceTitle, post.summary, post.category, ...post.tags]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.value.toLowerCase()),
-  ),
-);
+      terms.every(term => [post.title, post.sourceTitle, post.summary, post.category, ...post.tags]
+        .join(' ').normalize('NFKC').toLowerCase().includes(term)),
+  );
+  if (postSort.value === 'updated') visible.sort((a,b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  if (postSort.value === 'name') visible.sort((a,b) => a.title.localeCompare(b.title,'zh-CN',{numeric:true}));
+  return visible;
+});
 const taxonomy = computed(() => {
   const categories = new Map<string, number>(),
     tags = new Map<string, number>();
@@ -467,6 +471,19 @@ onMounted(() => {
                 <option value="changes">待发布更新</option>
                 <option value="withdrawn">已下架</option>
               </select>
+              <select v-model="postSort" class="blog-state-filter" aria-label="文章排序">
+                <option value="default">默认排序</option>
+                <option value="updated">最近修改</option>
+                <option value="name">标题顺序</option>
+              </select>
+              <select v-model="categoryFilter" class="blog-state-filter" aria-label="按文章分类筛选">
+                <option value="">全部分类</option>
+                <option v-for="[name,count] in taxonomy.categories" :key="name" :value="name">{{name}}（{{count}}）</option>
+              </select>
+              <select v-model="tagFilter" class="blog-state-filter" aria-label="按文章标签筛选">
+                <option value="">全部标签</option>
+                <option v-for="[name,count] in taxonomy.tags" :key="name" :value="name">{{name}}（{{count}}）</option>
+              </select>
               <p class="blog-admin-list-count" role="status">
                 {{ visiblePosts.length }} 篇文章<span v-if="visiblePosts.length !== posts.length"
                   >，共 {{ posts.length }} 篇</span
@@ -474,7 +491,7 @@ onMounted(() => {
               </p>
             </div>
             <div v-if="categoryFilter || tagFilter" class="blog-filter-chip">
-              {{ categoryFilter || '#' + tagFilter
+              {{ [categoryFilter, tagFilter && '#' + tagFilter].filter(Boolean).join(' · ')
               }}<button aria-label="清除分类标签过滤" @click="clearFilters">×</button>
             </div>
             <div v-if="!visiblePosts.length" class="blog-empty compact">

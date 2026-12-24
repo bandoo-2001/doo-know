@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareDraftReview from './ShareDraftReview.vue';
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { NModal } from 'naive-ui';
 import { Alert as AAlert, Button as AButton, Spin as ASpin } from 'ant-design-vue';
@@ -214,6 +215,7 @@ onBeforeUnmount(() => {
       show-icon
     />
     <AAlert v-if="warning" type="warning" :message="warning" role="alert" show-icon />
+    <ShareDraftReview v-if="source" :draft="draft" :baseline="baseline" :flush="flush" :disabled="busy || loading || composing" />
     <div v-if="error" class="public-editor-recovery">
       <AButton :disabled="busy || loading" @click="ask('reload')">重新载入最新内容</AButton>
     </div>

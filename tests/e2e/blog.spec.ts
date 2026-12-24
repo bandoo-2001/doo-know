@@ -101,6 +101,13 @@ test('blog manual publication keeps the original and public snapshots independen
   const visitor = await guest.newPage();
   const publicUrl = '/blog/' + post.slug;
   await visitor.goto(publicUrl);
+  await visitor.getByRole('button', {name:'增大字号'}).click();
+  await expect(visitor.locator('.article-body')).toHaveCSS('font-size','20px');
+  await visitor.getByRole('button', {name:'专注阅读'}).click();
+  await expect(visitor.locator('html')).toHaveClass(/reader-focus/);
+  await visitor.keyboard.press('Escape');
+  await expect(visitor.locator('html')).not.toHaveClass(/reader-focus/);
+  await visitor.getByRole('button', {name:'恢复默认字号'}).click();
   await expect(visitor.locator('body')).toContainText('First published body.');
   await expect(visitor.locator('body')).not.toContainText(note.id);
   await expect(visitor.locator('img').first()).toBeVisible();

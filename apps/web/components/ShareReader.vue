@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareReadingTools from './ShareReadingTools.vue';
 import {diagramFences} from '../../../shared/diagram-fences';
 import {syncDiagrams,clearDiagrams} from '../whiteboards/diagrams';
 import {watch, defineAsyncComponent} from 'vue';
@@ -177,6 +178,7 @@ onUnmounted(() => {
           更新于
           {{ new Date(doc.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}
         </p>
+        <ShareReadingTools :html="doc.html" :fragment="large" />
         <details v-if="headings.length" class="reader-mobile-toc">
           <summary>
             本文目录 <span>{{ headings.length }} 个章节</span>
