@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -39,6 +40,7 @@ async function draw(page: import('@playwright/test').Page) {
 
 test('新建白板进入完整设计页，实际绘图保存后刷新可重新读取', async ({ page }, info) => {
   await page.goto('/');
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建白板', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '新建白板', exact: true });

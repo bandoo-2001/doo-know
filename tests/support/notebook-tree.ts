@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
+import { showSidebar } from './settings-navigation';
 
 /** Open only the ancestors needed for an action in the default-collapsed tree. */
 export async function expandFolderPath(page: Page, folder: string) {
+  await showSidebar(page);
   let path = '';
   for (const segment of folder.split('/').filter(Boolean)) {
     path = path ? `${path}/${segment}` : segment;

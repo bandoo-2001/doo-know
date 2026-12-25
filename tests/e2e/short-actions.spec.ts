@@ -18,6 +18,8 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.goto('/');
     if (viewport.width <= 720) {
+      await expect(page.locator('.sidebar')).not.toHaveClass(/\bopen\b/);
+      await page.getByRole('button', { name: '打开侧栏', exact: true }).click();
       const closeSidebar = page.getByRole('button', { name: '关闭侧栏', exact: true });
       await expect(closeSidebar).toBeVisible();
       await closeSidebar.click();

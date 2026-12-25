@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 const cookiesPath = process.env.DOOKNOW_SHARE_E2E_COOKIES || '.local/e2e-cookies.json';
@@ -366,6 +367,7 @@ for (const authenticated of [false, true])
   }) => {
     const { headers, origin } = await seed(page);
     await page.goto('/');
+    await showSidebar(page);
     await page.getByRole('button',{name:'创建与导入',exact:true}).click();
     await page.getByRole('button',{name:'新建白板',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'新建白板',exact:true});

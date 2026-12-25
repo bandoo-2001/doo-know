@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
@@ -7,6 +8,7 @@ test.beforeEach(async ({ context }) =>
 );
 async function createFlow(page: Page) {
   await page.goto('/');
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建流程图', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '新建流程图', exact: true });

@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { test, expect } from '../support/browser-test';
 import { dirname, resolve, relative } from 'node:path';
 import { readFile, unlink } from 'node:fs/promises';
@@ -13,6 +14,7 @@ for (const [type, label] of [
 ] as const) {
   test(`桌面 ${label} 创建 Markdown，专用编辑保存并刷新保留说明`, async ({ page }) => {
     await page.goto('/');
+    await showSidebar(page);
     await page.getByRole('button', { name: '创建与导入', exact: true }).click();
     await page.getByRole('button', { name: '新建' + label, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '新建' + label, exact: true });
@@ -80,6 +82,7 @@ for (const [type, label] of [
 
 async function newDiagram(page: import('@playwright/test').Page, label: string) {
   await page.goto('/');
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建' + label, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '新建' + label, exact: true });
@@ -112,6 +115,7 @@ test('首次预览失败不创建活动stub，刷新后同一意图可恢复', a
   expect(noteId).toBeTruthy();
   expect((await page.request.get('/api/notes/' + noteId)).status()).toBe(404);
   await page.reload();
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建白板', exact: true }).click();
   await expect(page.getByRole('button', { name: '恢复未完成图形', exact: true })).toBeVisible();
@@ -198,6 +202,7 @@ test('未发布意图刷新后恢复相同UUID并激活完整Markdown', async ({
   await expect(dialog.getByRole('alert')).toBeVisible();
   expect((await page.request.get('/api/notes/' + noteId)).status()).toBe(404);
   await page.reload();
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建白板', exact: true }).click();
   await page.getByRole('button', { name: '恢复未完成图形', exact: true }).click();

@@ -92,6 +92,7 @@ test('exposes search modes and opens the matching line', async ({ page }) => {
       },
     });
   });
+  await showSidebar(page);
   await page.getByPlaceholder('搜索笔记与目录').fill('目标结论');
   await expect(page.getByRole('combobox', { name: '搜索模式', exact: true })).toBeVisible();
   await page.locator('.search-result').filter({ hasText: '目标结论' }).click();

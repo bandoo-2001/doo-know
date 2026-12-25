@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { test, expect } from '../support/browser-test';
 import type { BrowserContext, Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
@@ -23,6 +24,7 @@ test.beforeEach(async ({ context }) =>
 
 async function createAndEdit(page: Page, type: DiagramDocumentType, label: string) {
   await page.goto('/');
+  await showSidebar(page);
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建' + label, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '新建' + label, exact: true });

@@ -339,6 +339,7 @@ test.describe('write failure and reauthentication', () => {
     await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
     await page.goto('/');
     await expect(page.locator('.sidebar .brand')).toContainText('DooKnow');
+    await showSidebar(page);
     await page.locator('.sidebar').getByRole('button', { name: '新建笔记', exact: true }).click();
     await page
       .getByRole('textbox', { name: '文件名', exact: true })
@@ -401,6 +402,7 @@ test('late save and open responses never replace another note', async ({ page, c
   };
   const a = await create('迟到A-' + info.project.name),
     b = await create('迟到B-' + info.project.name);
+  await showSidebar(page);
   await page.locator('.sidebar').getByRole('button', { name: '刷新目录' }).click();
   await expandFolderPath(page, '00-Inbox');
   await page

@@ -316,6 +316,7 @@ test('note menus preserve drafts and rename or delete the target only after conf
 });
 
 test('menu works with keyboard and fits a small touch viewport', async ({ page }, info) => {
+  await showSidebar(page);
   const more = page.getByRole('button', { name: '00-Inbox 的更多操作', exact: true });
   await more.focus();
   await page.keyboard.press('Enter');

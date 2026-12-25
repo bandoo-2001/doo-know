@@ -1,3 +1,4 @@
+import { showSidebar } from '../support/settings-navigation';
 import { clickNoteAction } from '../support/note-actions';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 test('search and history expose their remaining pages', async ({ page, context }, info) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   await page.goto('/');
+  await showSidebar(page);
   await expect(page.locator('.workspace')).toBeVisible();
   await expect(
     page.locator('.sidebar-create').getByRole('button', { name: '新建笔记', exact: true }),
