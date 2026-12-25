@@ -1,5 +1,6 @@
 import { test, expect } from '../support/browser-test';
 import { showMainMenu } from '../support/settings-navigation';
+import { expandFolderPath } from '../support/notebook-tree';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
@@ -178,8 +179,7 @@ test('新建对话框不打断已经开始的历史跳转', async ({ page, conte
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
   await page.goto('/?note=' + a.id);
   await expect(editor).toBeEditable();
-  await sidebar(page);
-  await page.getByRole('button', { name: '展开 00-Inbox', exact: true }).click();
+  await expandFolderPath(page, '00-Inbox');
   await page.getByRole('button', { name: b.relativePath.split('/').at(-1), exact: true }).click();
   await expect(editor).toContainText('历史目标B');
   await sidebar(page);

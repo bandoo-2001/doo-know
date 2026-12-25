@@ -1,8 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 
-// Persistent notifications require the full browser's platform services.
-test.use({ channel: 'chromium' });
+// Exercise Chromium's real notification store without handing synthetic test
+// notifications to a Linux desktop daemon that can consume or dismiss them.
+const browserEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    (entry): entry is [string, string] =>
+      entry[1] !== undefined && !(process.platform === 'linux' && entry[0] === 'DBUS_SESSION_BUS_ADDRESS'),
+  ),
+);
+test.use({ channel: 'chromium', launchOptions: { env: browserEnv } });
 
 // Exercises native Chromium/ServiceWorker APIs. CDP injects the push transport;
 // this does not assert external-provider delivery or a visible OS notification.

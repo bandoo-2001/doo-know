@@ -13,6 +13,21 @@ import { hasUnsavedGitSettings } from './git/settings-draft';
 import { discardEditorSettingsDraft, hasUnsavedEditorSettings, initializeEditorPreferences, resolvedTheme } from './preferences';
 import { initializeAppShortcuts } from './app-shortcuts';
 import LoadingState from './components/LoadingState.vue';
+let launch = typeof document !== 'undefined' ? document.getElementById('dk-launch') : null;
+// Keep the loading UI as the only keyboard and screen reader target until
+// the actual async page (or its recovery screen) has mounted.
+if (launch) {
+  const root = document.getElementById('app');
+  root?.setAttribute('inert', '');
+  root?.setAttribute('aria-hidden', 'true');
+}
+function startupPhase(detail: string) {
+  launch?.dispatchEvent(new CustomEvent('dk-phase', { detail }));
+}
+function pageMounted() {
+  launch?.dispatchEvent(new Event('dk-ready'));
+  launch = null;
+}
 const PageLoading = defineComponent({
   inheritAttrs: false,
   setup: () => () => h(LoadingState, { variant: 'page', label: '正在打开知识空间…' }),
@@ -26,6 +41,7 @@ const LoginLoading = defineComponent({
   }),
 });
 const PageLoadError = defineComponent({
+  mounted: pageMounted,
   inheritAttrs: false,
   props: { compact: Boolean },
   setup: (props) => () => h('section', {
@@ -34,6 +50,7 @@ const PageLoadError = defineComponent({
   }, [
     h('p', '界面暂时无法加载。'),
     h('p', props.compact ? '请检查网络连接，稍后重试登录。' : '请检查网络连接后重新打开此页面。'),
+    !props.compact && h(NButton, { onClick: () => location.reload() }, () => '重新加载'),
   ]),
 });
 const asyncPageOptions = {
@@ -214,9 +231,11 @@ async function login() {
 async function checkInitialSession() {
   if (sessionCheckBusy.value) return;
   sessionCheckBusy.value = true;
+  startupPhase('正在验证登录状态…');
   try {
     const session = await api('/api/auth/get-session');
     if (session?.user) {
+      startupPhase('正在打开知识空间…');
       const confirmedOwner = typeof session.user.id === 'string' && !!session.user.id;
       if (!oauthMode && confirmedOwner)
         void loadWorkspace().catch(() => {});
@@ -224,6 +243,7 @@ async function checkInitialSession() {
       await refreshCsrf();
       await acceptSession(session, preparedPlatform);
     }
+    if (!session?.user) startupPhase('正在打开登录页…');
     sessionCheckError.value = '';
   } catch (error) {
     sessionCheckError.value =
@@ -231,7 +251,9 @@ async function checkInitialSession() {
         ? ''
         : error instanceof ApiError && error.status === 429
           ? '登录状态检查过于频繁，请稍后重试。'
-          : '暂时无法连接服务，请检查连接后重试。';
+          : typeof navigator !== 'undefined' && navigator.onLine === false
+            ? '当前处于离线状态，联网后请重试。'
+            : '可能已离线或服务暂时不可用，请检查连接后重试。';
   } finally {
     sessionCheckBusy.value = false;
     ready.value = true;
@@ -272,9 +294,11 @@ onBeforeUnmount(() => {
       ><ShareReader v-if="token" :token="token" /><template v-else-if="ready"
         ><section
           v-if="sessionCheckError || sessionCheckBusy"
-          class="share-error"
+          class="share-error startup-unavailable"
+          @vue:mounted="pageMounted"
           :aria-busy="sessionCheckBusy"
         >
+          <img width="72" height="72" src="/icons/dooknow-192.png" alt="DooKnow" />
           <h1>暂时无法确认登录状态</h1>
           <p>{{ sessionCheckError || '正在检查登录状态…' }}</p>
           <NButton
@@ -308,13 +332,15 @@ onBeforeUnmount(() => {
         </div>
         <Workspace
           v-else-if="mountedWorkspace"
+          @vue:mounted="pageMounted"
           :key="ownerId"
           :username="username"
           :service-unavailable="workspaceServiceUnavailable"
           @retry-service="refreshPlatform"
-          @logout="completeLogout" /><Login v-else-if="!loggedIn" @login="login" />
+          @logout="completeLogout" /><Login v-else-if="!loggedIn" @vue:mounted="pageMounted" @login="login" />
         <section
           v-else-if="platformError || !platform"
+          @vue:mounted="pageMounted"
           :class="platformError ? 'share-error' : undefined"
           :aria-busy="platformBusy || platformLogoutBusy"
         >
@@ -342,6 +368,7 @@ onBeforeUnmount(() => {
         </section>
         <SetupWizard
           v-else-if="platform"
+          @vue:mounted="pageMounted"
           :status="platform"
           :username="username"
           :checking="platformBusy"
@@ -363,3 +390,28 @@ onBeforeUnmount(() => {
     ></AConfigProvider
   >
 </template>
+
+<style scoped>
+.startup-unavailable {
+  min-height: 100dvh;
+  padding: 32px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  background: #f7f9ff;
+  color: #546686;
+}
+.startup-unavailable h1 {
+  margin: 24px 0 0;
+  color: #20355f;
+  font-size: 22px;
+}
+.startup-unavailable p {
+  margin: 12px 0 24px;
+}
+@media (prefers-color-scheme: dark) {
+  .startup-unavailable { background: #13151e; color: #aebbd7; }
+  .startup-unavailable h1 { color: #edf2ff; }
+}
+</style>

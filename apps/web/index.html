@@ -4,9 +4,163 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#4566c6" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/dooknow-192.png" />
+    <link rel="apple-touch-icon" href="/icons/dooknow-180.png" />
     <title>DooKnow · 私人知识空间</title>
+    <style>
+      #dk-launch {
+        --sky: #f7f9ff;
+        --ink: #20355f;
+        --caption: #546686;
+        --accent: #4566c6;
+        --glow: #e4edff;
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        overflow: auto;
+        text-align: center;
+        font: 14px/1.6 system-ui, "Noto Sans CJK SC", sans-serif;
+        color: var(--ink);
+        background: radial-gradient(ellipse 360px 280px at 50% 44%, var(--glow), transparent), var(--sky);
+        transition: opacity 180ms ease-out;
+      }
+      #dk-launch:not([hidden]) { display: grid; place-items: center }
+      #dk-launch.leaving { opacity: 0; pointer-events: none }
+      #dk-launch > div { padding: 28px 12px; position: relative }
+      #dk-launch svg {
+        display: block;
+        margin: auto;
+        width: clamp(68px, 12vmin, 96px);
+        height: auto;
+        filter: drop-shadow(0 10px 16px #2349ab30);
+      }
+      #dk-launch .leaf { transform-origin: 50% 50%; animation: dk-turn 2.4s ease-in-out infinite }
+      #dk-launch strong {
+        display: block;
+        margin: 20px 0 4px;
+        font: 700 32px/1.25 system-ui, sans-serif;
+        letter-spacing: -1.2px;
+        animation: dk-rise 400ms ease-out;
+      }
+      #dk-launch span { color: var(--caption); letter-spacing: .15em }
+      #dk-launch p { margin: 12px 0 0; font-size: 13px; color: var(--caption) }
+      #dk-launch i {
+        display: inline-block;
+        margin: 32px 4px 0;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+        animation: dk-dot 1.2s ease-in-out infinite;
+      }
+      #dk-launch i:nth-child(2) { animation-delay: .14s }
+      #dk-launch i:nth-child(3) { animation-delay: .28s }
+      #dk-launch button {
+        margin: 16px auto 0;
+        padding: 10px 24px;
+        border: 0;
+        border-radius: 10px;
+        font: inherit;
+        color: var(--sky);
+        background: var(--accent);
+        cursor: pointer;
+      }
+      #dk-launch:has(button:not([hidden])) :is(i,.leaf) { animation: none }
+      @keyframes dk-dot {
+        0%, 60%, 100% { opacity: .3 }
+        30% { transform: translateY(-5px); opacity: 1 }
+      }
+      @keyframes dk-rise { from { transform: translateY(6px); opacity: .55 } }
+      @keyframes dk-turn {
+        0%, 12% { transform: scaleX(1); opacity: 0 }
+        20%, 56% { opacity: 1 }
+        39% { transform: translateY(-7px) scaleX(.02) }
+        66%, 100% { transform: scaleX(-1); opacity: 0 }
+      }
+      @media (prefers-color-scheme: dark) {
+        #dk-launch { --sky: #13151e; --ink: #edf2ff; --caption: #aebbd7; --accent: #99b1ff; --glow: #1d2b50 }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #dk-launch, #dk-launch * { animation: none !important; transition: none }
+      }
+    </style>
   </head>
   <body>
+    <div id="dk-launch" hidden>
+      <div>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" aria-hidden="true">
+          <defs>
+            <linearGradient id="dk-cover" x2="0" y2="1">
+              <stop stop-color="#6599ff"/><stop offset="1" stop-color="#354fbe"/>
+            </linearGradient>
+          </defs>
+          <rect width="100" height="100" rx="23" fill="url(#dk-cover)"/>
+          <g>
+            <circle cx="50" cy="29" r="9" fill="#ffdb93"/>
+            <path fill="#9fc9ff" d="M14 36Q31 35 50 48Q69 35 86 36V75Q66 73 50 81Q34 73 14 75Z"/>
+            <path fill="#fff" d="M20 29Q38 30 48.5 43V75Q37 65 20 66Z"/>
+            <path fill="#e4efff" d="M80 29Q62 30 51.5 43V75Q63 65 80 66Z"/>
+            <path class="leaf" opacity="0" fill="#fff" d="M77 28Q61 24 51.5 43V75Q63 62 77 62Z"/>
+          </g>
+        </svg>
+        <strong>DooKnow</strong>
+        <span>你的个人知识空间</span>
+        <div aria-hidden="true"><i></i><i></i><i></i></div>
+        <p role="status" aria-label="正在打开知识空间…">正在启动 DooKnow…</p>
+        <button type="button" hidden>重新连接</button>
+      </div>
+    </div>
+    <script>
+      // This must work before the Vue bundle, its dependencies or CSS arrive.
+      (() => {
+        const launch = document.getElementById('dk-launch');
+        if (location.pathname !== '/' && location.pathname !== '/index.html') {
+          launch.remove();
+          return;
+        }
+        launch.hidden = false;
+        const label = launch.querySelector('p');
+        const retry = launch.querySelector('button');
+        const listeners = new AbortController();
+        const options = { signal: listeners.signal };
+        let phase = label.textContent;
+        let slow = false, overdue = false, failed = false;
+        function update() {
+          label.textContent = !navigator.onLine ? '当前处于离线状态，请检查网络'
+            : failed ? '界面加载失败，请检查网络后重试'
+            : overdue ? '连接时间较长，可以继续等待或重试'
+            : slow ? '网络较慢，正在连接…' : phase;
+          retry.hidden = navigator.onLine && !overdue && !failed;
+        }
+        retry.onclick = () => location.reload();
+        const slowTimer = setTimeout(() => { slow = true; update(); }, 3000);
+        const retryTimer = setTimeout(() => { overdue = true; update(); }, 15000);
+        window.addEventListener('offline', update, options);
+        window.addEventListener('online', update, options);
+        window.addEventListener('error', ({ target }) => {
+          if (target instanceof HTMLScriptElement ||
+              (target instanceof HTMLLinkElement && target.rel === 'stylesheet')) {
+            failed = true;
+            update();
+          }
+        }, { ...options, capture: true });
+        launch.addEventListener('dk-phase', event => { phase = event.detail; update(); });
+        launch.addEventListener('dk-ready', () => {
+          if (failed) return;
+          document.getElementById('app')?.removeAttribute('inert');
+          document.getElementById('app')?.removeAttribute('aria-hidden');
+          listeners.abort();
+          clearTimeout(slowTimer);
+          clearTimeout(retryTimer);
+          launch.setAttribute('aria-hidden', 'true');
+          launch.classList.add('leaving');
+          setTimeout(() => launch.remove(), 200);
+        }, { once: true });
+        update();
+      })();
+    </script>
     <div id="app"></div>
     <script type="module" src="/main.ts"></script>
   </body>

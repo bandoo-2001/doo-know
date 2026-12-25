@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { appShell } from './scripts/vite-app-shell.js';
 import vue from '@vitejs/plugin-vue';
 import { pdfAssets } from './scripts/vite-pdf-assets.js';
 import { compressedAssets } from './scripts/vite-compressed-assets.js';
@@ -7,7 +8,7 @@ import { resolve, relative } from 'node:path';
 import { readdirSync, readFileSync, createReadStream } from 'node:fs';
 const projectRoot = fileURLToPath(new URL('.', import.meta.url));
 export default defineConfig({
-  plugins: [vue(), compressedAssets(), pdfAssets(resolve(projectRoot, 'node_modules/pdfjs-dist')), {
+  plugins: [vue(), appShell(), compressedAssets(), pdfAssets(resolve(projectRoot, 'node_modules/pdfjs-dist')), {
     name: 'dooknow-excalidraw-fonts',
     configureServer(server) {
       const root=resolve(projectRoot,'node_modules/@excalidraw/excalidraw/dist/prod');
@@ -42,7 +43,7 @@ export default defineConfig({
     input: { app: resolve(projectRoot, 'apps/web/index.html') },
     preserveEntrySignatures: 'strict',
     output: {
-      entryFileNames: 'assets/[name].js',
+      entryFileNames: 'assets/[name]-[hash].js',
       // Consolidate common dependencies without eagerly importing the calendar,
       // focus, review or settings views into the task page.
       codeSplitting: {

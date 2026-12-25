@@ -20,3 +20,15 @@ installAntDesign(app);
 app.mount('#app');
 const root = document.getElementById('app');
 if (root) app.onUnmount(bindImageRequests(root));
+
+// Keep the existing root scope and push subscription. No permission prompt on startup.
+if (
+  import.meta.env.PROD &&
+  window.isSecureContext &&
+  'serviceWorker' in navigator &&
+  (location.pathname === '/' || location.pathname === '/index.html')
+) {
+  void navigator.serviceWorker.register('/to-doo-sw.js').catch(() => {
+    // Normal web access remains available without persistent browser storage.
+  });
+}

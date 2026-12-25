@@ -1,10 +1,86 @@
-/* Push only: this worker never caches notes, authenticated pages, or API responses. */
+// One registration for push and the release shell. Development remains push-only.
+const shell = self.__DOOKNOW_SHELL__;
+const prefix = 'dooknow-shell-';
+const cacheName = shell && prefix + shell.version;
+const files = new Map(shell?.entries);
+let pending;
+
+async function prepareShell() {
+  const cache = await caches.open(cacheName);
+  // addAll commits the entire batch or nothing. An interrupted update must
+  // never replace the active shell with a partially downloaded release.
+  await cache.addAll(
+    shell.entries.map(
+      ([path, integrity]) =>
+        new Request(path, {
+          integrity,
+          credentials: 'omit',
+          priority: 'low',
+          redirect: 'error',
+        }),
+    ),
+  );
+}
+
+function warmShell() {
+  return (pending ??= prepareShell().finally(() => {
+    pending = undefined;
+  }));
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    (async () => {
+      if (shell) {
+        try {
+          await warmShell();
+        } catch (error) {
+          // Keep a working release on failed upgrades. On first use let push
+          // work even if browser storage is disabled or the connection dropped.
+          if (self.registration.active) throw error;
+        }
+      }
+      await self.skipWaiting();
+    })(),
+  );
 });
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      await self.clients.claim();
+      if (!shell) return;
+      const keys = await caches.keys().catch(() => []);
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith(prefix) && key !== cacheName)
+          .map((key) => caches.delete(key).catch(() => false)),
+      );
+    })(),
+  );
 });
+
+if (shell)
+  self.addEventListener('fetch', (event) => {
+    const request = event.request;
+    if (request.method !== 'GET' || request.headers.has('range')) return;
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) return;
+    const navigation = request.mode === 'navigate';
+    if (navigation) {
+      if (url.pathname !== '/' && url.pathname !== '/index.html') return;
+    } else if (url.search || !files.has(url.pathname) || url.pathname === '/index.html') return;
+
+    // Never store a real navigation URL, query string, API or share response.
+    const path = navigation ? '/index.html' : url.pathname;
+    const hit = caches.match(path, { cacheName }).catch(() => undefined);
+    if (navigation)
+      event.waitUntil(
+        hit.then((cached) => {
+          if (!cached) return warmShell().catch(() => {});
+        }),
+      );
+    event.respondWith(hit.then((cached) => cached || fetch(request)));
+  });
 
 const notificationsPath = '/?view=apps&app=to-doo&appSection=notifications';
 const entityId = (value) =>

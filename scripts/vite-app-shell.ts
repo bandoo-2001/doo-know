@@ -1,0 +1,69 @@
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Plugin } from 'vite';
+
+// Only follow static imports. Editors, previews and other lazy features stay on demand.
+type Chunk = { file: string; imports?: string[]; css?: string[] };
+function shellFiles(manifest: Record<string, Chunk>) {
+  const files = new Set(['index.html', 'manifest.webmanifest']);
+  function visit(key: string) {
+    const chunk = manifest[key];
+    if (!chunk) throw new Error('Missing shell entry: ' + key);
+    if (files.has(chunk.file)) return;
+    files.add(chunk.file);
+    for (const file of chunk.css || []) files.add(file);
+    for (const child of chunk.imports || []) visit(child);
+  }
+  visit('index.html');
+  visit('style.css'); // cssCodeSplit: false emits a separate, shared entry.
+  visit('components/Login.vue');
+  visit('components/Workspace.vue');
+  return [...files];
+}
+
+export function appShell(): Plugin {
+  return {
+    name: 'dooknow-app-shell',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        // Let the browser paint the launch screen before waiting for the shared CSS.
+        // Keep the stylesheet before Vue and the server-rendered share reader.
+        const links = /<link rel="stylesheet"[^>]*>/g;
+        const styles = html.match(links);
+        if (!styles || !html.includes('<div id="app"></div>'))
+          throw new Error('Missing app shell stylesheet or mount point');
+        return html
+          .replace(links, '')
+          .replace('<div id="app">', styles.join('\n') + '\n    <div id="app">');
+      },
+    },
+    async writeBundle({ dir }) {
+      if (!dir) return;
+      const manifest = JSON.parse(await readFile(join(dir, '.vite/manifest.json'), 'utf8'));
+      const files = shellFiles(manifest);
+      const app = JSON.parse(await readFile(join(dir, 'manifest.webmanifest'), 'utf8'));
+      for (const icon of app.icons) files.push(icon.src.slice(1));
+      files.push('icons/dooknow-180.png');
+      // Pin even the unversioned HTML to this release during rolling upgrades.
+      const entries = await Promise.all(
+        files.map(async (file) => {
+          const bytes = await readFile(join(dir, file));
+          return ['/' + file, 'sha256-' + createHash('sha256').update(bytes).digest('base64')];
+        }),
+      );
+      const version = createHash('sha256')
+        .update(JSON.stringify(entries))
+        .digest('hex')
+        .slice(0, 20);
+      const worker = join(dir, 'to-doo-sw.js');
+      const source = await readFile(worker, 'utf8');
+      await writeFile(
+        worker,
+        'self.__DOOKNOW_SHELL__ = ' + JSON.stringify({ version, entries }) + ';\n' + source,
+      );
+    },
+  };
+}

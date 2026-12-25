@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "DooKnow · 私人知识空间",
+  "short_name": "DooKnow",
+  "description": "整理笔记、阅读和待办，随时打开你的个人知识空间。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f9ff",
+  "theme_color": "#4566c6",
+  "icons": [
+    { "src": "/icons/dooknow-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/dooknow-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/dooknow-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
