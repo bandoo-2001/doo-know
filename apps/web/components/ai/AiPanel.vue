@@ -1,0 +1,711 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { Button as AButton, Popconfirm as APopconfirm } from 'ant-design-vue';
+import {
+  aiJobs,
+  aiRole,
+  modelOptions,
+  type AiJob,
+  type AiThread,
+  type AiInput,
+  type AiPreview,
+  type AiScope,
+  type AiTurn,
+  type AiState,
+  type AiCitation,
+  type AiOrganization,
+  type AiLaunch,
+} from '../../../../shared/ai-contracts';
+import type { TreeEntry } from '../../../../shared/contracts';
+import AiSources from './AiSources.vue';
+import { api } from '../../api';
+import { aiPrompts, answerStream, type CapturedText } from '../../ai';
+import Icon from '../Icon.vue';
+import AiAnswer from './AiAnswer.vue';
+import DirectoryTreeSelect from '../DirectoryTreeSelect.vue';
+import './ai.css';
+
+const props = defineProps<{
+  visible: boolean;
+  entries: TreeEntry[];
+  launch?: AiLaunch;
+  noteId?: string;
+  folder: string;
+  folders: { label: string; value: string }[];
+  dirty: boolean;
+  capture: () => Promise<CapturedText | undefined>;
+}>();
+const emit = defineEmits<{
+  close: [];
+  settings: [];
+  cite: [source: AiCitation];
+  refresh: [];
+  organize: [source: AiCitation, proposal: AiOrganization];
+  move: [source: AiCitation, folder: string];
+}>();
+const config = ref<AiState>(),
+  view = ref<'messages' | 'history' | 'archives'>('messages'),
+  pending = ref(false),
+  error = ref(''),
+  notice = ref('');
+const scope = ref<AiScope>(baseScope()),
+  dir = ref(props.folder),
+  model = ref(''),
+  job = ref<AiJob>('ask'),
+  question = ref('');
+const includeTasks = ref(false),
+  includeMemory = ref(false),
+  includeHistory = ref(true),
+  temporary = ref(false);
+const conversation = ref<string>(),
+  threads = ref<AiThread[]>([]),
+  turns = ref<AiTurn[]>([]),
+  before = ref<number>(),
+  more = ref(false);
+const preview = ref<AiPreview>(),
+  chosen = ref<number[]>([]),
+  waiting = ref(false),
+  streaming = ref(''),
+  sentQuestion = ref('');
+const captures = shallowRef<Record<string, CapturedText>>({});
+const picked = ref<string[]>([]),
+  wide = ref(false);
+const picker = ref<InstanceType<typeof AiSources>>();
+let handled: AiLaunch | undefined;
+const captured = shallowRef<CapturedText>();
+const last = ref(''),
+  compare = ref(''),
+  body = ref<HTMLElement>(),
+  inputBox = ref<HTMLTextAreaElement>();
+const available = computed(() => modelOptions(config.value?.connections ?? []));
+const busy = computed(() => pending.value || waiting.value);
+const composing = computed(() => ['expand', 'polish', 'translate', 'explain'].includes(job.value));
+const ready = computed(
+  () =>
+    preview.value?.job === 'chat' ||
+    preview.value?.sources.some(
+      (s) =>
+        chosen.value.includes(s.index) &&
+        (preview.value?.sources.some((v) => v.kind === 'selection')
+          ? s.kind === 'selection'
+          : ['note', 'tasks'].includes(s.kind)),
+    ),
+);
+const nextModel = computed(() => available.value.find((v) => v.value === model.value));
+const selectedTokens = computed(
+  () =>
+    preview.value?.sources
+      .filter((v) => chosen.value.includes(v.index))
+      .reduce((n, v) => n + v.text.length, 0) ?? 0,
+);
+let abort: AbortController | undefined;
+let generation = 0;
+function baseScope(): AiScope {
+  return props.noteId ? 'note' : props.folder ? 'folder' : 'library';
+}
+function showError(e: unknown) {
+  error.value = e instanceof Error ? e.message : '请求未完成';
+}
+async function run(fn: () => Promise<void>) {
+  if (busy.value) return;
+  pending.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    await fn();
+  } catch (e) {
+    showError(e);
+  } finally {
+    pending.value = false;
+  }
+}
+async function scroll(force = true) {
+  const box = body.value;
+  if (!box || (!force && box.scrollHeight - box.scrollTop - box.clientHeight > 90)) return;
+  await nextTick();
+  box.scrollTop = box.scrollHeight;
+}
+function defaultModel() {
+  const roles = config.value?.preferences.roles;
+  model.value = roles?.[aiRole(job.value)] || roles?.chat || available.value[0]?.value || '';
+}
+async function initialize() {
+  await run(async () => {
+    config.value = await api('/api/ai/settings');
+    if (!available.value.some((v) => v.value === model.value)) defaultModel();
+    if (!preview.value && !conversation.value && props.noteId) {
+      captured.value = await props.capture();
+      if (captured.value) scope.value = 'selection';
+    }
+    await nextTick();
+    inputBox.value?.focus({ preventScroll: true });
+  });
+  if (!error.value && props.visible && props.launch && props.launch !== handled)
+    await acceptLaunch(props.launch);
+}
+async function acceptLaunch(request: AiLaunch) {
+  if (busy.value || request === handled) return;
+  handled = request;
+  if (request.history) {
+    list(false);
+    return;
+  }
+  newChat();
+  choose(request.job);
+  if (request.question) question.value = request.question;
+  if (request.noteIds.length) {
+    picked.value = request.noteIds.slice();
+    scope.value = 'picked';
+  }
+  if (question.value && model.value) await check();
+}
+watch(
+  () => props.launch,
+  (value) => {
+    if (value && props.visible && !busy.value) void acceptLaunch(value);
+  },
+  { flush: 'post' },
+);
+async function mention(e: KeyboardEvent) {
+  const pos = inputBox.value?.selectionStart || 0;
+  if (
+    e.key !== '@' ||
+    e.isComposing ||
+    composing.value ||
+    job.value === 'chat' ||
+    (pos && !/\s/.test(question.value[pos - 1]))
+  )
+    return;
+  e.preventDefault();
+  scope.value = 'picked';
+  await nextTick();
+  picker.value?.show();
+}
+onMounted(initialize);
+onBeforeUnmount(() => {
+  generation++;
+  abort?.abort();
+});
+watch(
+  () => props.visible,
+  (v) => {
+    if (v) {
+      if (!busy.value) initialize();
+    } else if (waiting.value) abort?.abort();
+  },
+);
+watch([() => props.noteId, () => props.folder], () => {
+  if (waiting.value) return;
+  generation++;
+  if (!compare.value && scope.value !== 'picked') {
+    preview.value = undefined;
+    captured.value = undefined;
+    if (composing.value && !props.noteId) choose('ask');
+    scope.value = job.value === 'chat' ? 'none' : composing.value ? 'selection' : baseScope();
+    dir.value = props.folder;
+  }
+});
+function choose(k: AiJob) {
+  compare.value = '';
+  job.value = k;
+  question.value = aiPrompts[k];
+  defaultModel();
+  scope.value =
+    k === 'chat'
+      ? 'none'
+      : composing.value
+        ? 'selection'
+        : ['weekly', 'plan', 'review'].includes(k)
+          ? props.folder
+            ? 'folder'
+            : 'library'
+          : baseScope();
+  includeTasks.value = k === 'plan' || k === 'weekly';
+  if (k === 'plan' || k === 'weekly') scope.value = 'library';
+  if (picked.value.length && !composing.value && k !== 'chat') scope.value = 'picked';
+  dir.value = props.folder;
+  void nextTick(() => inputBox.value?.focus({ preventScroll: true }));
+}
+function beginCompare() {
+  if (!turns.value.length) return;
+  compare.value = last.value;
+  const other = available.value.find((v) => v.value !== model.value);
+  if (other) model.value = other.value;
+  void scroll();
+}
+async function check() {
+  await run(async () => {
+    const current = generation;
+    const comparing = !!compare.value;
+    const target = turns.value.at(-1);
+    captured.value =
+      comparing && target
+        ? captures.value[target.id]
+        : scope.value === 'selection'
+          ? await props.capture()
+          : undefined;
+    if (!comparing && scope.value === 'selection' && !captured.value)
+      throw Error('请在编辑器选中文字后再预览。');
+    if ((captured.value?.text.length ?? 0) > 20000) throw Error('选段过长，请缩小到 2 万字以内。');
+    if (current !== generation) return;
+    if (!comparing && scope.value === 'picked' && !picked.value.length)
+      throw Error('请指定一至八篇笔记');
+    const data: AiInput = {
+      job: comparing && target ? target.job : job.value,
+      question: comparing && target ? target.question : question.value.trim(),
+      scope: scope.value,
+      model: model.value,
+      folder: scope.value === 'folder' ? dir.value : undefined,
+      noteId: ['note', 'selection'].includes(scope.value) ? props.noteId : undefined,
+      noteIds: scope.value === 'picked' && picked.value.length ? picked.value : undefined,
+      selection: captured.value?.text,
+      line: captured.value?.line,
+      includeTasks: includeTasks.value,
+      includeHistory: includeHistory.value,
+      includeMemory: includeMemory.value,
+      temporary: temporary.value,
+      conversation: conversation.value,
+      compare: compare.value || undefined,
+    };
+    const result = await api<AiPreview>('/api/ai/preview', 'POST', data, { timeoutMs: 35000 });
+    if (current !== generation) return;
+    preview.value = result;
+    chosen.value = result.sources.map((s) => s.index);
+    if (body.value) body.value.scrollTop = 0;
+  });
+}
+async function send() {
+  if (!preview.value || busy.value || !ready.value) return;
+  const target = preview.value;
+  preview.value = undefined;
+  waiting.value = true;
+  streaming.value = '';
+  error.value = '';
+  sentQuestion.value = target.question;
+  abort = new AbortController();
+  const signal = abort.signal;
+  await scroll();
+  try {
+    const result = await answerStream(target.id, chosen.value, signal, (delta) => {
+      streaming.value += delta;
+      void scroll(false);
+    });
+    if (captured.value) captures.value = { [result.turn.id]: captured.value };
+    else captures.value = {};
+    last.value = target.id;
+    conversation.value = result.conversation;
+    turns.value.push(result.turn);
+    if (!compare.value) question.value = '';
+  } catch (e) {
+    if (signal.aborted) notice.value = '已停止生成。';
+    else showError(e);
+  } finally {
+    waiting.value = false;
+    streaming.value = '';
+    sentQuestion.value = '';
+    compare.value = '';
+    abort = undefined;
+    await scroll();
+  }
+}
+function newChat() {
+  if (temporary.value && conversation.value)
+    void api('/api/ai/conversations/' + conversation.value + '?temporary=1', 'DELETE').catch(
+      () => {},
+    );
+  generation++;
+  preview.value = undefined;
+  conversation.value = undefined;
+  turns.value = [];
+  last.value = '';
+  before.value = undefined;
+  captures.value = {};
+  picked.value = [];
+  captured.value = undefined;
+  notice.value = '';
+  error.value = '';
+  view.value = 'messages';
+  choose('ask');
+}
+function list(archive: boolean, append = false) {
+  void run(async () => {
+    const offset = append ? threads.value.length : 0;
+    const result = await api<AiThread[]>(
+      '/api/ai/' + (archive ? 'archives' : 'conversations') + '?offset=' + offset,
+    );
+    threads.value = [...(append ? threads.value : []), ...result.slice(0, 30)];
+    more.value = result.length > 30;
+    view.value = archive ? 'archives' : 'history';
+    if (!append && body.value) body.value.scrollTop = 0;
+  });
+}
+async function openThread(id: string, older = false) {
+  const result = await api<{ turns: AiTurn[]; before?: number }>(
+    '/api/ai/conversations/' + id + (older ? '?before=' + before.value : ''),
+  );
+  before.value = result.before;
+  const height = body.value?.scrollHeight ?? 0;
+  if (older) {
+    turns.value = [...result.turns, ...turns.value];
+    await nextTick();
+    if (body.value) body.value.scrollTop += body.value.scrollHeight - height;
+    return;
+  }
+  newChat();
+  before.value = result.before;
+  temporary.value = false;
+  conversation.value = id;
+  turns.value = result.turns;
+  await scroll();
+}
+function remove(id: string) {
+  void run(async () => {
+    await api('/api/ai/conversations/' + id, 'DELETE');
+    threads.value = threads.value.filter((t) => t.id !== id);
+    if (conversation.value === id) newChat();
+  });
+}
+function archive(id: string) {
+  void run(async () => {
+    await api('/api/ai/conversations/' + id + '/archive', 'POST', {});
+    notice.value = '已保存会话快照。后续回答需再次归档，Git 提交和推送仍由你控制。';
+  });
+}
+function restore(id: string) {
+  void run(async () => {
+    const result = await api('/api/ai/archives/' + id + '/restore', 'POST', {});
+    await openThread(result.id);
+    notice.value = '已导入为独立会话，归档中的旧回答不会自动外发。';
+  });
+}
+</script>
+<template>
+  <aside
+    class="knowledge-ai"
+    :class="{ 'ai-expanded': wide }"
+    aria-label="AI 知识助手"
+    @keydown.esc.stop="!busy && emit('close')"
+  >
+    <header class="ai-bar">
+      <h2><Icon name="sparkles" :size="20" />知识助手</h2>
+      <button
+        class="icon-button ai-widen"
+        type="button"
+        :title="wide ? '恢复侧栏' : '宽屏阅读'"
+        :aria-label="wide ? '恢复侧栏' : '宽屏阅读'"
+        @click="wide = !wide"
+      >
+        <Icon :name="wide ? 'sidebar' : 'expand'" />
+      </button>
+      <button
+        class="icon-button"
+        aria-label="新对话"
+        title="新对话"
+        :disabled="busy"
+        @click="newChat"
+      >
+        <Icon name="plus" />
+      </button>
+      <button
+        class="icon-button"
+        aria-label="会话历史"
+        title="会话历史"
+        :disabled="busy"
+        @click="list(false)"
+      >
+        <Icon name="clock" />
+      </button>
+      <button
+        class="icon-button"
+        title="AI 设置"
+        aria-label="打开 AI 设置"
+        :disabled="busy"
+        @click="emit('settings')"
+      >
+        <Icon name="settings" />
+      </button>
+      <button class="icon-button" aria-label="收起知识助手" @click="emit('close')">
+        <Icon name="close" />
+      </button>
+    </header>
+    <div ref="body" class="ai-scroll">
+      <template v-if="view !== 'messages'">
+        <div class="ai-line">
+          <strong>{{ view === 'history' ? '会话历史' : '库内归档' }}</strong>
+          <button class="ai-link" :disabled="busy" @click="list(view !== 'archives')">
+            {{ view === 'history' ? '库内归档' : '本机会话' }}
+          </button>
+          <button
+            class="ai-link"
+            @click="
+              view = 'messages';
+              scroll();
+            "
+          >
+            返回对话
+          </button>
+        </div>
+        <p class="ai-tip" v-if="view === 'archives'">
+          库内快照可随知识库迁移。只导入你信任的会话，导入不会改变已有记录。
+        </p>
+        <p v-if="!threads.length" class="ai-meta">暂无记录</p>
+        <div v-for="t in threads" :key="t.id" class="ai-thread">
+          <strong>{{ t.title }}</strong>
+          <div class="ai-line">
+            <small>{{ t.updated.slice(0, 10) }} · {{ t.count }} 轮</small>
+            <template v-if="view === 'history'">
+              <button class="ai-link" :disabled="busy" @click="run(() => openThread(t.id))">
+                打开
+              </button>
+              <APopconfirm
+                title="会话正文和引用将写入知识库，Git 仓库读者也可查看。确认归档？"
+                ok-text="确认归档"
+                cancel-text="取消"
+                @confirm="archive(t.id)"
+                ><button class="ai-link" :disabled="busy">归档</button></APopconfirm
+              >
+              <APopconfirm
+                title="删除本机会话？已归档文件会保留。"
+                ok-text="删除"
+                cancel-text="取消"
+                @confirm="remove(t.id)"
+                ><button class="ai-link" :disabled="busy">删除</button></APopconfirm
+              >
+            </template>
+            <AButton v-else size="small" :disabled="busy || !t.count" @click="restore(t.id)"
+              >导入副本</AButton
+            >
+          </div>
+        </div>
+        <button v-if="more" class="ai-link" @click="list(view === 'archives', true)">
+          加载更多
+        </button>
+      </template>
+      <template v-else-if="preview">
+        <div class="ai-line">
+          <strong>核对发送内容</strong
+          ><button class="ai-link" @click="preview = undefined">返回修改</button>
+        </div>
+        <div class="ai-box">
+          <strong>{{ preview.model }}</strong
+          ><small>{{ preview.local ? '本机处理' : '将发送至' }} · {{ preview.destination }}</small>
+          <p>{{ preview.question }}</p>
+        </div>
+        <p v-if="preview.warning" class="ai-tip">{{ preview.warning }}</p>
+        <div
+          v-for="item in preview.sources"
+          :key="item.index"
+          class="ai-source"
+          :class="{ omitted: !chosen.includes(item.index) }"
+        >
+          <label class="ai-check"
+            ><input type="checkbox" v-model="chosen" :value="item.index" /><strong
+              >[{{ item.index }}] {{ item.title }}</strong
+            ></label
+          >
+          <small v-if="item.path">{{ item.path }} · 第 {{ item.line }} 行</small>
+          <details :open="item.text.length < 450">
+            <summary>
+              查看 {{ item.text.length }} 字{{ item.kind === 'selection' ? ' · 当前选区' : '' }}
+            </summary>
+            <div class="ai-answer">{{ item.text }}</div>
+          </details>
+        </div>
+      </template>
+      <template v-else>
+        <div v-if="!turns.length && !waiting" class="ai-welcome">
+          <span class="ai-symbol"><Icon name="sparkles" :size="28" /></span>
+          <h3>
+            {{
+              available.length
+                ? props.noteId
+                  ? '问问这篇笔记'
+                  : '问问你的知识库'
+                : '连接你的第一个模型'
+            }}
+          </h3>
+          <p v-if="!config && pending">正在读取连接…</p>
+          <template v-else-if="!available.length"
+            ><p>用自己的 API Key，或选择本机 Ollama。你可以在发送前核对每一段原文。</p>
+            <AButton type="primary" @click="emit('settings')">配置 AI 模型</AButton></template
+          >
+          <template v-else>
+            <p>
+              {{
+                props.noteId
+                  ? '围绕当前内容提问，或选中文字修改草稿。'
+                  : '输入 @ 选择多篇笔记，提问前可核对原文。'
+              }}
+            </p>
+            <button
+              v-for="k in props.noteId
+                ? (['tasks', 'organize', 'blog'] as const)
+                : (['plan', 'weekly', 'review'] as const)"
+              :key="k"
+              class="ai-preset"
+              @click="choose(k)"
+            >
+              <span class="ai-preset-icon" :data-job="k"
+                ><Icon
+                  :name="
+                    {
+                      tasks: 'task',
+                      organize: 'folder',
+                      blog: 'write',
+                      plan: 'calendar',
+                      weekly: 'stats',
+                      review: 'graph',
+                    }[k]
+                  "
+                  :size="17"
+              /></span>
+              <span class="ai-preset-text"
+                >{{ aiJobs[k] }}<small>{{ aiPrompts[k] }}</small></span
+              >
+              <Icon name="forward" :size="15" />
+            </button>
+          </template>
+        </div>
+        <button
+          v-if="before"
+          class="ai-link"
+          :disabled="busy"
+          @click="run(() => openThread(conversation!, true))"
+        >
+          加载更早的消息
+        </button>
+        <AiAnswer
+          v-for="(turn, i) in turns"
+          :key="turn.id"
+          :turn="turn"
+          :capture="captures[turn.id]"
+          :folders="folders"
+          :target-folder="folder"
+          :compare="!busy && !!last && available.length > 1 && i === turns.length - 1"
+          @compare="beginCompare"
+          @cite="
+            wide = false;
+            emit('cite', $event);
+          "
+          @saved="emit('refresh')"
+          @tasks="emit('refresh')"
+          @applied="captures = {}"
+          @organize="(s, p) => emit('organize', s, p)"
+          @move="(s, f) => emit('move', s, f)"
+        />
+        <div v-if="waiting" class="ai-turn" aria-live="polite">
+          <div class="ai-question">{{ sentQuestion }}</div>
+          <div class="ai-answer">{{ streaming || '正在生成…' }}</div>
+        </div>
+      </template>
+    </div>
+    <div v-if="error" class="ai-error ai-alert" role="alert">{{ error }}</div>
+    <div v-if="notice" class="ai-meta ai-alert" role="status">{{ notice }}</div>
+    <footer v-if="view === 'messages' && available.length" class="ai-compose">
+      <div v-if="waiting" class="ai-line">
+        <span>生成中…</span><AButton @click="abort?.abort()">停止生成</AButton>
+      </div>
+      <template v-else-if="preview">
+        <div class="ai-line">
+          <small
+            >{{ chosen.length }} 个片段 · {{ selectedTokens }} 字 ·
+            {{ preview.temporary ? '临时' : '保存到本机' }}</small
+          >
+          <AButton type="primary" :disabled="!ready" @click="send">确认发送</AButton>
+        </div>
+      </template>
+      <form v-else @submit.prevent="check">
+        <template v-if="!compare">
+          <div class="ai-grid">
+            <select
+              aria-label="AI 用途"
+              :value="job"
+              @change="choose(($event.target as HTMLSelectElement).value as AiJob)"
+            >
+              <option
+                v-for="(label, k) in aiJobs"
+                :key="k"
+                :value="k"
+                :disabled="
+                  !props.noteId && ['polish', 'expand', 'translate', 'explain'].includes(k)
+                "
+              >
+                {{ label }}
+              </option>
+            </select>
+            <select v-model="scope" aria-label="提问范围" :disabled="composing || job === 'chat'">
+              <option v-if="props.noteId" value="selection">选中文字</option>
+              <option v-if="props.noteId" value="note">当前笔记</option>
+              <option value="picked">指定笔记</option>
+              <option value="folder">指定目录</option>
+              <option value="library">整个知识库</option>
+              <option v-if="job === 'chat' || includeTasks" value="none">不带笔记</option>
+            </select>
+          </div>
+          <AiSources
+            v-if="scope === 'picked'"
+            v-model="picked"
+            ref="picker"
+            :entries="entries"
+            @done="!picked.length && (scope = 'library')"
+          />
+          <DirectoryTreeSelect
+            v-if="scope === 'folder'"
+            v-model:value="dir"
+            :folders="folders"
+            label="AI 检索目录"
+            root-label="选择一个目录"
+          />
+          <p v-if="dirty && scope !== 'selection' && scope !== 'none'" class="ai-tip">
+            检索使用已保存原文。要处理草稿，请选择文字。
+          </p>
+          <textarea
+            ref="inputBox"
+            v-model="question"
+            required
+            maxlength="4000"
+            rows="3"
+            aria-label="向 AI 提问"
+            placeholder="输入问题，@ 指定笔记"
+            @keydown="mention"
+            @keydown.ctrl.enter.prevent="!$event.isComposing && question.trim() && check()"
+            @keydown.meta.enter.prevent="!$event.isComposing && question.trim() && check()"
+          />
+          <div class="ai-line ai-flags">
+            <label class="ai-check"><input type="checkbox" v-model="includeTasks" />To Doo</label>
+            <label class="ai-check" v-if="config?.preferences.memory"
+              ><input type="checkbox" v-model="includeMemory" />记忆</label
+            >
+            <label class="ai-check" v-if="conversation && scope !== 'selection'"
+              ><input type="checkbox" v-model="includeHistory" />带上文</label
+            >
+            <label class="ai-check"
+              ><input type="checkbox" v-model="temporary" :disabled="!!conversation" />临时</label
+            >
+          </div>
+        </template>
+        <template v-else>
+          <div class="ai-line">
+            <strong>使用同一份资料对照</strong
+            ><button class="ai-link" type="button" @click="compare = ''">取消</button>
+          </div>
+          <small>不携带旧回答与记忆。超过 15 分钟请重新提问。</small>
+        </template>
+        <div class="ai-line ai-send">
+          <select aria-label="回答模型" v-model="model">
+            <option v-for="m in available" :key="m.value" :value="m.value">{{ m.label }}</option>
+          </select>
+          <AButton
+            type="primary"
+            html-type="submit"
+            :loading="pending"
+            :disabled="
+              !nextModel || (!compare && (!question.trim() || (scope === 'folder' && !dir)))
+            "
+            >预览发送内容</AButton
+          >
+        </div>
+      </form>
+    </footer>
+  </aside>
+</template>

@@ -81,7 +81,11 @@ function endpoint(s: GraphModelSettings) {
     fail('invalid_settings');
   return { u, local };
 }
-export function createGraphModel(config: AppConfig, db: Database.Database): GraphModelPort {
+export type GraphBinding = () => undefined | {mode:'off'|'shield'} | {
+  mode:'bound'; revision:string; baseUrl:string; name:string; keySet:boolean;
+  invoke(system:string,user:string,schema:unknown,signal?:AbortSignal):Promise<{text:string}>;
+};
+export function createGraphModel(config: AppConfig, db: Database.Database, binding?:GraphBinding): GraphModelPort {
   db.exec(
     'CREATE TABLE IF NOT EXISTS graph_model_config (id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL, secret TEXT NOT NULL)',
   );
@@ -116,11 +120,19 @@ export function createGraphModel(config: AppConfig, db: Database.Database): Grap
       | { settings: string; secret: string }
       | undefined;
   }
-  function settings() {
+  function settings():GraphModelSettings {
     const r = row();
-    return r
+    const saved = r
       ? ({ ...JSON.parse(r.settings), apiKeyConfigured: !!r.secret } as GraphModelSettings)
       : { ...defaults };
+    const shared=binding?.();
+    if (shared?.mode==='bound') return {...defaults,version:saved.version,managed:true,
+      provider:'ollama',model:shared.name,baseUrl:shared.baseUrl,apiKeyConfigured:shared.keySet};
+    // The standalone graph does not carry per-note provenance when mixing evidence.
+    if(shared?.mode==='off' || (shared?.mode==='shield' && saved.provider!=='none' &&
+      !(saved.provider==='ollama' && endpoint(saved).local && !/(:|-|\/)cloud($|[-:/])/i.test(saved.model))))
+      return {...defaults,version:saved.version,managed:true};
+    return saved;
   }
   let active = 0;
   async function invoke(
@@ -145,6 +157,12 @@ export function createGraphModel(config: AppConfig, db: Database.Database): Grap
     let fullyRead = false;
     let cancelResponse: (() => Promise<unknown>) | undefined;
     try {
+      const shared=binding?.();
+      if(shared?.mode==='bound'){
+        const result=await shared.invoke(system,user,z.toJSONSchema(schema),ctl.signal);
+        try{return schema.parse(JSON.parse(result.text))}
+        catch{return fail('invalid_response')}
+      }
       const secret = row()?.secret;
       const token = secret ? decrypt(secret) : '';
       const path = s.provider === 'ollama' ? '/api/chat' : '/chat/completions';
@@ -246,6 +264,7 @@ export function createGraphModel(config: AppConfig, db: Database.Database): Grap
     update(input: GraphModelUpdate) {
       return db.transaction(() => {
         const old = settings();
+        if(old.managed)fail('conflict');
         if (input.expectedVersion !== old.version) fail('conflict');
         if (
           !['none', 'ollama', 'openai-compatible'].includes(input.provider) ||
@@ -348,6 +367,8 @@ export function createGraphModel(config: AppConfig, db: Database.Database): Grap
     fingerprint() {
       const r = row();
       const s = settings();
+      const shared=binding?.();
+      if(shared?.mode==='bound')return createHash('sha256').update('ai-graph:'+shared.revision+':'+shared.name).digest('hex');
       // Scheduling and CAS bookkeeping do not change source-derived results.
       const extractionConfig = {
         provider: s.provider,

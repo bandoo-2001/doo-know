@@ -34,6 +34,7 @@ const actions = [
   ['monthly', '本月月报', 'calendar'],
   ['template', '从模板新建', 'file'],
   ['task', '新建任务', 'task'],
+  ['ai', 'AI 知识助手', 'sparkles'],
   ['tasks', '打开 To Doo', 'task'],
   ['calendar', '日程日历', 'calendar'],
   ['linked', '本篇关联任务', 'link'],

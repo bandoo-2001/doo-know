@@ -1,0 +1,583 @@
+.workspace.ai-visible {
+  --ai-width: clamp(360px, 30vw, 490px);
+}
+.workspace.ai-visible .workspace-menu-host > .workspace-tabbar {
+  display: none;
+}
+.knowledge-ai {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 55;
+  width: var(--ai-width);
+  min-height: 0;
+  max-width: 100%;
+  background: var(--panel);
+  color: var(--text);
+  border-left: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.6;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+}
+@media (min-width: 1120px) {
+  .workspace.workspace-notes-layout.ai-visible > .main-content {
+    margin-right: var(--ai-width);
+  }
+}
+@media (max-width: 1119px) {
+  .knowledge-ai {
+    box-shadow: -8px 0 30px color-mix(in srgb, var(--text) 10%, transparent);
+    width: min(440px, 100vw);
+    z-index: 650;
+  }
+}
+@media (max-width: 720px) {
+  .knowledge-ai {
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+  }
+}
+.knowledge-ai * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.knowledge-ai button,
+.knowledge-ai summary,
+.knowledge-ai .ai-check input,
+.knowledge-ai select {
+  cursor: pointer;
+}
+.knowledge-ai button:disabled {
+  cursor: default;
+  opacity: 0.58;
+}
+.knowledge-ai .ai-scroll {
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 18px 26px;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+.knowledge-ai :is(h2, h3, p) {
+  color: inherit;
+  margin: 0;
+  letter-spacing: normal;
+}
+.knowledge-ai .ai-bar,
+.knowledge-ai .ai-line,
+.knowledge-ai .ai-actions,
+.knowledge-ai .ai-check,
+.knowledge-ai .ai-id,
+.knowledge-ai .ai-bar h2 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.knowledge-ai .ai-bar {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  gap: 3px;
+}
+.knowledge-ai .ai-bar h2 {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 600;
+  padding-left: 5px;
+}
+.knowledge-ai .ai-bar h2 svg,
+.knowledge-ai .ai-id svg,
+.knowledge-ai .ai-welcome > svg {
+  color: var(--blue);
+}
+.knowledge-ai .ai-bar .icon-button {
+  width: 32px;
+  height: 32px;
+  min-width: 28px;
+}
+.knowledge-ai .ai-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.knowledge-ai .ai-box,
+.knowledge-ai .ai-drafts,
+.knowledge-ai .ai-compose form {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.knowledge-ai .ai-welcome {
+  padding: 36px 8px 0;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.knowledge-ai .ai-welcome h3 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.knowledge-ai .ai-welcome p {
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.knowledge-ai .ai-preset {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface);
+  color: var(--text);
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 0;
+  font: inherit;
+}
+.knowledge-ai .ai-preset:hover,
+.knowledge-ai .ai-ref {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.knowledge-ai .ai-ref {
+  font: inherit;
+  font-size: 12px;
+  border: 0;
+  display: inline-block;
+  padding: 0 5px;
+  vertical-align: 1px;
+  border-radius: 5px;
+}
+.knowledge-ai .ai-question {
+  margin: 0 0 16px auto;
+  padding: 11px 14px;
+  border-radius: 13px 13px 3px 13px;
+  max-width: 93%;
+  width: fit-content;
+  background: var(--blue-soft);
+  white-space: pre-wrap;
+}
+.knowledge-ai .ai-turn + .ai-turn {
+  margin-top: 30px;
+}
+.knowledge-ai .ai-answer {
+  white-space: pre-wrap;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+  margin: 10px 0;
+}
+.knowledge-ai .ai-answer del {
+  background: color-mix(in srgb, var(--ui-danger-text) 16%, var(--panel));
+}
+.knowledge-ai .ai-answer ins {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.knowledge-ai .ai-sources,
+.knowledge-ai small,
+.knowledge-ai .ai-meta,
+.knowledge-ai .ai-line > span,
+.knowledge-ai .ai-source summary {
+  color: var(--muted);
+  font-size: 12px;
+  display: block;
+}
+.knowledge-ai .ai-source summary {
+  display: list-item;
+}
+.knowledge-ai .ai-id {
+  font-size: 13px;
+  font-weight: 600;
+}
+.knowledge-ai .ai-actions {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.knowledge-ai .ai-actions button,
+.knowledge-ai .ai-link {
+  font: inherit;
+  font-size: 13px;
+  color: var(--blue);
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.knowledge-ai .ai-link:hover,
+.knowledge-ai .ai-actions button:hover {
+  text-decoration: underline;
+}
+.knowledge-ai .ai-thread,
+.knowledge-ai .ai-source {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.knowledge-ai .ai-source strong {
+  font-size: 13px;
+}
+.knowledge-ai .ai-source.omitted {
+  color: var(--muted);
+}
+.knowledge-ai .ai-source small,
+.knowledge-ai .ai-source details {
+  margin: 4px 0 0 22px;
+}
+.knowledge-ai .ai-compose {
+  border-top: 1px solid var(--border);
+  padding: 14px 16px max(16px, env(safe-area-inset-bottom));
+  max-height: 54%;
+  overflow: auto;
+  background: var(--surface);
+  flex: none;
+}
+.knowledge-ai .ai-box {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--surface);
+  border-radius: 10px;
+}
+.knowledge-ai .ai-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.knowledge-ai :is(select, input[type='text'], input[type='date'], textarea) {
+  display: block;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 8px);
+  width: 100%;
+  min-width: 0;
+}
+.knowledge-ai textarea {
+  resize: vertical;
+  min-height: 62px;
+  max-height: 220px;
+  font-size: 14px;
+}
+.knowledge-ai :is(select, input, textarea):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.knowledge-ai .ai-flags {
+  gap: 8px 13px;
+  justify-content: flex-start;
+}
+.knowledge-ai .ai-check {
+  gap: 5px;
+  font-size: 13px;
+}
+.knowledge-ai .ai-check input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--blue);
+}
+.knowledge-ai .ai-drafts input[type='date'] {
+  max-width: 65%;
+  margin: 4px 0 0 20px;
+}
+.knowledge-ai .ai-drafts {
+  margin: 12px 0;
+}
+.knowledge-ai .ai-tip,
+.knowledge-ai .ai-error {
+  font-size: 13px;
+  margin: 6px 0;
+  color: var(--muted);
+}
+.knowledge-ai .ai-error {
+  color: var(--ui-danger-text);
+}
+.knowledge-ai .ai-alert {
+  padding: 8px 16px;
+  max-height: 20%;
+  overflow: auto;
+}
+.knowledge-ai .ai-send select {
+  flex: 1 1 110px;
+}
+.knowledge-ai .ai-send .ant-btn {
+  min-height: 36px;
+}
+@media (pointer: coarse) {
+  .knowledge-ai .ai-bar .icon-button {
+    width: 37px;
+    height: 40px;
+  }
+  .knowledge-ai :is(select, input[type='text'], input[type='date'], textarea) {
+    font-size: 16px;
+  }
+  .knowledge-ai .ai-actions button,
+  .knowledge-ai .ai-link,
+  .knowledge-ai .ai-check {
+    min-height: 34px;
+  }
+}
+.knowledge-ai .ai-scroll {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--blue-soft) 50%, var(--panel)),
+    var(--panel) 200px
+  );
+}
+.knowledge-ai .ai-symbol {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border-radius: 19px;
+  background: linear-gradient(140deg, var(--blue), color-mix(in srgb, var(--blue), #8a7cec 65%));
+  color: var(--on-accent, #fff);
+  box-shadow: 0 8px 18px -5px color-mix(in srgb, var(--blue) 44%, transparent);
+}
+.knowledge-ai .ai-preset {
+  text-align: left;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 12px;
+  max-width: 430px;
+}
+.knowledge-ai .ai-preset:hover {
+  border-color: color-mix(in srgb, var(--blue) 42%, var(--border));
+}
+.knowledge-ai .ai-preset-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-radius: 10px;
+}
+.knowledge-ai .ai-preset-icon:is([data-job='weekly'], [data-job='organize']) {
+  color: light-dark(#24785f, #90dbc5);
+  background: color-mix(in srgb, #31b288 11%, var(--panel));
+}
+.knowledge-ai .ai-preset-icon:is([data-job='blog'], [data-job='review']) {
+  color: light-dark(#785bc7, #c7b1ff);
+  background: color-mix(in srgb, #966af6 12%, var(--panel));
+}
+.knowledge-ai .ai-preset-text {
+  flex: 1;
+  font-weight: 550;
+}
+.knowledge-ai .ai-preset-text small {
+  font-weight: 400;
+  margin-top: 2px;
+  line-height: 1.5;
+}
+.knowledge-ai .ai-preset > svg {
+  color: var(--muted);
+  flex: none;
+}
+.knowledge-ai .ai-thread {
+  background: var(--panel);
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 15px;
+}
+.knowledge-ai .ai-thread strong {
+  display: block;
+  font-weight: 550;
+  margin-bottom: 7px;
+}
+.knowledge-ai .ai-check {
+  cursor: pointer;
+}
+.knowledge-ai .ai-compose {
+  background: var(--panel);
+}
+.knowledge-ai .ai-compose form {
+  border: 1px solid var(--border);
+  padding: 11px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 4px 18px -7px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+.knowledge-ai .ai-compose form:focus-within {
+  border-color: color-mix(in srgb, var(--blue) 62%, var(--border));
+}
+.knowledge-ai .ai-compose textarea {
+  border: 0;
+  outline: none;
+  padding: 5px;
+  line-height: 1.6;
+}
+.knowledge-ai .ai-compose .ai-grid select {
+  background: var(--surface);
+  border-color: transparent;
+  min-height: 33px;
+  padding: 5px 7px;
+}
+.knowledge-ai .ai-send {
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+.knowledge-ai .ai-send select {
+  border: 0;
+  background: var(--surface);
+  border-radius: 14px;
+  font-size: 13px;
+}
+.knowledge-ai .ai-send .ant-btn {
+  border-radius: 16px;
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.knowledge-ai .ai-scroll > .ai-box {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.knowledge-ai .ai-source {
+  padding: 16px 4px;
+}
+.knowledge-ai .ai-ref-list {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+}
+.knowledge-ai .ai-ref-list button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12px;
+  padding: 9px 10px;
+}
+.knowledge-ai .ai-ref-list button:hover {
+  background: var(--blue-soft);
+  border-color: var(--border);
+}
+.knowledge-ai .ai-ref-list svg {
+  color: var(--blue);
+  flex: none;
+}
+.knowledge-ai .ai-ref-list span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.knowledge-ai .ai-markdown {
+  white-space: normal;
+}
+.knowledge-ai .ai-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 600;
+  font-size: 1.08em;
+  margin: 1em 0 0.35em;
+}
+.knowledge-ai .ai-markdown :is(p, ol, ul, pre, blockquote) {
+  margin: 0.55em 0;
+}
+.knowledge-ai .ai-markdown :is(ol, ul) {
+  padding-left: 1.4em;
+}
+.knowledge-ai .ai-markdown pre,
+.knowledge-ai .ai-markdown code {
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 2px 5px;
+  font-size: 0.94em;
+}
+.knowledge-ai .ai-markdown pre {
+  padding: 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.knowledge-ai .ai-markdown pre code {
+  padding: 0;
+}
+.knowledge-ai .ai-markdown blockquote {
+  border-left: 3px solid var(--blue);
+  padding-left: 12px;
+  color: var(--muted);
+}
+.knowledge-ai .ai-markdown table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.knowledge-ai .ai-markdown :is(th, td) {
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  min-width: 64px;
+}
+.knowledge-ai .ai-markdown th {
+  background: var(--surface);
+}
+.knowledge-ai .ai-markdown .ai-ref {
+  border-radius: 9px;
+  padding: 0 7px;
+  margin-inline: 2px;
+  font-weight: 550;
+}
+.knowledge-ai .ai-markdown .ai-ref:hover {
+  background: var(--blue);
+  color: var(--on-accent, #fff);
+}
+@media (min-width: 721px) {
+  .knowledge-ai.ai-expanded {
+    width: min(900px, 90vw);
+    z-index: 652;
+    box-shadow:
+      0 0 0 100vmax #1320393b,
+      -6px 0 34px #18274a1a;
+  }
+  .knowledge-ai.ai-expanded .ai-scroll,
+  .knowledge-ai.ai-expanded .ai-compose {
+    padding-inline: clamp(28px, 6vw, 90px);
+  }
+  .knowledge-ai.ai-expanded .ai-answer {
+    font-size: 16px;
+  }
+  .knowledge-ai.ai-expanded .ai-welcome {
+    padding-top: 24px;
+  }
+}
+@media (max-width: 720px) {
+  .knowledge-ai .ai-bar .ai-widen {
+    display: none;
+  }
+}
+@media (max-height: 760px) {
+  .knowledge-ai .ai-welcome {
+    padding-top: 5px;
+    gap: 8px;
+  }
+  .knowledge-ai .ai-preset {
+    padding: 9px 10px;
+  }
+  .knowledge-ai .ai-compose {
+    padding-top: 9px;
+    padding-bottom: max(9px, env(safe-area-inset-bottom));
+  }
+  .knowledge-ai .ai-compose textarea {
+    height: 58px;
+    min-height: 48px;
+  }
+}

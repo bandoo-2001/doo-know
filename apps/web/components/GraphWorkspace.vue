@@ -1032,9 +1032,10 @@ onBeforeUnmount(() => {
           v-else-if="panel === 'model' && draft"
           layout="vertical"
           :required-mark="false"
-          :disabled="state.busy"
+          :disabled="state.busy || !!state.settings?.managed"
           class="graph-form"
         >
+          <p v-if="state.settings?.managed">当前模型由「设置 → AI 设置」管理。启用私人目录时，独立配置的远程图谱会暂停外发。</p>
           <AFormItem name="provider" label="提供方"
             ><ASelect
               v-model:value="modelDraft.provider"

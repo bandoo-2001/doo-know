@@ -31,7 +31,7 @@ for (const entry of ['sidebar', 'page'] as const) {
       );
       await container.getByRole('button', { name: '返回笔记', exact: true }).click();
       await expect(page.locator('.settings-workspace')).toHaveCount(0);
-      await expect(page).toHaveURL('http://127.0.0.1:4179/');
+      await expect(page).toHaveURL('/');
       await expect(page.locator('.workspace-empty')).toBeVisible();
       await showSidebar(page);
       await expect(

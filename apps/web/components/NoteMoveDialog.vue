@@ -12,6 +12,7 @@ const props = defineProps<{
   noteId?: string;
   relativePath?: string;
   modifiedAt?: string;
+  suggestedFolder?: string;
   folders: { label: string; value: string }[];
 }>();
 const emit = defineEmits<{ 'update:show': [value: boolean]; moved: [result: MoveNoteResult] }>();
@@ -28,7 +29,7 @@ watch(
   (shown) => {
     if (!shown) return;
     const path = props.relativePath || '';
-    folder.value = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    folder.value = props.suggestedFolder ?? (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
     name.value = path.split('/').at(-1) || '';
     error.value = '';
     referenceReview.value = false;

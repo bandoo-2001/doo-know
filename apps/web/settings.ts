@@ -30,6 +30,12 @@ export const settingsSections: {
     description: '查看当前可用的搜索能力及索引状态。',
   },
   {
+    key: 'ai',
+    label: 'AI 设置',
+    icon: 'sparkles',
+    description: '连接模型，指定不同用途的默认模型，管理私人目录、记忆与用量。',
+  },
+  {
     key: 'backup',
     label: '备份与恢复',
     icon: 'shield',

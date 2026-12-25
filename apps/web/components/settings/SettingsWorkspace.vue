@@ -9,6 +9,7 @@ const EditorSettings = asyncPanel(() => import('./EditorSettings.vue'));
 const LibrarySettings = asyncPanel(() => import('./LibrarySettings.vue'));
 const GitSettings = asyncPanel(() => import('./GitSettings.vue'));
 const SearchSettings = asyncPanel(() => import('./SearchSettings.vue'));
+const AiSettings = asyncPanel(() => import('./AiSettings.vue'));
 const BackupSettings = asyncPanel(() => import('./BackupSettings.vue'));
 const MCPSettings = asyncPanel(() => import('./MCPSettings.vue'));
 const AccountSettings = asyncPanel(() => import('./AccountSettings.vue'));
@@ -74,6 +75,7 @@ const heading = computed(
       @changed="emit('changed')"
     />
     <SearchSettings v-else-if="section === 'search'" @open-status="emit('settings', 'status')" />
+    <AiSettings v-else-if="section === 'ai'" />
     <BackupSettings v-else-if="section === 'backup'" @open-note="emit('open-note', $event)" />
     <MCPSettings v-else-if="section === 'mcp'" />
     <AccountSettings

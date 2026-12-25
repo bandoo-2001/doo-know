@@ -50,6 +50,7 @@ export type WorkspaceRoute = {
     | 'git'
     | 'account'
     | 'search'
+    | 'ai'
     | 'mcp'
     | 'status'
     | 'backup'
@@ -125,6 +126,7 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
       'git',
       'account',
       'search',
+      'ai',
       'plugins',
       'mcp',
       'status',

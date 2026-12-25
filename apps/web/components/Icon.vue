@@ -1,6 +1,9 @@
 <script setup lang="ts">
 defineProps<{ name: string; size?: number }>();
 const paths: Record<string, string> = {
+  expand: 'M4 10V4h6m4 0h6v6M4 14v6h6m4 0h6v-6',
+  sparkles: 'M10 3c1 6 2.5 7.5 8 9-5.5 1.5-7 3-8 9-1-6-2.5-7.5-8-9 5.5-1.5 7-3 8-9ZM19 2v6m-3-3h6m-2 11v4m-2-2h4',
+  write: 'M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8M10 14l1-4 8-8 3 3-8 8z',
   calendar: 'M8 3v4M16 3v4M4 10h16M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1',
   matrix: 'M4 4h16v16H4ZM12 4v16M4 12h16',
   focus: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',

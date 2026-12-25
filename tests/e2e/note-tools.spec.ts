@@ -8,7 +8,7 @@ test('templates and command center open the same period without replacing its Ma
   page,
 }, info) => {
   await page.goto('/');
-  await expect(page.locator('.tree-heading')).toBeAttached();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const palette = page.getByRole('combobox', { name: '统一搜索', exact: true });
   await page.keyboard.press('Control+k');
   await palette.fill('本周周记');
@@ -103,7 +103,7 @@ test('daily automation is opt-in, session scoped and does not duplicate a note',
   page,
 }) => {
   await page.goto('/');
-  await expect(page.locator('.tree-heading')).toBeAttached();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const palette = page.getByRole('combobox', { name: '统一搜索', exact: true });
   await page.keyboard.press('Control+k');
   await palette.fill('今日日记');
@@ -122,7 +122,7 @@ test('daily automation is opt-in, session scoped and does not duplicate a note',
     .poll(async () => JSON.stringify(await (await page.request.get('/api/tree')).json()))
     .toContain(name + '.md');
   await page.reload();
-  await expect(page.locator('.tree-heading')).toBeAttached();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   await page.keyboard.press('Control+k');
   await palette.fill('今日日记');
   await palette.press('Enter');
@@ -156,7 +156,7 @@ test('copy a custom note as a template with opt-in To Doo snapshot', async ({ pa
   });
   const { id } = await doc.json();
   await page.goto('/');
-  await expect(page.locator('.tree-heading')).toBeAttached();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   await page.keyboard.press('Control+k');
   const search = page.getByRole('combobox', { name: '统一搜索', exact: true });
   await search.fill('从模板新建');
@@ -164,6 +164,8 @@ test('copy a custom note as a template with opt-in To Doo snapshot', async ({ pa
   await page.getByLabel('笔记模板', { exact: true }).selectOption('custom');
   await page.getByLabel('模板日期').fill('2030-03-03');
   await page.locator('.template-options .ant-select').click();
+  // Other workflows can add enough notes for the virtual list to unmount this option.
+  await page.locator('.template-options .ant-select input').fill('自定义模板.md');
   await page
     .locator('.ant-select-item-option')
     .filter({ hasText: '自定义模板.md' })
@@ -210,7 +212,7 @@ test('quick center limits searches by scope and rejects late results', async ({ 
     await route.fulfill({ json: { results: [] } });
   });
   await page.goto('/');
-  await expect(page.locator('.tree-heading')).toBeAttached();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   await page.keyboard.press('Control+k');
   const search = page.getByRole('combobox', { name: '统一搜索', exact: true });
   const scope = page.getByRole('group', { name: '搜索范围' });

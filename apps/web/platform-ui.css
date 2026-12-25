@@ -186,9 +186,22 @@ h1, h2, h3 { color: var(--text); }
 }
 .workspace.workspace-notes-layout > .sidebar-resizer { top: 0; }
 .workspace-notes-layout .workspace-menu-identity .account-row { color: var(--text); }
-.notes-directory-entry { flex: 0 0 auto; padding: 6px 14px; border-bottom: 1px solid var(--border); }
-.notes-directory-entry .icon-button { display: flex; align-items: center; gap: 6px; width: auto; min-height: 32px; color: var(--muted); }
-.workspace-notes-layout .workspace-empty { flex: 1; min-height: 0; }
+.notes-directory-entry {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.notes-directory-entry .icon-button { display: flex; align-items: center; gap: 6px; width: auto; min-height: 42px; color: var(--muted); }
+.workspace-notes-layout .workspace-empty {
+  container: notebook / inline-size;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overscroll-behavior: contain;
+}
 
 .workspace-notes-layout .workspace-menu-identity .avatar { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: var(--border); color: var(--text); font-weight: 500; }
 

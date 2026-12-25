@@ -31,7 +31,7 @@ export async function api<T = any>(
   url: string,
   method = 'GET',
   body?: unknown,
-  options: { notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string } = {},
+  options: { notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
@@ -55,6 +55,7 @@ export async function api<T = any>(
     signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     ...(body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}),
   });
+  if (r.ok && r.body && options.readStream) return options.readStream(r.body);
   const data = await r.json().catch(() => {
     throw new ApiError(0, { error: '响应未完成，请重试；保存操作请先核对结果' });
   });

@@ -785,3 +785,17 @@ html[data-theme='dark'] {
   color: var(--text);
   border-radius: 8px;
 }
+
+.notebook-home-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--blue);
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 5px;
+}
+.notebook-home-button:hover { color: var(--todo-accent-active); }

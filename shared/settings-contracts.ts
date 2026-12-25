@@ -3,6 +3,7 @@ export type SettingsSection =
   | 'library'
   | 'git'
   | 'search'
+  | 'ai'
   | 'status'
   | 'backup'
   | 'mcp'

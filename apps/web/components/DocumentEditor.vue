@@ -1082,6 +1082,11 @@ function statistics(): DocumentStatistics {
   };
 }
 defineExpose({
+  selectedText: () => {
+    if (!editor) return '';
+    const { from, to } = editor.state.selection;
+    return visibleDocumentText(editor.state.doc, from, to);
+  },
   sourceRange: (id: string) => projection.sourceRange(id),
   searchText,
   selectTextMatch,

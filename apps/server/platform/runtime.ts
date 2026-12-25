@@ -18,13 +18,13 @@ import { createToDooInterop } from '../../../packages/core/to-doo/interop.js';
 import { createToDooNotifications } from '../../../packages/core/to-doo/notifications.js';
 import { getToDooInstallationId } from '../to-doo/installation.js';
 import { createGraphService } from '../../../packages/core/graph/service.js';
-import { createGraphModel } from '../../../packages/core/graph/model.js';
+import { createGraphModel, type GraphBinding } from '../../../packages/core/graph/model.js';
 import { createKnowledgeGraph } from '../../../packages/core/graph/knowledge-service.js';
 import { officeSearchIndex } from '../../../packages/core/office/search.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-async function createRuntime(config: AppConfig, db: AppDatabase) {
+async function createRuntime(config: AppConfig, db: AppDatabase, graphBinding?:GraphBinding) {
   if (config.agentConfigFile)
     config.agent = loadAgentConfig(config.agentConfigFile, config.knowledgeRoot);
   assertRoot(config, db);
@@ -54,7 +54,7 @@ async function createRuntime(config: AppConfig, db: AppDatabase) {
   let graphBundle: { model: ReturnType<typeof createGraphModel>; knowledge: ReturnType<typeof createKnowledgeGraph> } | undefined;
   function fullGraph() {
     if (graphBundle) return graphBundle;
-    const model = createGraphModel(config, db);
+    const model = createGraphModel(config, db, graphBinding);
     const service = createKnowledgeGraph(config, db, notes, model);
     service.start();
     graphBundle = { model, knowledge: service };
@@ -129,7 +129,7 @@ async function createRuntime(config: AppConfig, db: AppDatabase) {
     shares: shareService(db, notes),
   };
 }
-export function platformRuntime(config: HostConfig, db: AppDatabase) {
+export function platformRuntime(config: HostConfig, db: AppDatabase, graphBinding?:GraphBinding) {
   const settings = platformSettings(config, db);
   let runtime: Awaited<ReturnType<typeof createRuntime>> | undefined;
   let activation: Promise<void> | undefined;
@@ -142,7 +142,7 @@ export function platformRuntime(config: HostConfig, db: AppDatabase) {
       try {
         const resolved = settings.configured();
         if (!resolved) return;
-        runtime = await createRuntime(resolved, db);
+        runtime = await createRuntime(resolved, db, graphBinding);
         error = undefined;
       } catch (e) {
         error = (e as any).code || 'RUNTIME_INITIALIZATION_FAILED';

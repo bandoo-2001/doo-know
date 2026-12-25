@@ -16,6 +16,7 @@ export const graphEntityKinds = [
 export type GraphEntityKind = (typeof graphEntityKinds)[number];
 export type GraphProviderKind = 'none' | 'ollama' | 'openai-compatible';
 export type GraphModelSettings = {
+  managed?: boolean;
   version: number;
   provider: GraphProviderKind;
   baseUrl: string;

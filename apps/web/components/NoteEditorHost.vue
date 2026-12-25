@@ -410,6 +410,11 @@ function replaceImage(target: ImageReplacementTarget, src: string) {
   return documentView.value?.replaceImage(target, src) || false;
 }
 defineExpose({ openSearch, replaceMarkdown, insertSourceSnippet, pasteMarkdown, diagramRange:(id:string)=>documentView.value?.sourceRange?.(id),
+  selectedText() {
+    if (props.kind === 'document') return String(documentView.value?.selectedText?.() || '');
+    const { anchor, head } = selection();
+    return session.snapshot().markdown.slice(Math.min(anchor, head), Math.max(anchor, head));
+  },
   flush,
   format,
   execute: format,

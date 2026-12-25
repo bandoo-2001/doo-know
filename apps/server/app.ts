@@ -47,6 +47,8 @@ import { renderMarkdown, localReference } from '../../packages/core/render.js';
 import { diagramArtifactService, DIAGRAM_SOURCE_MIMES } from '../../packages/core/knowledge/diagram-artifacts.js';
 import { backlinkService } from '../../packages/core/knowledge/backlinks.js';
 import { registerGraphRoutes } from './graph/routes.js';
+import { aiModels } from './ai/models.js';
+import { registerAi } from './ai/routes.js';
 import { registerSemanticGraphRoutes } from './graph/semantic-routes.js';
 import { registerAgentRoutes } from './agent/routes.js';
 import { registerWebKnowledgeRoutes } from './knowledge/web-routes.js';
@@ -80,7 +82,8 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
   const db = openDatabase(config.dataRoot, 'server');
   const auth = await createAuth(config, db);
-  const platform = platformRuntime(config, db);
+  const models = aiModels(db, config.secret);
+  const platform = platformRuntime(config, db, models.graph);
   const searchRuntime = searchRuntimeManager(config, db, platform);
   app.addHook('onReady', async () => {
     void searchRuntime.start();
@@ -261,6 +264,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   app.get('/api/collections', async (req) =>
     platform.get().collections.page((req as any).ownerId, req.query as any));
   registerGraphRoutes(app, () => platform.get().graph);
+  const ai = registerAi(app, db, platform.get, models);
   registerSemanticGraphRoutes(app, () => platform.get().knowledgeGraph, () => platform.get().graphModel);
   registerBlogRoutes(app, businessConfig, () => platform.get().blog);
   registerNoteTasks(app, db, () => platform.get().toDoo);
@@ -680,6 +684,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     });
   }
   app.addHook('onClose', async () => {
+    await ai.close();
     await gitRemote.close();
     await searchRuntime.close();
     await features.close();

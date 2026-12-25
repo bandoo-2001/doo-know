@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { startVisiblePoll } from '../visible-poll';
+import type { CapturedText } from '../ai';
+import type { AiCitation, AiOrganization, AiLaunch } from '../../../shared/ai-contracts';
 import { asyncPanel } from '../async-panel';
 import { attachmentAccept } from '../../../shared/media';
 import { restoreHistory } from '../diagrams/history-restore';
@@ -41,6 +43,7 @@ import { copyText } from '../copy-text';
 import Icon from './Icon.vue';
 import LoadingState from './LoadingState.vue';
 import TreeBranch from './TreeBranch.vue';
+import NotebookHome from './NotebookHome.vue';
 import TreeContextMenu, { type TreeAction } from './TreeContextMenu.vue';
 import NoteCollection from './NoteCollection.vue';
 import CollectionWorkspace from './CollectionWorkspace.vue';
@@ -107,6 +110,9 @@ const TransferPanel = asyncPanel(() => import('./settings/TransferPanel.vue'));
 const TrashWorkspace = asyncPanel(() => import('./TrashWorkspace.vue'));
 const GitRemotePanel = asyncPanel(() => import('./GitRemotePanel.vue'));
 const DocumentProperties=defineAsyncComponent(()=>import('./DocumentProperties.vue'));
+const AiPanel=asyncPanel(()=>import('./ai/AiPanel.vue'));
+const aiOpen=ref(false),aiMounted=ref(false);
+const aiLaunch=ref<AiLaunch>();
 const QuickCenter=asyncPanel(()=>import('./QuickCenter.vue'));
 const LinkedTasks=asyncPanel(()=>import('./LinkedTasks.vue'));
 const quickCenter=ref(false),linkedTasks=ref(false);
@@ -676,7 +682,7 @@ const tree = ref<TreeEntry[]>([]),
   draft = ref(''),
   savedContent = ref(''),
   mode = ref<'edit' | 'preview' | 'split'>(editorPreferences.mode),
-  drawer = ref(true),
+  drawer = ref(false),
   busy = ref(false),
   error = ref(''),
   notice = ref('');
@@ -977,6 +983,7 @@ async function browseRoot() {
       noteOpening.value = false;
       note.value = undefined;
       panel.value = 'empty';
+      collection.value = 'notes';
       folder.value = '';
       selected.value = '';
       drawer.value = false;
@@ -1098,6 +1105,7 @@ async function applyRoute(route: WorkspaceRoute, intent = ++navigationIntent) {
     noteOpening.value = false;
     note.value = undefined;
     panel.value = 'empty';
+    collection.value = 'notes';
     folder.value = '';
     selected.value = '';
   }, intent);
@@ -2507,11 +2515,13 @@ async function logout() {
     }, intent),
   );
 }
-async function showMove(expectedId = note.value?.id) {
+const moveSuggestion=ref<string>();
+async function showMove(expectedId = note.value?.id, suggestedFolder?:string) {
   await guard(async () => {
     if (!note.value || note.value.id !== expectedId)
       throw new Error('笔记已切换，请重新打开菜单后再整理。');
     moveTarget.value = { ...note.value };
+    moveSuggestion.value=suggestedFolder;
     moveOpen.value = true;
   });
 }
@@ -3159,6 +3169,80 @@ async function openTaskTarget(task?: Pick<NoteTask,'task'|'list'> & {occurrence?
     navigation.commit({view:'apps',app:'to-doo',appSection:section,...selection});
   });
 }
+async function showAssistant(request?:AiLaunch|Event){
+  if (!notesMode.value) await openNotes();
+  if (!notesMode.value) return;
+  if(request&&'noteIds' in request)aiLaunch.value=request;
+  drawer.value=false;
+  aiMounted.value=true;
+  aiOpen.value=true;
+}
+const aiNote = computed(() => panel.value==='note' && !primaryDiagram.value && noteInfo.value?.editorMode==='full' ? note.value : undefined);
+const aiFolder = computed(() => {
+  const path=aiNote.value?.relativePath;
+  return path ? path.split('/').slice(0,-1).join('/') : panel.value==='folder'?folder.value:'';
+});
+async function captureAiText(): Promise<CapturedText|undefined> {
+  const editor=editorRef.value;
+  if(!editor || !aiNote.value || formatDisabled.value)return;
+  const snapshot=await editor.flush();
+  if(editor!==editorRef.value||snapshot.noteId!==aiNote.value?.id)return;
+  const target=editor.selection(), text=editor.selectedText();
+  if(!text.trim())return;
+  const kind=editorKind.value;
+  const line=snapshot.markdown.slice(0,Math.min(target.anchor,target.head)).split('\n').length;
+  return {text,line,async replace(value:string){
+    if(editor!==editorRef.value||formatDisabled.value||kind!==editorKind.value||!aiNote.value||panel.value!=='note')return false;
+    const current=await editor.flush();
+    if(editor!==editorRef.value||current.noteId!==snapshot.noteId||current.generation!==snapshot.generation||
+       current.revision!==snapshot.revision||current.markdown!==snapshot.markdown||formatDisabled.value)return false;
+    return editor.insertAsset(value,target);
+  }};
+}
+async function openAiCitation(source:AiCitation){
+  const id=source.noteId;
+  if(!id)return;
+  await run(async()=>{
+    const meta=await api<NoteInfo>('/api/notes/'+encodeURIComponent(id)+'/meta');
+    const line=source.line||1;
+    if(aiNote.value?.id===id){
+      navigation.commit({note:id,line},true);
+      await revealLine(line);
+    } else await openNote(id,line);
+    if(note.value?.id===id && (source.kind==='selection'||dirty.value||source.hash&&source.hash!==meta.contentHash))
+      tell('笔记版本或草稿可能与引用不同，行号仅供参考。');
+    if(window.innerWidth<1120)aiOpen.value=false;
+  });
+}
+async function organizeAiNote(source:AiCitation,proposal:AiOrganization){
+  if(window.innerWidth<1120)aiOpen.value=false;
+  await run(async()=>{
+    const editor=editorRef.value;
+    if(!editor||!source.noteId||aiNote.value?.id!==source.noteId||formatDisabled.value)
+      throw Error('请先定位到建议对应的笔记，切换到编辑模式。');
+    const snapshot=await editor.flush();
+    const [{sha256Hex},{readDocumentProperties,updateDocumentProperties}]=await Promise.all([
+      import('../../../shared/sha256'),import('../../../shared/frontmatter')
+    ]);
+    if(await sha256Hex(snapshot.markdown)!==source.hash)throw Error('原文或草稿已更新，请重新生成整理建议。');
+    const tags=readDocumentProperties(snapshot.markdown).properties.find(v=>v.key==='tags')?.value;
+    if(tags!=null&&typeof tags!=='string'&&(!Array.isArray(tags)||tags.some(x=>typeof x!=='string')))
+      throw Error('原有标签格式特殊，请在笔记属性中手动编辑。');
+    const merged=[...new Set([...(Array.isArray(tags)?tags:tags?[tags]:[]),...proposal.tags])];
+    const update=updateDocumentProperties(snapshot.markdown,{title:proposal.title,...(proposal.tags.length?{tags:merged}:{})});
+    if(!update.ok)throw Error(update.message);
+    if(editor!==editorRef.value||editor.session.snapshot().revision!==snapshot.revision||formatDisabled.value||
+      !editor.replaceMarkdown(update.markdown,snapshot.markdown))throw Error('笔记或编辑状态已变化，请重新核对。');
+    tell('标题和标签已应用到草稿，请核对后手动保存。');
+  });
+}
+async function reviewAiMove(source:AiCitation,path:string){
+  if(window.innerWidth<1120)aiOpen.value=false;
+  if(!source.noteId||aiNote.value?.id!==source.noteId){tell('请先定位到需要移动的笔记。');return}
+  const target=folders.value.find(f=>f.value===path);
+  if(!target)tell('建议的目录尚不存在，请手动选择已有目录。');
+  await showMove(source.noteId,target?.value);
+}
 async function quickCommand(id:string){
   quickCenter.value=false;
   await nextTick();
@@ -3166,6 +3250,7 @@ async function quickCommand(id:string){
   else if(id==='daily'||id==='weekly'||id==='monthly')openTemplate(id);
   else if(id==='template')openTemplate('meeting');
   else if(id==='tasks'||id==='calendar')await openTaskTarget(undefined,id);
+  else if(id==='ai')await showAssistant();
   else if(id==='linked')await showLinkedTasks();
   else if(id==='home')await browseRoot();
   else if(id==='settings')await settings();
@@ -3329,7 +3414,7 @@ async function closeNotebookDrawer() {
 </script>
 <template>
   <div
-    :class="['workspace', { 'workspace-platform-shell': activeAppMenu?.id !== 'to-doo', 'workspace-notes-layout': notesMode, 'sidebar-collapsed': panel === 'apps' || (sidebarCollapsed && panel === 'note'), 'app-navigation-embedded': appOwnsNavigation }]"
+    :class="['workspace', { 'ai-visible':aiOpen&&notesMode, 'workspace-platform-shell': activeAppMenu?.id !== 'to-doo', 'workspace-notes-layout': notesMode, 'sidebar-collapsed': panel === 'apps' || (sidebarCollapsed && panel === 'note'), 'app-navigation-embedded': appOwnsNavigation }]"
     :style="{ '--sidebar-width': sidebarWidth + 'px', '--outline-width': outlineWidth + 'px' }"
   >
     <WorkspaceHeader
@@ -3346,8 +3431,14 @@ async function closeNotebookDrawer() {
     </Transition>
     <aside v-if="!appOwnsNavigation" id="notebook-navigation" ref="sidebarRef" :class="['sidebar', { open: drawer }]" :inert="compactSidebar && !drawer" aria-label="笔记导航" @keydown.esc="sidebarEscape">
       <div class="brand">
-        <Icon :name="activeAppMenu?.icon || 'book'" :size="31" /><strong>{{ activeAppMenu?.label || 'DooKnow' }}</strong
-        ><button class="mobile-only icon-button" aria-label="关闭侧栏" @click="closeNotebookDrawer">
+        <button v-if="notesMode" class="notebook-home-button" type="button" title="返回知识库首页"
+          aria-label="返回知识库首页" @click="browseRoot">
+          <Icon name="book" :size="23" /><strong>DooKnow</strong>
+        </button>
+        <template v-else>
+          <Icon :name="activeAppMenu?.icon || 'book'" :size="31" /><strong>{{ activeAppMenu?.label || 'DooKnow' }}</strong>
+        </template>
+        <button class="mobile-only icon-button" aria-label="关闭侧栏" @click="closeNotebookDrawer">
           <Icon name="close" />
         </button>
       </div>
@@ -3433,6 +3524,7 @@ async function closeNotebookDrawer() {
         </div>
         <div class="tree-heading">
           <button type="button" class="icon-button" aria-label="统一搜索与快捷操作" title="统一搜索与快捷操作 (Ctrl / ⌘ K)" :disabled="!treeLoaded" @click="showQuickCenter"><Icon name="search" :size="16"/></button>
+          <button v-if="!query" type="button" class="icon-button" aria-label="打开知识助手" title="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="16"/></button>
           <span>{{
             query
               ? '搜索结果'
@@ -3624,6 +3716,10 @@ async function closeNotebookDrawer() {
       />
     </SettingsOverlay>
     <DocumentProperties v-if="propertiesOpen" :markdown="propertiesSource" :read-only="formatDisabled" @apply="applyProperties" @close="propertiesOpen=false" />
+    <AiPanel v-if="aiMounted" v-show="aiOpen&&notesMode" :visible="aiOpen&&notesMode" :entries="flat" :launch="aiLaunch"
+      :note-id="aiNote?.id" :folder="aiFolder" :folders="folders" :dirty="dirty" :capture="captureAiText"
+      @close="aiOpen=false" @settings="settings('ai')" @cite="openAiCitation" @refresh="run(refresh)"
+      @organize="organizeAiNote" @move="reviewAiMove" />
     <QuickCenter v-if="quickCenter" :entries="flat" :has-note="panel==='note'&&!!note&&!primaryDiagram"
       @close="quickCenter=false" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
     <LinkedTasks v-if="linkedTasks&&note" :key="note.id" :note-id="note.id" :checks="uncheckedLines" :pinned="tasksPinned" @pin="toggleTaskPin"
@@ -3643,6 +3739,7 @@ async function closeNotebookDrawer() {
 
       <div v-if="notesMode && compactSidebar && !(note && panel === 'note')" class="notes-directory-entry">
         <button id="workspace-note-sidebar-toggle" type="button" class="icon-button" aria-label="打开侧栏" aria-controls="notebook-navigation" :aria-expanded="drawer" @click="openNotebookDrawer"><Icon name="sidebar" :size="18" /><span>目录</span></button>
+        <button type="button" class="icon-button" aria-label="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="18"/><span>AI</span></button>
       </div>
       <div v-if="noteOpening || (!treeLoaded && treeRefreshing)" class="workspace-load-progress">
         <LoadingState variant="inline" :label="noteOpening ? '正在打开笔记…' : '正在读取目录…'" />
@@ -3761,6 +3858,7 @@ async function closeNotebookDrawer() {
               <AButton v-if="pendingDelete && !deleteOpen" @click="run(checkDelete)"
                 >核对删除结果</AButton
               >
+              <button class="icon-button" type="button" aria-label="AI 知识助手" title="AI 知识助手" :aria-expanded="aiOpen" @mousedown.prevent @click="aiOpen?aiOpen=false:showAssistant()"><Icon name="sparkles" :size="18"/></button>
               <AButton
                 class="favorite-button"
                 :class="{ 'is-favorite': currentFavorite }"
@@ -4029,23 +4127,23 @@ async function closeNotebookDrawer() {
           <p>请检查连接后重新尝试。</p>
           <AButton type="primary" @click="run(refresh)">重试连接</AButton>
         </div>
-        <div v-else class="utility-empty">
-          <Icon name="book" :size="36" />
-          <h1>选择一篇笔记</h1>
-          <p>从左侧目录打开笔记，或新建笔记开始记录。</p>
-          <div class="workspace-empty-actions">
-            <AButton
-              type="primary"
-              :loading="quickBusy"
-              :disabled="quickBusy"
-              aria-label="快速记录"
-              @click="quickNote"
-              >快速记录</AButton
-            >
-            <AButton :disabled="!!libraryUpload" @click="pickLibraryFiles('files')">上传文件</AButton>
-            <AButton type="text" @click="openImport">导入 Markdown</AButton>
-          </div>
-        </div>
+        <NotebookHome
+          v-else
+          @ask="showAssistant"
+          :roots="tree"
+          :entries="flat"
+          :favorites="favoriteIds"
+          :favorite-busy="favoriteBusy"
+          :uploading="!!libraryUpload"
+          :quick-busy="quickBusy"
+          @select="select"
+          @favorite="run(() => toggleFavorite($event))"
+          @collection="showCollection"
+          @quick="quickNote"
+          @upload="pickLibraryFiles('files')"
+          @import="openImport"
+          @create="create($event, '')"
+        />
       </section>
       <section v-else-if="panel === 'folder' && folder" class="folder-view">
         <header class="folder-header">
@@ -4243,6 +4341,7 @@ async function closeNotebookDrawer() {
     </NModal>
     <NoteMoveDialog
       v-model:show="moveOpen"
+      :suggested-folder="moveSuggestion"
       :note-id="moveTarget?.id"
       :relative-path="moveTarget?.relativePath"
       :modified-at="moveTarget?.modifiedAt"
