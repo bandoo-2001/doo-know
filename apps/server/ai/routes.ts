@@ -30,7 +30,23 @@ export function registerAi(
   };
   app.get('/api/ai/settings', (req) => models.state(owner(req)));
   app.put('/api/ai/settings', options, (req) => models.preferences(owner(req), req.body));
-  app.put('/api/ai/connections', options, (req) => models.save(owner(req), req.body));
+  app.put('/api/ai/connections', { ...options, bodyLimit: 512 * 1024 }, (req) =>
+    models.save(owner(req), req.body),
+  );
+  app.post(
+    '/api/ai/models',
+    { bodyLimit: 16384, config: { rateLimit: { max: 24, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const ctl = new AbortController();
+      const cancel = () => ctl.abort();
+      reply.raw.once('close', cancel);
+      try {
+        return await models.discover(owner(req), req.body, ctl.signal);
+      } finally {
+        reply.raw.removeListener('close', cancel);
+      }
+    },
+  );
   app.delete('/api/ai/connections/:id', (req) => {
     const { version } = z.object({ version: z.int() }).parse(req.body);
     return models.remove(owner(req), id.parse(req.params).id, version);

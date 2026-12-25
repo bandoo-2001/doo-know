@@ -19,7 +19,7 @@ export function endpoint(provider: AiConnection['provider'], raw: string) {
     raw.includes('?') ||
     raw.includes('#') ||
     (url.protocol !== 'https:' && !(url.protocol === 'http:' && loop)) ||
-    /\/(?:chat\/completions|messages|responses|api\/chat)\/?$/i.test(url.pathname)
+    /\/(?:chat\/completions|messages|responses|api\/chat|api\/tags|models)\/?$/i.test(url.pathname)
   )
     fail(
       400,
@@ -27,6 +27,15 @@ export function endpoint(provider: AiConnection['provider'], raw: string) {
       '请填 HTTPS 基础地址，不带账号、查询参数或具体接口。仅回环地址允许 HTTP。',
     );
   return { baseUrl: url.href.replace(/\/+$/, ''), local: loop && provider === 'ollama' };
+}
+export function providerHeaders(provider: AiConnection['provider'], key: string) {
+  const headers: Record<string, string> = {};
+  if (provider === 'anthropic') {
+    headers['x-api-key'] = key;
+    headers['anthropic-version'] = '2023-06-01';
+  } else if (provider === 'gemini') headers['x-goog-api-key'] = key;
+  else if (key) headers.authorization = 'Bearer ' + key;
+  return headers;
 }
 type Invocation = {
   connection: AiConnection;
@@ -41,7 +50,7 @@ type Invocation = {
 };
 function request(args: Invocation) {
   const { connection: c, name: model, key, system, user, limit = maxTokens, schema } = args;
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const headers = { 'content-type': 'application/json', ...providerHeaders(c.provider, key) };
   const messages = [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -50,7 +59,6 @@ function request(args: Invocation) {
   let body: object;
   if (c.provider === 'responses') {
     path = '/responses';
-    headers.authorization = 'Bearer ' + key;
     body = {
       model,
       instructions: system,
@@ -61,22 +69,18 @@ function request(args: Invocation) {
     };
   } else if (c.provider === 'anthropic') {
     path = '/messages';
-    headers['x-api-key'] = key;
-    headers['anthropic-version'] = '2023-06-01';
     body = { model, system, messages: messages.slice(1), stream: true, max_tokens: limit };
   } else if (c.provider === 'gemini') {
     path =
       '/models/' +
       encodeURIComponent(model.replace(/^models\//, '')) +
       ':streamGenerateContent?alt=sse';
-    headers['x-goog-api-key'] = key;
     body = {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
       generationConfig: { maxOutputTokens: limit },
     };
   } else {
-    if (key) headers.authorization = 'Bearer ' + key;
     if (c.provider === 'ollama') {
       path = '/api/chat';
       body = {
@@ -95,7 +99,9 @@ function request(args: Invocation) {
         ...(c.provider === 'openai'
           ? { max_completion_tokens: limit, store: false }
           : { max_tokens: limit }),
-        ...(c.provider === 'compatible' ? {} : { stream_options: { include_usage: true } }),
+        ...(['openai', 'qwen', 'deepseek'].includes(c.provider)
+          ? { stream_options: { include_usage: true } }
+          : {}),
       };
     }
   }

@@ -77,7 +77,9 @@ const last = ref(''),
   compare = ref(''),
   body = ref<HTMLElement>(),
   inputBox = ref<HTMLTextAreaElement>();
-const available = computed(() => modelOptions(config.value?.connections ?? []));
+const available = computed(() =>
+  modelOptions(config.value?.connections ?? []).filter((m) => m.enabled),
+);
 const busy = computed(() => pending.value || waiting.value);
 const composing = computed(() => ['expand', 'polish', 'translate', 'explain'].includes(job.value));
 const ready = computed(
@@ -127,12 +129,17 @@ async function scroll(force = true) {
 }
 function defaultModel() {
   const roles = config.value?.preferences.roles;
-  model.value = roles?.[aiRole(job.value)] || roles?.chat || available.value[0]?.value || '';
+  const preferred = roles?.[aiRole(job.value)] || roles?.chat || available.value[0]?.value;
+  model.value = available.value.find((m) => m.value === preferred)?.value || '';
 }
 async function initialize() {
   await run(async () => {
     config.value = await api('/api/ai/settings');
-    if (!available.value.some((v) => v.value === model.value)) defaultModel();
+    if (
+      (!conversation.value && !preview.value && !question.value.trim()) ||
+      !available.value.some((v) => v.value === model.value)
+    )
+      defaultModel();
     if (!preview.value && !conversation.value && props.noteId) {
       captured.value = await props.capture();
       if (captured.value) scope.value = 'selection';

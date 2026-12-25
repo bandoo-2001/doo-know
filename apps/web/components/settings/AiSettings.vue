@@ -4,15 +4,14 @@ import { Button as AButton, Alert as AAlert, Popconfirm as APopconfirm } from 'a
 import {
   aiJobs,
   aiRoles,
-  aiVendors,
   modelOptions,
   type AiConnection,
-  type AiModel,
   type AiState,
   type AiVendor,
 } from '../../../../shared/ai-contracts';
 import { api } from '../../api';
 import Icon from '../Icon.vue';
+import AiConnectionEditor from './AiConnectionEditor.vue';
 import SettingsTabs from './SettingsTabs.vue';
 
 const tabs = [
@@ -26,9 +25,7 @@ const state = ref<AiState>(),
   busy = ref(false),
   error = ref(''),
   message = ref('');
-const draft = ref<AiConnection>(),
-  key = ref(''),
-  clearKey = ref(false),
+const draft = ref<{ initial?: AiConnection; provider: AiVendor; refresh: boolean }>(),
   folders = ref(''),
   baseline = ref('');
 const tests = ref<Record<string, string>>({});
@@ -38,13 +35,13 @@ const presets = [
   { provider: 'qwen', label: '通义千问', icon: 'book', detail: '阿里云百炼' },
   { provider: 'anthropic', label: 'Claude', icon: 'write', detail: 'Messages API' },
   { provider: 'gemini', label: 'Gemini', icon: 'star', detail: 'Google AI' },
+  { provider: 'moonshot', label: 'Kimi', icon: 'book', detail: '月之暗面' },
+  { provider: 'zhipu', label: '智谱 GLM', icon: 'graph', detail: '智谱开放平台' },
+  { provider: 'ark', label: '豆包', icon: 'sparkles', detail: '火山方舟' },
+  { provider: 'siliconflow', label: '硅基流动', icon: 'plug', detail: 'SiliconCloud' },
+  { provider: 'openrouter', label: 'OpenRouter', icon: 'graph', detail: '聚合模型' },
   { provider: 'ollama', label: 'Ollama', icon: 'shield', detail: '本机模型' },
 ] as const;
-function startPreset(provider: AiVendor) {
-  edit();
-  draft.value!.provider = provider;
-  updateVendor();
-}
 const options = computed(() => modelOptions(state.value?.connections ?? []));
 const local = computed(() => options.value.filter((v) => v.local));
 const prefs = computed(() => state.value?.preferences);
@@ -53,7 +50,6 @@ const dirty = computed(
 );
 const total = computed(() => state.value?.usage.reduce((sum, v) => sum + v.cost, 0) ?? 0);
 const graphManaged = computed(() => prefs.value?.roles.graph);
-const emptyModel = (): AiModel => ({ name: '', label: '', inputPrice: 0, outputPrice: 0 });
 function receive(value: AiState) {
   state.value = value;
   folders.value = value.preferences.privateFolders.join('\n');
@@ -74,60 +70,19 @@ async function work(fn: () => Promise<void>) {
 }
 const load = () => work(async () => receive(await api('/api/ai/settings')));
 onMounted(load);
-function edit(c?: AiConnection) {
+function edit(c?: AiConnection, refresh = false, provider: AiVendor = 'responses') {
   message.value = '';
   error.value = '';
-  key.value = '';
-  clearKey.value = false;
-  draft.value = c
-    ? JSON.parse(JSON.stringify(c))
-    : {
-        id: '',
-        name: 'OpenAI',
-        provider: 'responses',
-        baseUrl: aiVendors.responses[1],
-        models: [emptyModel()],
-        remoteAllowed: false,
-        keySet: false,
-        local: false,
-      };
+  draft.value = { initial: c, provider: c?.provider ?? provider, refresh };
 }
-function updateVendor() {
-  const d = draft.value!;
-  const preset = aiVendors[d.provider as AiVendor];
-  d.name = preset[0];
-  d.baseUrl = preset[1];
-  key.value = '';
-  d.remoteAllowed = false;
-  clearKey.value = false;
+function startPreset(provider: AiVendor) {
+  edit(undefined, false, provider);
 }
-function saveConnection() {
-  const d = draft.value!;
-  if (!state.value || !d) return;
-  void work(async () => {
-    if (dirty.value) throw Error('请先保存用途与隐私等设置');
-    if (!d.models.length || d.models.some((m) => !m.name.trim()))
-      throw Error('至少填写一个模型 ID');
-    const result = await api<AiState>('/api/ai/connections', 'PUT', {
-      id: d.id || undefined,
-      name: d.name,
-      baseUrl: d.baseUrl,
-      provider: d.provider,
-      models: d.models,
-      remoteAllowed: d.remoteAllowed,
-      apiKey: clearKey.value ? null : key.value || undefined,
-      version: state.value!.version,
-    });
-    key.value = '';
-    draft.value = undefined;
-    receive(result);
-    message.value = '已保存连接，可以测试每个模型。';
-  });
-}
-function cancel() {
+function saved(result: AiState) {
+  tests.value = {};
   draft.value = undefined;
-  key.value = '';
-  error.value = '';
+  receive(result);
+  message.value = '已保存连接。可在知识助手中使用已启用的模型。';
 }
 function remove(id: string) {
   void work(async () => {
@@ -135,9 +90,16 @@ function remove(id: string) {
     message.value = '连接和所属定时任务已移除。';
   });
 }
+function testModel(c: AiConnection) {
+  const current = prefs.value?.roles.chat;
+  return (
+    tests.value[c.id] ||
+    (current?.startsWith(c.id + '/') ? current.slice(c.id.length + 1) : c.models[0].name)
+  );
+}
 function test(c: AiConnection) {
   void work(async () => {
-    const model = tests.value[c.id] || c.models[0].name;
+    const model = testModel(c);
     const result = await api(
       '/api/ai/test',
       'POST',
@@ -206,93 +168,12 @@ function save() {
       <AButton :loading="busy" @click="load">重新加载</AButton>
     </section>
     <section v-else-if="draft" class="settings-card">
-      <form @submit.prevent="saveConnection" autocomplete="off">
-        <div class="ai-row">
-          <h2>{{ draft.id ? '编辑连接' : '添加连接' }}</h2>
-          <AButton :disabled="busy" @click="cancel">取消</AButton>
-        </div>
-        <div class="ai-pair">
-          <label
-            >服务商<select v-model="draft.provider" @change="updateVendor">
-              <option v-for="(v, k) in aiVendors" :key="k" :value="k">{{ v[0] }}</option>
-            </select></label
-          >
-          <label>连接名称<input v-model.trim="draft.name" maxlength="80" required /></label>
-        </div>
-        <label
-          >基础地址<input
-            v-model.trim="draft.baseUrl"
-            type="url"
-            placeholder="https://api.example.com/v1"
-            required
-            @input="
-              key = '';
-              draft.remoteAllowed = false;
-            "
-        /></label>
-        <p>使用服务商控制台提供的基础地址。仅本机回环地址的 Ollama 视为本机处理。</p>
-        <label
-          >API Key<input
-            v-model.trim="key"
-            type="password"
-            autocomplete="new-password"
-            :disabled="clearKey"
-            :placeholder="
-              draft.keySet ? '已加密保存，留空保留原密钥' : '输入密钥，本机 Ollama 可以留空'
-            "
-        /></label>
-        <label v-if="draft.keySet" class="check"
-          ><input type="checkbox" v-model="clearKey" @change="key = ''" />清空已有密钥</label
-        >
-        <label
-          class="check"
-          v-if="
-            draft.provider !== 'ollama' ||
-            !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$)/.test(draft.baseUrl)
-          "
-          ><input
-            type="checkbox"
-            v-model="draft.remoteAllowed"
-          />允许向此服务发送我核对过的内容</label
-        >
-        <div class="ai-row">
-          <h3>可用模型</h3>
-          <AButton :disabled="draft.models.length >= 40" @click="draft.models.push(emptyModel())"
-            >添加模型</AButton
-          >
-        </div>
-        <div v-for="(m, i) in draft.models" :key="i" class="ai-model">
-          <label
-            >模型 ID<input
-              required
-              v-model.trim="m.name"
-              maxlength="200"
-              placeholder="填写服务商的模型 ID"
-          /></label>
-          <label>显示名称<input v-model.trim="m.label" maxlength="80" placeholder="可选" /></label>
-          <label
-            >输入单价<input v-model.number="m.inputPrice" type="number" min="0" step="any" required
-          /></label>
-          <label
-            >输出单价<input
-              v-model.number="m.outputPrice"
-              type="number"
-              min="0"
-              step="any"
-              required
-          /></label>
-          <AButton danger :disabled="draft.models.length === 1" @click="draft.models.splice(i, 1)"
-            >移除</AButton
-          >
-        </div>
-        <p>
-          填写每百万 Token 的人民币价格。留为 0 时对应费用按 0
-          估算。修改或删除已分配的模型前，请先调整用途和定时任务。
-        </p>
-        <div class="ai-row">
-          <AButton type="primary" html-type="submit" :loading="busy">保存连接</AButton>
-        </div>
-      </form>
+      <AiConnectionEditor
+        :state="state"
+        v-bind="draft"
+        @cancel="draft = undefined"
+        @saved="saved"
+      />
     </section>
     <section v-else class="settings-card">
       <SettingsTabs v-model="active" :tabs="tabs" label="AI 设置分类">
@@ -304,7 +185,7 @@ function save() {
             >
           </div>
           <template v-if="!state.connections.length">
-            <p>选择服务商开始配置。可以连接多个账号，首个模型会用于问答。</p>
+            <p>选择服务商，粘贴 API Key 后自动获取模型。首个启用的模型将用于问答。</p>
             <div class="ai-presets">
               <button
                 v-for="v in presets"
@@ -340,11 +221,14 @@ function save() {
                 {{ c.keySet ? '已保存密钥' : '无密钥' }} · {{ c.models.length }} 个模型
               </p>
               <small>{{ c.baseUrl }}</small>
+              <small v-if="prefs.roles.chat.startsWith(c.id + '/')" class="active-model"
+                >默认问答 · {{ prefs.roles.chat.slice(c.id.length + 1) }}</small
+              >
             </div>
             <div class="ai-row">
               <select
                 :aria-label="c.name + ' 测试模型'"
-                :value="tests[c.id] || c.models[0].name"
+                :value="testModel(c)"
                 @change="tests[c.id] = ($event.target as HTMLSelectElement).value"
               >
                 <option v-for="m in c.models" :key="m.name" :value="m.name">
@@ -352,6 +236,7 @@ function save() {
                 </option>
               </select>
               <AButton :disabled="busy" @click="test(c)">测试</AButton
+              ><AButton :disabled="dirty || busy" @click="edit(c, true)">刷新模型</AButton
               ><AButton :disabled="dirty || busy" @click="edit(c)">编辑</AButton>
               <APopconfirm
                 title="删除此连接和关联定时任务？历史回答会保留。"
@@ -378,8 +263,9 @@ function save() {
                   v-for="m in k === 'graph' ? local : options"
                   :key="m.value"
                   :value="m.value"
+                  :disabled="!m.enabled"
                 >
-                  {{ m.label }}
+                  {{ m.label }}{{ m.enabled ? '' : '（未启用）' }}
                 </option>
               </select>
             </label>
@@ -603,16 +489,15 @@ function save() {
   padding: 14px 0;
   border-top: 1px solid var(--border);
 }
-.ai-pair,
-.ai-model {
+.ai-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-items: end;
 }
-.ai-model {
-  grid-template-columns: 1.6fr 1.1fr 1fr 1fr auto;
-  margin-bottom: 10px;
+.ai-prefs .active-model {
+  display: block;
+  color: var(--blue);
 }
 .ai-prefs label {
   display: grid;
@@ -655,18 +540,11 @@ function save() {
   flex-wrap: wrap;
 }
 @container (max-width:660px) {
-  .ai-model {
-    grid-template-columns: 1fr 1fr;
-  }
   .ai-pair {
     grid-template-columns: 1fr;
   }
   .ai-prefs :deep(.settings-tab-bar button) {
     flex: 1 1 40%;
-  }
-  .ai-model {
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 10px;
   }
 }
 </style>

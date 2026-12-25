@@ -4,12 +4,18 @@ import type { AppDatabase } from '../../../packages/core/db.js';
 import { fail, KnowledgeError } from '../../../packages/core/knowledge/errors.js';
 import {
   aiVendors,
+  aiCapabilities,
+  defaultUsdCny,
+  maxAiModels,
+  quotePrices,
   type AiPreferences,
   type AiConnection,
   type AiState,
   type AiModel,
 } from '../../../shared/ai-contracts.js';
 import { invokeProvider, endpoint, maxTokens, estimate } from './providers.js';
+import { fetchCatalog } from './catalog.js';
+import { cloudModel, modelName } from './model-info.js';
 
 export const folderPath = z
   .string()
@@ -27,14 +33,23 @@ const price = z.number().min(0).max(100000);
 const name = z.string().trim().min(1).max(80);
 const model = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .regex(/^[a-zA-Z0-9_][a-zA-Z0-9.:/_@+-]{0,199}$/)
-      .refine((s) => !s.includes('..')),
+    name: modelName,
     label: z.string().trim().max(80),
     inputPrice: price,
     outputPrice: price,
+    capabilities: z
+      .array(z.enum(Object.keys(aiCapabilities) as (keyof typeof aiCapabilities)[]))
+      .max(4)
+      .optional(),
+    quote: z
+      .object({
+        source: z.enum(['api', 'reference']),
+        currency: z.enum(['USD', 'CNY']),
+        input: price,
+        output: price,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 const version = z.int().nonnegative();
@@ -45,7 +60,10 @@ const connection = z
     name,
     provider: z.enum(Object.keys(aiVendors) as (keyof typeof aiVendors)[]),
     baseUrl: z.string().trim().max(2048),
-    models: z.array(model).min(1).max(40),
+    models: z.array(model).min(1).max(maxAiModels),
+    chatModel: modelName.optional(),
+    catalogNames: z.array(modelName).max(1500).optional(),
+    usdCny: z.number().min(0.01).max(100).optional(),
     remoteAllowed: z.boolean(),
     apiKey: z
       .string()
@@ -54,6 +72,13 @@ const connection = z
       .optional(),
   })
   .strict();
+const listInput = connection.pick({
+  id: true,
+  version: true,
+  provider: true,
+  baseUrl: true,
+  apiKey: true,
+});
 const schedule = z
   .object({
     id: z.uuid(),
@@ -94,6 +119,7 @@ export function calendarDay(date = new Date()) {
 export function aiModels(db: AppDatabase, secret: string) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS ai_prefs(owner TEXT PRIMARY KEY,version INTEGER NOT NULL,prefs TEXT NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS ai_catalog_baseline(owner TEXT,id TEXT,names TEXT NOT NULL,PRIMARY KEY(owner,id));' +
       'CREATE TABLE IF NOT EXISTS ai_connections(owner TEXT,id TEXT,config TEXT NOT NULL,secret TEXT NOT NULL,revision TEXT NOT NULL,PRIMARY KEY(owner,id));' +
       'CREATE TABLE IF NOT EXISTS ai_usage(id TEXT PRIMARY KEY,owner TEXT,month TEXT,model TEXT,input INTEGER,output INTEGER,cost REAL,estimated INTEGER);' +
       'CREATE INDEX IF NOT EXISTS ai_usage_month ON ai_usage(owner,month);' +
@@ -202,14 +228,24 @@ export function aiModels(db: AppDatabase, secret: string) {
       if (new Set(input.models.map((m) => m.name)).size !== input.models.length)
         fail(400, 'AI_MODEL', '同一连接不能重复添加模型');
       const url = endpoint(input.provider, input.baseUrl);
-      if (url.local && input.models.some((m) => /(:|-|\/)cloud($|[-:/])/i.test(m.name)))
+      if (url.local && input.models.some((m) => cloudModel.test(m.name)))
         fail(400, 'AI_CLOUD', '本机连接不能使用云端模型');
+      if (input.chatModel && !input.models.some((m) => m.name === input.chatModel))
+        fail(400, 'AI_DEFAULT', '默认模型必须属于当前连接且已选中');
+      for (const m of input.models) {
+        if (m.quote) {
+          const converted = quotePrices(m.quote, input.usdCny ?? defaultUsdCny);
+          m.inputPrice = price.parse(converted.inputPrice);
+          m.outputPrice = price.parse(converted.outputPrice);
+        }
+      }
       const c: AiConnection = {
         id,
         name: input.name,
         provider: input.provider,
         ...url,
         models: input.models,
+        usdCny: input.usdCny,
         remoteAllowed: input.remoteAllowed,
         keySet: false,
       };
@@ -232,13 +268,27 @@ export function aiModels(db: AppDatabase, secret: string) {
         encrypted,
         revision,
       );
-      if (!p.roles.chat) p.roles.chat = id + '/' + c.models[0].name;
+      if (input.catalogNames?.length) {
+        const ids = Array.from(new Set(input.catalogNames));
+        db.prepare('INSERT OR REPLACE INTO ai_catalog_baseline VALUES(?,?,?)').run(
+          owner,
+          id,
+          JSON.stringify(ids),
+        );
+      } else if (previous?.revision !== revision) {
+        db.prepare('DELETE FROM ai_catalog_baseline WHERE owner=? AND id=?').run(owner, id);
+      }
+      if (!c.local && !c.remoteAllowed) {
+        if (p.roles.chat.startsWith(id + '/')) p.roles.chat = '';
+      } else if (input.chatModel) p.roles.chat = id + '/' + input.chatModel;
+      else if (!p.roles.chat) p.roles.chat = id + '/' + c.models[0].name;
     });
   }
   function remove(owner: string, id: string, expected: number) {
     return update(owner, version.parse(expected), (p) => {
       if (!db.prepare('DELETE FROM ai_connections WHERE owner=? AND id=?').run(owner, id).changes)
         fail(404, 'AI_CONNECTION', '连接已删除');
+      db.prepare('DELETE FROM ai_catalog_baseline WHERE owner=? AND id=?').run(owner, id);
       for (const key of Object.keys(p.roles) as (keyof AiPreferences['roles'])[])
         if (p.roles[key].startsWith(id + '/')) p.roles[key] = key === 'graph' ? 'off' : '';
       p.schedules = p.schedules.filter((s) => !s.model.startsWith(id + '/'));
@@ -249,6 +299,54 @@ export function aiModels(db: AppDatabase, secret: string) {
     return update(owner, input.version, (p) => Object.assign(p, input.preferences));
   }
   const stopping = new AbortController();
+  let reading = 0;
+  async function discover(owner: string, body: unknown, signal: AbortSignal) {
+    const input = listInput.parse(body);
+    const checkVersion = () => {
+      if (config(owner).version !== input.version)
+        fail(409, 'AI_CONFLICT', '连接设置已变化，请重新打开。');
+    };
+    checkVersion();
+    const { baseUrl, local } = endpoint(input.provider, input.baseUrl);
+    const stored = input.id ? row(owner, input.id) : undefined;
+    if (input.id && !stored) fail(404, 'AI_CONNECTION', '连接不存在');
+    let token = input.apiKey ?? '';
+    if (stored?.secret && input.apiKey === undefined) {
+      const old = JSON.parse(stored.config) as AiConnection;
+      if (old.provider !== input.provider || old.baseUrl !== baseUrl)
+        fail(400, 'AI_CREDENTIAL', '变更地址或协议后需要重新填写密钥');
+      token = decrypt(stored.secret, binding(owner, old));
+    }
+    if (!token && !['ollama', 'compatible'].includes(input.provider))
+      fail(400, 'AI_CREDENTIAL', '请先输入 API Key');
+    if (reading >= 3) fail(429, 'AI_BUSY', '正在读取其他模型列表，请稍后重试。');
+    reading++;
+    try {
+      const result = await fetchCatalog(
+        input.provider,
+        baseUrl,
+        local,
+        token,
+        AbortSignal.any([signal, stopping.signal, AbortSignal.timeout(20000)]),
+      );
+      checkVersion();
+      if (stored && input.apiKey === undefined) {
+        const saved = JSON.parse(stored.config) as AiConnection;
+        if (saved.provider === input.provider && saved.baseUrl === baseUrl) {
+          const baseline = db
+            .prepare('SELECT names FROM ai_catalog_baseline WHERE owner=? AND id=?')
+            .get(owner, input.id) as { names: string } | undefined;
+          if (baseline) {
+            const known = new Set<string>(JSON.parse(baseline.names));
+            result.newNames = result.items.map((m) => m.name).filter((name) => !known.has(name));
+          }
+        }
+      }
+      return result;
+    } finally {
+      reading--;
+    }
+  }
   let active = 0;
   const priceOf = (m: AiModel, input: number, output: number) =>
     (input * m.inputPrice + output * m.outputPrice) / 1e6;
@@ -373,6 +471,7 @@ export function aiModels(db: AppDatabase, secret: string) {
   }
   return {
     state,
+    discover,
     config,
     save,
     remove,

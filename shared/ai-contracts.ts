@@ -5,6 +5,11 @@ export const aiVendors = {
   qwen: ['通义千问', 'https://dashscope.aliyuncs.com/compatible-mode/v1'],
   anthropic: ['Claude', 'https://api.anthropic.com/v1'],
   gemini: ['Gemini', 'https://generativelanguage.googleapis.com/v1beta'],
+  moonshot: ['Kimi', 'https://api.moonshot.cn/v1'],
+  zhipu: ['智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4'],
+  ark: ['豆包 · 火山方舟', 'https://ark.cn-beijing.volces.com/api/v3'],
+  siliconflow: ['硅基流动', 'https://api.siliconflow.cn/v1'],
+  openrouter: ['OpenRouter', 'https://openrouter.ai/api/v1'],
   ollama: ['Ollama', 'http://127.0.0.1:11434'],
   compatible: ['OpenAI 兼容接口', ''],
 } as const;
@@ -40,11 +45,48 @@ export const aiRole = (job: AiJob): AiRole =>
       : ['ask', 'chat'].includes(job)
         ? 'chat'
         : 'edit';
+export const aiCapabilities = {
+  text: '文本',
+  vision: '视觉',
+  reasoning: '推理',
+  tools: '工具',
+} as const;
+export type AiCapability = keyof typeof aiCapabilities;
+export interface ModelQuote {
+  source: 'api' | 'reference';
+  currency: 'CNY' | 'USD';
+  input: number;
+  output: number;
+}
+export interface CatalogItem {
+  name: string;
+  label: string;
+  capabilities: AiCapability[];
+  quote?: ModelQuote;
+}
+export interface ModelCatalog {
+  items: CatalogItem[];
+  newNames?: string[];
+  filtered: number;
+  partial: boolean;
+  recommended?: string;
+}
+export const maxAiModels = 40;
+export const defaultUsdCny = 7;
+export function quotePrices(quote: ModelQuote, usdCny: number) {
+  const rate = quote.currency === 'USD' ? usdCny : 1;
+  return {
+    inputPrice: Number((quote.input * rate).toFixed(8)),
+    outputPrice: Number((quote.output * rate).toFixed(8)),
+  };
+}
 export interface AiModel {
   name: string;
   label: string;
   inputPrice: number;
   outputPrice: number;
+  capabilities?: AiCapability[];
+  quote?: ModelQuote;
 }
 export interface AiConnection {
   id: string;
@@ -55,6 +97,7 @@ export interface AiConnection {
   remoteAllowed: boolean;
   keySet: boolean;
   local: boolean;
+  usdCny?: number;
 }
 export function modelOptions(connections: AiConnection[]) {
   return connections.flatMap((c) =>
@@ -62,6 +105,7 @@ export function modelOptions(connections: AiConnection[]) {
       value: c.id + '/' + m.name,
       label: c.name + ' · ' + (m.label || m.name),
       local: c.local,
+      enabled: c.local || c.remoteAllowed,
     })),
   );
 }

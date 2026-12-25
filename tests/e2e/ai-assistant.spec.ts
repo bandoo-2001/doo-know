@@ -10,6 +10,14 @@ test('owners can connect two models, inspect evidence and confirm drafts and tas
   test.setTimeout(85000);
   const requests: string[] = [];
   const model = createServer(async (req, res) => {
+    if (req.url === '/api/tags') {
+      res.end(JSON.stringify({ models: [{ name: 'alpha' }, { name: 'beta' }] }));
+      return;
+    }
+    if (req.url === '/api/show') {
+      res.end(JSON.stringify({ capabilities: ['completion', 'vision'] }));
+      return;
+    }
     let body = '';
     for await (const data of req) body += data;
     requests.push(body);
@@ -68,9 +76,10 @@ test('owners can connect two models, inspect evidence and confirm drafts and tas
     await prefs.getByRole('button', { name: '添加连接' }).click();
     await prefs.getByLabel('服务商').selectOption('ollama');
     await prefs.getByLabel('基础地址').fill(url);
-    await prefs.getByLabel('模型 ID').first().fill('alpha');
-    await prefs.getByRole('button', { name: '添加模型' }).click();
-    await prefs.getByLabel('模型 ID').last().fill('beta');
+    await expect(prefs.getByLabel('选取 alpha')).toBeChecked();
+    await prefs.getByLabel('选取 beta').check();
+    await expect(prefs.getByLabel('默认问答模型')).toHaveValue('alpha');
+    expect(requests).toHaveLength(0);
     await prefs.getByRole('button', { name: '保存连接' }).click();
     await prefs.getByRole('button', { name: '测试', exact: true }).click();
     await expect(prefs).toContainText('连接正常');
