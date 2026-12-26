@@ -117,7 +117,14 @@ try {
     [
       '--input-type=module',
       '-e',
-      "import Database from 'better-sqlite3'; import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'; if(typeof McpServer!=='function')process.exit(1); const db=new Database(':memory:'); if(db.prepare('select 1 n').get().n!==1)process.exit(1);db.close()",
+      // Resolve the full server import graph with only the shipped dependencies.
+      `import Database from 'better-sqlite3';
+       import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+       import { createApp } from './dist/server/apps/server/app.js';
+       if (typeof McpServer !== 'function' || typeof createApp !== 'function') process.exit(1);
+       const db = new Database(':memory:');
+       if (db.prepare('select 1 n').get().n !== 1) process.exit(1);
+       db.close();`,
     ],
     { cwd: stage },
   );
