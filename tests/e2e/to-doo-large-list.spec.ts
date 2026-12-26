@@ -59,18 +59,15 @@ test('a 205-task list keeps real pagination, complete rows and editable long-tit
   expect(imported.ids).toHaveLength(408);
   const lastTaskId = prefix + '-task-205', lastOccurrenceId = prefix + '-execution-205';
   const allTaskIds = [seedTask.id, ...Array.from({ length: 204 }, (_, offset) => prefix + '-task-' + (offset + 2))];
-  const taskIds = new Set(allTaskIds);
   const firstRead = page.waitForResponse(response => {
     const query = stateQuery(response);
     return !!query && query.get('view') === 'tasks' && !query.has('kind') && !query.has('cursor') &&
       JSON.parse(query.get('filter') || '{}').listIds?.includes(listId) === true;
   });
-  // The mixed workset returns up to 500 executions. The client resolves task
-  // definitions missing from its first 200-row task page through a real GET.
-  const hydrationRead = page.waitForResponse(response => {
+  const lookups: string[] = [];
+  page.on('response', response => {
     const query = stateQuery(response);
-    return !!query && query.get('kind') === 'task' &&
-      !!query.get('ids') && (query.get('ids') || '').split(',').every(id => taskIds.has(id));
+    if (query?.get('kind') === 'task' && query.has('ids')) lookups.push(query.get('ids')!);
   });
   await page.goto('/?view=apps&app=to-doo&appSection=tasks&taskFilter=all&list=' + listId);
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
@@ -85,12 +82,12 @@ test('a 205-task list keeps real pagination, complete rows and editable long-tit
   const initialTaskIds = new Set(first.tasks.map(task => task.id));
   const remainingTaskIds = allTaskIds.filter(id => !initialTaskIds.has(id)).sort();
   expect(remainingTaskIds).toHaveLength(5);
-  const hydrated = await (await hydrationRead).json() as ToDooSnapshot;
-  expect(hydrated.tasks.map(task => task.id).sort()).toEqual(remainingTaskIds);
+  expect(first.workspace?.relatedTasks?.map(task => task.id).sort()).toEqual(remainingTaskIds);
+  expect(lookups).toEqual([]);
   const rows = app.locator('.todo-task-row');
-  await expect(rows).toHaveCount(205);
-  const expectedTitles = Array.from({ length: 205 }, (_, index) => titleFor(index + 1)).sort();
-  expect((await rows.locator('.todo-task-body').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')!))).sort()).toEqual(expectedTitles);
+  const firstButton = rows.first().locator('.todo-task-body');
+  await expect(firstButton).toHaveAttribute('aria-label', titleFor(1));
+  expect(await rows.count()).toBeLessThan(80);
 
   const continuation = app.getByRole('button', { name: '继续载入任务', exact: true });
   await expect(continuation).toBeVisible();
@@ -104,8 +101,26 @@ test('a 205-task list keeps real pagination, complete rows and editable long-tit
   expect(next.tasks.map(task => task.id).sort()).toEqual(remainingTaskIds);
   expect(next.collectionPages?.task).toMatchObject({ total: 205, nextCursor: null, truncated: false });
   await expect(continuation).toHaveCount(0);
-  await expect(rows).toHaveCount(205);
-  expect((await rows.locator('.todo-task-body').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')!))).sort()).toEqual(expectedTitles);
+  await firstButton.press('End');
+  const lastButton = app.getByRole('button', { name: titleFor(205), exact: true });
+  await expect(lastButton).toBeFocused();
+  await lastButton.press('Home');
+  await expect(firstButton).toBeFocused();
+  // Check the entire rendered list, including the boundaries between windows.
+  const seenTitles = new Set<string>();
+  const main = app.locator('.todo-main');
+  for (let scroll = 0; scroll < 80; scroll++) {
+    const end = await main.evaluate(el => {
+      el.scrollTop += el.clientHeight * 0.7;
+      return el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+    });
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    for (const title of await rows.locator('.todo-task-body').evaluateAll(buttons =>
+      buttons.map(button => button.getAttribute('aria-label')!))) seenTitles.add(title);
+    if (end && seenTitles.has(titleFor(205))) break;
+  }
+  expect([...seenTitles].sort()).toEqual(Array.from({ length: 205 }, (_, i) => titleFor(i + 1)).sort());
+  expect(await rows.count()).toBeLessThan(80);
 
   const lastTitle = titleFor(205);
   expect(lastTitle.length).toBeLessThanOrEqual(256);
@@ -149,4 +164,58 @@ test('a 205-task list keeps real pagination, complete rows and editable long-tit
   expect((await completionReply).ok()).toBe(true);
   stored = await (await page.request.get('/api/to-doo/state?taskIds=' + lastTaskId + '&includeTree=true')).json() as ToDooSnapshot;
   expect(stored.occurrences.find(occurrence => occurrence.id === lastOccurrenceId)?.status).toBe('done');
+});
+
+test('手机看板与四象限按可视范围渲染，滚动到底部后仍能勾选和撤销', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const prefix = 'window-' + crypto.randomUUID().slice(0, 8);
+  const listId = (await command(page, 'save_entity', { kind: 'list', entity: { name: prefix } })).ids[0];
+  const title = (i: number) => prefix + '-' + String(i).padStart(3, '0');
+  const entities = Array.from({length: 144}, (_,i) => [
+    {kind:'task',entity:{id:title(i),title:title(i),listId,orderKey:title(i)}},
+    {kind:'occurrence',entity:{id:'occ-'+title(i),taskId:title(i),cycleKey:'once',scheduleRevision:'test'}},
+  ]).flat();
+  await command(page, 'import_entities', { entities });
+  for (const section of ['board', 'matrix']) {
+    await page.goto('/?view=apps&app=to-doo&appSection='+section+'&list='+listId);
+    const rows=page.locator('.todo-task-row');
+    await expect(page.getByRole('button',{name:title(0),exact:true})).toBeVisible();
+    expect(await rows.count()).toBeLessThan(80);
+    const main=section==='matrix'?page.locator('.todo-quadrant-items').last():page.locator('.todo-main');
+    await main.evaluate(el=>{el.scrollTop=el.scrollHeight});
+    const check=page.getByRole('button',{name:'完成 '+title(143),exact:true});
+    await expect(check).toBeVisible();
+    await check.click();
+    await page.getByRole('status').filter({hasText:'已完成「'+title(143)+'」'})
+      .getByRole('button',{name:'撤销',exact:true}).click();
+    await expect(check).toBeEnabled();
+    await expect(check).toHaveAttribute('aria-pressed','false');
+    expect(await rows.count()).toBeLessThan(80);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+});
+
+test('看板展开大组子任务时也只挂载可见范围', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const prefix = 'children-' + crypto.randomUUID().slice(0, 8);
+  const listId = (await command(page, 'save_entity', {kind: 'list', entity: {name: prefix}})).ids[0];
+  const parent = await command(page, 'create_task', {title: prefix, listId});
+  const parentTaskId = parent.ids[0];
+  const title = (i:number)=>prefix + '-' + String(i).padStart(3,'0');
+  const entities = Array.from({length:96},(_,i)=>[
+    {kind:'task',entity:{id:title(i),title:title(i),parentTaskId,listId,orderKey:title(i)}},
+    {kind:'occurrence',entity:{id:'o-'+title(i),taskId:title(i),cycleKey:'once',scheduleRevision:'test'}},
+  ]).flat();
+  await command(page,'import_entities',{entities});
+  await page.goto('/?view=apps&app=to-doo&appSection=board&list='+listId);
+  const card=page.getByRole('article',{name:'任务 '+prefix,exact:true});
+  await expect(card.locator('.todo-board-subtask')).toHaveCount(3);
+  await card.getByRole('button',{name:'查看全部 96 个子任务'}).click();
+  await expect(card.getByRole('button',{name:title(0),exact:true})).toBeVisible();
+  expect(await card.locator('.todo-board-subtask').count()).toBeLessThan(50);
+  await card.getByRole('button',{name:'收起子任务'}).scrollIntoViewIfNeeded();
+  await expect(card.getByRole('button',{name:title(95),exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'收起子任务'}).click();
+  await expect(card.locator('.todo-board-subtask')).toHaveCount(3);
 });

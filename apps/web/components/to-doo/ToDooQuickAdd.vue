@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ToDooTaskValueSelect from './ToDooTaskValueSelect.vue';
 import ToDooDateField from './ToDooDateField.vue';
 import { Button as AButton, Input as AInput, Popover as APopover } from 'ant-design-vue';
 import ToDooSelect from './ToDooSelect.vue';
@@ -21,6 +22,7 @@ const props = defineProps<{
   model: ToDooWorkbench;
   listId?: string;
   defaultDate?: string;
+  currentDate?: string;
   seed?: ToDooCreateSeed;
 }>();
 const emit = defineEmits<{ expand: []; created: [value: ToDooTaskPlacement] }>();
@@ -88,7 +90,7 @@ watch(() => [draft.value, draft.value.title] as const, ([current], [previous]) =
   originalDraft.value = null;
 }, { flush: 'sync' });
 const zone = computed(() => state.snapshot?.settings.timeZone || 'UTC');
-const today = computed(() => toDooLocalDate(new Date(), zone.value));
+const today = computed(() => props.currentDate ?? toDooLocalDate(new Date(), zone.value));
 const prepared = computed(() =>
   prepareToDooQuickDraft(
     draft.value,
@@ -145,6 +147,13 @@ function correctRepeat(value: string | number | null) {
   if (value === 'weekly' && !draft.value.weekdays.length) draft.value.weekdays = [1];
 }
 const expanded = computed(() => focused.value || !!draft.value.title.trim());
+function setPriority(value: string) {
+  if (state.busy || state.pendingMutation) return;
+  if (value !== 'none' && value !== 'low' && value !== 'normal' && value !== 'high') return;
+  draft.value.priority = value;
+  // Reverting a parsed phrase should not undo a manually chosen priority.
+  if (originalDraft.value) originalDraft.value.draft.priority = value;
+}
 function setPlanDate(value: string) {
   if (state.busy || state.pendingMutation) return;
   if (!normalize()) return;
@@ -256,7 +265,7 @@ async function add() {
       <AInput
         v-model:value="draft.title"
         aria-label="快速添加任务"
-        :placeholder="listName ? `添加任务至「${listName}」` : '添加任务…'"
+        :placeholder="listName ? `添加任务至「${listName}」` : '添加任务，如 明天 15:00 读书'"
         :maxlength="256"
         autocomplete="off"
         :readonly="waitingForReceipt"
@@ -356,6 +365,15 @@ async function add() {
         </APopover>
         <AButton type="text" :aria-label="'移除标签 ' + (state.snapshot?.tags.find((tag) => tag.id === id)?.name || id)" @click="removeTag(id)">×</AButton>
       </span>
+      <ToDooTaskValueSelect
+        kind="priority"
+        class="todo-quick-priority"
+        aria-label="快速设置优先级"
+        :value="draft.priority"
+        :show-search="false"
+        :disabled="waitingForReceipt"
+        @change="setPriority"
+      />
       <AButton v-if="recognized || originalDraft" type="link" class="todo-capture-literal" @click="useOriginal">按原文输入</AButton>
     </div>
     <div v-if="expanded" class="todo-composer-actions">
@@ -396,6 +414,16 @@ async function add() {
 </template>
 
 <style scoped>
+.todo-quick-priority {
+  width: 128px;
+  max-width: 100%;
+  flex: none;
+}
+@container (max-width: 520px) {
+  .todo-quick-add-line .ant-input {
+    font-size: 16px;
+  }
+}
 .todo-capture-shortcut {
   display: none;
 }

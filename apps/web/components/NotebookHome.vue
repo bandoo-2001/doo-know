@@ -610,4 +610,28 @@ function parent(path: string) {
     display: none;
   }
 }
+@media (max-height: 740px) {
+  @container notebook (max-width: 710px) {
+    .notebook-home {
+      padding-top: 10px;
+    }
+    .home-title {
+      padding-block: 12px;
+    }
+    .home-landscape {
+      height: 80px;
+    }
+    .home-actions,
+    .home-folders,
+    .home-notes {
+      margin-top: 12px;
+    }
+    .home-section-head {
+      margin-bottom: 4px;
+    }
+    .home-folder-grid .home-folder {
+      padding-block: 8px;
+    }
+  }
+}
 </style>

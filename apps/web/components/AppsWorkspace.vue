@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import type {AiLaunch} from '../../../shared/ai-contracts';
 import { asyncPanel } from '../async-panel';
 import { computed, watch, ref, defineAsyncComponent, defineComponent, h } from 'vue';
 import Icon from './Icon.vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { BlogSection, BlogWorkbench } from '../blog-workbench';
-import type { ToDooAppSection, WorkspaceRoute } from '../navigation';
+import type { ToDooAppSection, ToDooRouteSelection, WorkspaceRoute } from '../navigation';
 import '../blog.css';
 import '../to-doo-tokens.css';
 import { workspaceApps, type WorkspaceAppId } from '../app-shortcuts';
 import { useWorkspaceMainMenu, type WorkspaceMainMenuDefinition } from '../workspace-main-menu';
 import ToDooLoadingState from './to-doo/ToDooLoadingState.vue';
 import ToDooAppLoadError from './to-doo/ToDooAppLoadError.vue';
+const Studio = asyncPanel(()=>import('../studio/Studio.vue'));
+const studioOpen=ref(false),studio=ref<InstanceType<typeof Studio>>();
 const BlogWorkspace = asyncPanel(() => import('./BlogWorkspace.vue'));
 const ToDooWorkspace = defineAsyncComponent({
   loader: () => import('./ToDooWorkspace.vue'),
@@ -29,10 +32,7 @@ const ToDooWorkspace = defineAsyncComponent({
 });
 const GraphWorkspace = defineAsyncComponent(() => import('./GraphWorkspace.vue'));
 
-type Selection = Pick<
-  WorkspaceRoute,
-  'task' | 'occurrence' | 'list' | 'date' | 'calendarView' | 'taskFilter' | 'appPage'
->;
+type Selection = ToDooRouteSelection;
 const toDooRef = ref<{
   hasUnsavedChanges(): boolean;
   requestLeave(): Promise<boolean>;
@@ -47,6 +47,8 @@ const currentApp = computed(() =>
       : undefined,
 );
 const props = defineProps<{
+  recentVisits?:string[];
+  draftScope?:import('../drafts').DraftScope;
   app?: WorkspaceRoute['app'];
   section: BlogSection | ToDooAppSection;
   selection?: Selection;
@@ -54,23 +56,27 @@ const props = defineProps<{
   model: BlogWorkbench;
   pinnedApps: readonly WorkspaceAppId[];
 }>();
-const emit = defineEmits<{
+watch(()=>props.app,()=>studioOpen.value=false);
+const emit = defineEmits<{ask:[input:AiLaunch];
+  clip: [value: NonNullable<ReturnType<typeof import('../incoming-clip').takeClip>>];
   navigate: [
     app: WorkspaceRoute['app'],
     section?: BlogSection | ToDooAppSection,
     selection?: Selection,
   ];
+  'open-file':[id:string,page?:number];
   'open-note': [id: string, line?: number];
   'note-created': [id: string];
   'toggle-pin': [app: WorkspaceAppId];
   'menu-select': [];
   'return-app': [];
   'open-mcp-settings': [];
+  settings:[id:string];quick:[id:string];
 }>();
 defineExpose({
   // The async component ref can temporarily point to its loading placeholder.
-  hasUnsavedChanges: () => !!currentApp.value?.hasUnsavedChanges?.(),
-  requestLeave: async () => (await currentApp.value?.requestLeave?.()) ?? true,
+  hasUnsavedChanges: () => !!studio.value?.hasUnsavedChanges?.() || !!currentApp.value?.hasUnsavedChanges?.(),
+  requestLeave: async () => studio.value?.requestLeave?.() ?? (await currentApp.value?.requestLeave?.()) ?? true,
   requestSectionLeave: async (section: ToDooAppSection) =>
     props.app !== 'to-doo' ||
     !toDooRef.value?.requestSectionLeave ||
@@ -170,9 +176,11 @@ watch(
     @back="emit('navigate', undefined)"
     @open-note="(id, line) => emit('open-note', id, line)"
   />
+  <Studio @calendar="date=>emit('navigate','to-doo','calendar',{date,calendarView:'week'})" @clip="clip=>emit('clip', clip)" :recent-visits="recentVisits" :draft-scope="draftScope" @file="(id,page)=>emit('open-file',id,page)" @ask="req=>emit('ask',req)" v-else-if="studioOpen" ref="studio" :tree="tree" @close="studioOpen=false" @open="(id,line)=>emit('open-note',id,line)" @quick="id=>emit('quick',id)" @settings="id=>emit('settings',id)" @task="(id,occurrence)=>emit('navigate','to-doo','tasks',id?{task:id,occurrence}:undefined)" />
   <section v-else class="apps-home" aria-labelledby="apps-title">
     <div class="apps-content">
       <h1 id="apps-title">应用</h1>
+      <button class="app-open-button" type="button" style="margin-bottom:20px" @click="studioOpen=true">个人工作台 · 项目空间 · Mini 数据库</button>
       <div class="apps-grid">
         <article
           v-for="item in workspaceApps"

@@ -1,4 +1,11 @@
+import MarkdownIt from 'markdown-it';
+import { frontmatterRange } from '../../../shared/frontmatter-range.js';
+import { knowledgeMarkdown } from '../../../shared/knowledge-markdown.js';
+import { markdownTasks } from '../../../shared/markdown-tasks.js';
 import type { AppDatabase } from '../db.js';
+
+const summaryMarkdown = new MarkdownIt({ html: true }).use(knowledgeMarkdown).use(markdownTasks);
+const summaryFormat = '3';
 
 export function migrateCollections(db: AppDatabase) {
   db.exec(`
@@ -33,12 +40,12 @@ export function migrateCollections(db: AppDatabase) {
   const format = db
     .prepare("SELECT value FROM index_meta WHERE key='collection_summary_format'")
     .get() as { value: string } | undefined;
-  if (format?.value !== '2') {
+  if (format?.value !== summaryFormat) {
     db.transaction(() => {
       db.prepare('UPDATE collection_catalog SET summary_version=NULL').run();
       db.prepare(
-        "INSERT INTO index_meta(key,value) VALUES('collection_summary_format','2') ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      ).run();
+        "INSERT INTO index_meta(key,value) VALUES('collection_summary_format',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      ).run(summaryFormat);
       db.prepare(
         "UPDATE index_meta SET value=CAST(value AS INTEGER)+1 WHERE key='collection_epoch'",
       ).run();
@@ -48,33 +55,31 @@ export function migrateCollections(db: AppDatabase) {
 
 export function collectionText(content: string) {
   content = content.slice(0, 8192).replace(/[\uD800-\uDBFF]$/, '');
-  const plain = (value: string) =>
-    value
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<!--[^]*?-->/g, ' ')
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/gm, '')
-      .replace(/[*_`~]/g, '')
-      .replace(
-        /&(?:nbsp|amp|lt|gt|quot|#39);/g,
-        (m) =>
-          ({ '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" })[
-            m
-          ]!,
-      )
-      .replace(/\s+/g, ' ')
-      .trim();
-  content = content.replace(/^\uFEFF/, '').replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
-  const title = plain(content.match(/^#\s+(.+)$/m)?.[1] || '');
-  const body = content
-    .replace(/^\s*#\s+[^\r\n]*(?:\r?\n|$)/, '')
-    .replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, ' ');
+  const source = content.slice(frontmatterRange(content)?.end ?? 0)
+    .replace(/^\uFEFF/, '')
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
+  const tokens = summaryMarkdown.parse(source, {});
+  const paragraphs: string[] = [];
+  let title: string | undefined;
+  for (const [index, token] of tokens.entries()) {
+    if (token.type === 'html_block') {
+      paragraphs.push(summaryMarkdown.utils.unescapeAll(token.content.replace(/<[^>]*>/g, ' ')));
+      continue;
+    }
+    if (token.type !== 'inline') continue;
+    const text = (token.children || []).map((child) => {
+      if (child.type === 'softbreak' || child.type === 'hardbreak') return ' ';
+      return ['text', 'code_inline', 'math_inline'].includes(child.type) ? child.content : '';
+    }).join('');
+    if (title === undefined && tokens[index - 1]?.type === 'heading_open' && tokens[index - 1].tag === 'h1')
+      title = text;
+    else paragraphs.push(text);
+  }
+  const compact = (text: string) => text.replace(/\s+/g, ' ').trim();
   return {
-    title: [...title].slice(0, 256).join(''),
-    summary: [...plain(body)].slice(0, 240).join(''),
+    title: [...compact(title || '')].slice(0, 256).join(''),
+    summary: [...compact(paragraphs.join(' '))].slice(0, 240).join(''),
   };
 }
 

@@ -19,6 +19,7 @@ const paths: Record<string, string> = {
   board: 'M4 4h6v16H4z M14 4h6v11h-6z',
   matrix: 'M4 4h16v16H4z M12 4v16 M4 12h16',
   timeline: 'M4 6h10 M10 12h10 M6 18h10',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 7v5l3 2',
   focus:
     'M12 5.5a7.8 7.8 0 1 0 0 15.6 7.8 7.8 0 0 0 0-15.6z M9.2 2.5h5.6 M12 2.5v3 M18.2 7.8 20 6 M12 13.3l2.8-3.6',
   habits:

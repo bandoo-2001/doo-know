@@ -24,6 +24,22 @@ export async function saveDocument(page: Page) {
   await expect(page.locator('.save-state')).toContainText('已保存');
 }
 
+export async function showMoreEditingTools(page: Page) {
+  const trigger = page.getByRole('button', { name: '更多编辑工具', exact: true });
+  if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+  const panel = page.getByRole('dialog', { name: '更多编辑工具', exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+export async function formatButton(page: Page, name: string) {
+  const toolbar = page.getByRole('toolbar', { name: /^(正文格式|Markdown 格式)$/ });
+  const options = { name, exact: true } as const;
+  const direct = toolbar.getByRole('button', options);
+  if (await direct.count()) return direct;
+  return (await showMoreEditingTools(page)).getByRole('button', options);
+}
+
 export async function insertTable(page: Page, rows = 3, columns = 3) {
   await page
     .getByRole('toolbar', { name: '正文格式', exact: true })

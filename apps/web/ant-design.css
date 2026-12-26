@@ -120,14 +120,6 @@
 .workspace .draft-recovery {
   margin: 8px 24px;
 }
-.local-draft-status {
-  padding: 5px 24px;
-  margin: 0;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
 .text-link {
   padding: 0;
   border: 0;
@@ -147,9 +139,6 @@
   .local-draft-alert,
   .workspace .draft-recovery {
     margin: 8px 12px;
-  }
-  .local-draft-status {
-    padding-inline: 12px;
   }
   .mode-row {
     flex-wrap: wrap;

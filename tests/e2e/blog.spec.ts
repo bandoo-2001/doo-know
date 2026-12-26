@@ -135,7 +135,7 @@ test('blog manual publication keeps the original and public snapshots independen
   await expect(page.locator('.blog-article-detail')).toBeVisible();
   await page.getByRole('button', { name: '编辑原稿', exact: true }).click();
   await expect(page.locator('.cm-content')).toContainText('Second source body');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.locator('.save-state')).toContainText('已保存');
   await showMainMenu(page);

@@ -18,7 +18,7 @@ test('a list can be renamed and moved to trash from the sidebar with its tasks',
   async function menu(label: string) {
     nav = await openToDooDirectory(page);
     const url = page.url();
-    if (info.project.name === 'mobile')
+    if (info.project.use.isMobile)
       await nav.getByRole('button', { name: label + '的更多操作' }).click();
     else await nav.getByRole('button', { name: label, exact: true }).click({ button: 'right' });
     const menu = page.getByRole('menu', { name: label + '清单操作' });

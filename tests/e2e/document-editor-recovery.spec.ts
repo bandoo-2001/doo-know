@@ -39,7 +39,7 @@ test('回执丢失后核对原保存，期间新输入和模式切换仍保留',
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
   await page.getByRole('button', { name: '核对保存结果', exact: true }).click();
   await expect(page.locator('.cm-content')).toContainText('后续输入');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).not.toContain(
     '后续输入',
   );
@@ -67,7 +67,7 @@ test('组合输入产生不能保存的结构时保留现场和恢复副本，�
   });
   await editor.dispatchEvent('compositionend', { data: '' });
   await expect(page.getByRole('button', { name: '下载恢复副本', exact: true })).toBeVisible();
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: '下载恢复副本', exact: true }).click();
   const file = await download;

@@ -87,7 +87,7 @@ test('all settings sections scroll with actual wheel or touch input and keep con
         return;
       }
       if (section === 'mcp' && info.project.name === 'mobile') {
-        const nav = (await root.locator('.ant-tabs-nav-wrap').boundingBox())!;
+        const nav = (await root.getByRole('tablist', { name: 'MCP 连接选项', exact: true }).boundingBox())!;
         await scrollDown(page, root, true, { x: nav.x + nav.width / 2, y: nav.y + nav.height / 2 });
       } else await scrollDown(page, root, info.project.name === 'mobile');
       await expect.poll(() => root.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);

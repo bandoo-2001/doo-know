@@ -1,6 +1,6 @@
 import { test, expect } from '../support/browser-test';
 import type { Locator, Page } from '@playwright/test';
-import { openDocumentNote, saveDocument } from '../support/document-editor';
+import { formatButton, openDocumentNote, saveDocument } from '../support/document-editor';
 
 test.use({ actionTimeout: 10000 });
 
@@ -81,16 +81,17 @@ test('章节目录将光标放到所选标题，而不是前一段', async ({ pa
 
 test('普通段落禁用无作用的列表缩进，进入列表后可缩进子项', async ({ page, context }) => {
   await openDocumentNote(page, context, '普通段落\n\n- 第一项\n- 第二项');
-  const editor = editorFor(page),
-    toolbar = formatFor(page);
+  const editor = editorFor(page);
   await editor.locator('p').first().click();
   for (const name of ['增加缩进', '减少缩进'])
-    await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled();
+    await expect(await formatButton(page, name)).toBeDisabled();
+  await page.keyboard.press('Escape');
   await editor.locator('li p').last().click();
-  await expect(toolbar.getByRole('button', { name: '增加缩进', exact: true })).toBeEnabled();
-  await toolbar.getByRole('button', { name: '增加缩进', exact: true }).click();
+  const indent = await formatButton(page, '增加缩进');
+  await expect(indent).toBeEnabled();
+  await indent.click();
   await expect(editor.locator('li li')).toHaveText('第二项');
-  await expect(toolbar.getByRole('button', { name: '减少缩进', exact: true })).toBeEnabled();
+  await expect((await formatButton(page, '减少缩进'))).toBeEnabled();
 });
 
 test('代码块禁用不可用的颜色、对齐和标题格式', async ({ page, context }) => {
@@ -100,7 +101,7 @@ test('代码块禁用不可用的颜色、对齐和标题格式', async ({ page,
   await expect(toolbar.getByRole('combobox', { name: '段落格式', exact: true })).toBeDisabled();
   await expect(toolbar.getByRole('button', { name: '文字颜色', exact: true })).toBeDisabled();
   for (const name of ['左对齐', '居中对齐', '右对齐'])
-    await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled();
+    await expect(await formatButton(page, name)).toBeDisabled();
 });
 
 test('插入表格先选择行列数，取消不修改正文，插入后可一次撤销', async ({ page, context }) => {
@@ -131,7 +132,7 @@ test('插入表格先选择行列数，取消不修改正文，插入后可一�
 test('无效链接错误显示在对话框地址字段附近，并保留输入供修正', async ({ page, context }) => {
   await openDocumentNote(page, context, '保留正文');
   await editorFor(page).click();
-  await page.getByRole('button', { name: '插入链接', exact: true }).click();
+  await (await formatButton(page, '插入链接')).click();
   const dialog = page.locator('.editor-dialog:visible');
   await dialog.getByRole('textbox', { name: '链接文字', exact: true }).fill('错误链接');
   const address = dialog.getByRole('textbox', { name: '链接地址', exact: true });
@@ -222,7 +223,7 @@ test('表格中的链接和图片显示自己的操作条，普通单元格恢�
     formatFor(page).getByRole('combobox', { name: '段落格式', exact: true }),
   ).toBeDisabled();
   for (const name of ['代码块', '引用', '无序列表', '有序列表', '任务列表', '分隔线'])
-    await expect(formatFor(page).getByRole('button', { name, exact: true })).toBeDisabled();
+    await expect(await formatButton(page, name)).toBeDisabled();
 });
 
 test('窄屏编辑模式独占一行，章节目录使用可操作的弹出层', async ({ page, context }, info) => {
@@ -282,7 +283,7 @@ test('宽屏章节目录可收起并展开，保留当前正文和草稿', async
   await expect(page.locator('.document-outline')).toBeVisible();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await expect(editor).toContainText('保留正文。当前草稿');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
 });
 
 test('复制代码只复制当前代码块内容，不修改正文', async ({ page, context }) => {
@@ -384,9 +385,9 @@ test('上传期间显示文件名并禁用重复入口，失败后可重试原�
 });
 
 test('替换图片上传时正文发生修改，则保留原图并提供明确插入入口', async ({ page, context }) => {
-  const note = await openDocumentNote(page, context, '保留正文');
+  const note = await openDocumentNote(page, context, '保留正文\n\n图示位置');
   const editor = editorFor(page);
-  await editor.click();
+  await editor.getByText('图示位置', { exact: true }).click();
   await page.keyboard.press('End');
   await uploadImage(page, 'original.png');
   await saveDocument(page);
@@ -409,7 +410,7 @@ test('替换图片上传时正文发生修改，则保留原图并提供明确�
       page.getByRole('status').filter({ hasText: '上传中 · replacement.png' }),
     ).toBeVisible();
     await editor.locator('p').filter({ hasText: '保留正文' }).click();
-    await page.keyboard.press('ControlOrMeta+Home');
+    await page.keyboard.press('End');
     await page.keyboard.insertText('新增内容');
   } finally {
     release();
@@ -419,7 +420,7 @@ test('替换图片上传时正文发生修改，则保留原图并提供明确�
   await expect(editor.locator('img[src]')).toHaveCount(1);
   await saveDocument(page);
   const saved = (await (await page.request.get('/api/notes/' + note.id)).json()).content;
-  expect(saved).toContain('新增内容保留正文');
+  expect(saved).toContain('保留正文新增内容');
   expect(saved).toContain('original.png');
   expect(saved).not.toContain('replacement.png');
 });

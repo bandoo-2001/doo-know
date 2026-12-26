@@ -49,7 +49,7 @@ test('login and two-column workspace with manual Markdown editing', async ({ pag
   await page.getByRole('button', { name: '入门指南.md', exact: true }).first().click();
   await expect(page.locator('.cm-editor')).toBeVisible();
   await page.locator('.cm-content').fill(`# 网页修改\n\n手动保存验收 ${info.project.name}`);
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.locator('.save-state')).toContainText('已保存');
   await showRead(page);
@@ -77,8 +77,8 @@ test('returns to an unselected workspace when a root note is deleted', async ({
     await showSidebar(page);
     await page.locator('.tree-scroll').getByRole('button', { name: fileName, exact: true }).click();
     await expect(page.locator('.cm-content')).toBeVisible();
-    await clickNoteAction(page, '删除笔记');
-    await page.getByRole('button', { name: '移入回收站', exact: true }).click();
+    await clickNoteAction(page, '移入回收站');
+    await page.locator('.n-modal').getByRole('button', { name: '移入回收站', exact: true }).click();
     await expect(page.getByRole('heading', { name: '选择一篇笔记', exact: true })).toBeVisible();
     await expect(page.locator('.folder-view')).toHaveCount(0);
   } finally {
@@ -311,8 +311,8 @@ test.describe('authenticated feature acceptance', () => {
     const matchingNote = page.locator('.search-result').filter({ hasText: n.relativePath });
     await expect(matchingNote).toHaveCount(1);
     await matchingNote.click();
-    await clickNoteAction(page, '删除笔记');
-    await page.getByRole('button', { name: '移入回收站', exact: true }).click();
+    await clickNoteAction(page, '移入回收站');
+    await page.locator('.n-modal').getByRole('button', { name: '移入回收站', exact: true }).click();
     await showMainMenu(page);
     await page
       .getByRole('navigation', { name: '常用工具', exact: true })
@@ -355,7 +355,7 @@ test.describe('write failure and reauthentication', () => {
       await writeFile(history, 'BLOCK_HISTORY');
       await page.locator('.toolbar').getByRole('button', { name: /^保存/ }).click();
       await expect(page.getByText('操作失败，内容未标记为保存')).toBeVisible();
-      await expect(page.locator('.save-state')).toContainText('未保存');
+      await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
       await expect(page.locator('.cm-content')).toContainText('保留当前编辑');
     } finally {
       await unlink(history);

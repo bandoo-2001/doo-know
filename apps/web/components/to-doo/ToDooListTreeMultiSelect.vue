@@ -10,7 +10,6 @@ import {
 } from '../../to-doo-list-multi-select';
 import ToDooIcon from './ToDooIcon.vue';
 import ToDooListIcon from './ToDooListIcon.vue';
-import { createToDooPopupEscapeBoundary } from '../../to-doo-controls';
 import '../../to-doo-list-select.css';
 
 defineOptions({ inheritAttrs: false });
@@ -31,7 +30,7 @@ const emit = defineEmits<{
   change: [value: string[]];
 }>();
 const attrs = useAttrs();
-const popupEscape = createToDooPopupEscapeBoundary();
+const expanded = ref(false);
 const generatedId = 'todo-list-tree-multi-' + useId();
 const inputId = computed(() => String(attrs.id || generatedId));
 const search = ref(''),
@@ -74,8 +73,16 @@ onMounted(() => {
   void loadCatalog();
 });
 function openChanged(open: boolean) {
+  expanded.value = open;
   if (open) void loadCatalog();
   else search.value = '';
+}
+function dismissTree(event: KeyboardEvent) {
+  if (!expanded.value || event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
+  // Firefox may otherwise clear the native search input and reopen the popup.
+  event.preventDefault();
+  event.stopPropagation();
+  openChanged(false);
 }
 function nodeData(node: any): ToDooListMultiNode {
   return node.dataRef || node;
@@ -105,6 +112,7 @@ function change(value: unknown) {
     :id="inputId"
     class="todo-ant-select todo-list-tree-select todo-list-tree-multi-select"
     :value="prepared.values"
+    :open="expanded"
     :tree-data="prepared.tree"
     :disabled="disabled"
     :loading="loading"
@@ -128,8 +136,7 @@ function change(value: unknown) {
     @search="search = $event"
     @change="change"
     @click.prevent
-    @keydown.capture="popupEscape.capture"
-    @keydown="popupEscape.bubble"
+    @keydown.capture="dismissTree"
   >
     <template #title="node">
       <span class="todo-list-tree-node" :data-list-id="nodeData(node).list?.id">

@@ -169,7 +169,10 @@ function changed() {
   }
 }
 function report(cause: unknown) {
-  error.value = (cause as Error).message;
+  const message = (cause as Error).message;
+  error.value = message==='VERSION_CONFLICT'
+    ? '原文件已在其他位置更新，请先下载草稿，再重新读取。'
+    : message;
 }
 async function persist(snapshot: DocumentSessionState) {
   // An offered recovery is not adopted by this clean server-baseline session.
@@ -460,6 +463,43 @@ async function discard() {
   } finally {
     discarding.value = false;
   }
+}
+const copyNotice=ref('');
+const canCopyRecovered=computed(()=>!!props.draftScope&&!!recovered.value&&
+  recovered.value.diagram?.payloadFormat==='excalidraw'&&!recovered.value.diagram.pending&&
+  recovered.value.diagram.documentHash!==state.value?.documentHash);
+async function copyRecovered(){
+  const held=recovered.value,scope=props.draftScope;
+  if(!canCopyRecovered.value||!doc||!scope||!held||saving.value)return;
+  if(!confirm('将本机画布保存为同目录下的新白板，保留原文和恢复草稿。草稿中的 Markdown 说明请另行下载。'))return;
+  saving.value=true;
+  try{
+    const {createPrimaryDocument}=await import('../diagrams/primary-creation');
+    if(disposed||held!==recovered.value||scope!==props.draftScope)return;
+    const path=doc.relativePath.split('/');
+    const stem=path.pop()!.replace(/\.md$/i,'').slice(0,65)+'-草稿-'+crypto.randomUUID().slice(0,8);
+    const copy=await createPrimaryDocument(scope,{path:[...path,stem+'.md'].join('/'),type:'whiteboard',title:stem,source:held.content,requestId:crypto.randomUUID()});
+    copyNotice.value='已创建 '+copy.relativePath;
+    window.dispatchEvent(new CustomEvent('dooknow-workspace-changed',{detail:{noteId:copy.id}}));
+  }catch(e){report(e)}finally{saving.value=false}
+}
+async function createPreviewCopy(){
+  if(!session||!doc||dirty.value||exporting.value||session.state.type!=='whiteboard')return;
+  exporting.value=true;
+  const snapshot={...session.state},initial=doc;
+  try{
+    const {persistDiagramPreview}=await import('../diagrams/persist-preview');
+    const png=await renderPrimaryPng('whiteboard',snapshot);
+    const assets=await persistDiagramPreview({noteId:initial.id,notePath:initial.relativePath,kind:'excalidraw',source:snapshot.source,png});
+    const latest=await api<NoteDocument>('/api/notes/'+initial.id);
+    if(!assets.source||disposed||dirty.value||latest.modifiedAt!==initial.modifiedAt||latest.relativePath!==initial.relativePath)
+      throw Error('白板已变化，请重新核对后生成预览');
+    const path=initial.relativePath.split('/');
+    const stem=path.pop()!.replace(/\.md$/i,'');
+    const copy=await api<NoteDocument>('/api/notes','POST',{folderPath:path.join('/'),fileName:stem+'-预览-'+crypto.randomUUID().slice(0,8)+'.md',content:'![白板预览]('+assets.preview.markdownPath+')\n\n[图形源文件]('+assets.source.markdownPath+')\n',requestId:crypto.randomUUID()});
+    copyNotice.value='已创建 '+copy.relativePath;
+    window.dispatchEvent(new CustomEvent('dooknow-workspace-changed',{detail:{noteId:copy.id}}));
+  }catch(e){report(e)}finally{exporting.value=false}
 }
 async function png() {
   if (!session || exporting.value) return;
@@ -775,6 +815,14 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
             </button>
             <button
               type="button"
+              v-if="state?.type==='whiteboard'&&!embedded"
+              aria-label="生成 Markdown 预览笔记"
+              title="生成 Markdown 预览笔记"
+              :disabled="exporting||dirty||!editable"
+              @click="createPreviewCopy"
+            ><Icon name="file" :size="18"/></button>
+            <button
+              type="button"
               aria-label="导出 PNG"
               title="导出 PNG"
               :disabled="exporting || !editable"
@@ -784,6 +832,7 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
             </button>
           </div>
         </div>
+        <small v-if="copyNotice" @click="copyNotice=''">{{copyNotice}}</small>
         <nav class="mode-row" aria-label="图形视图">
           <div class="mode-tabs">
             <button
@@ -828,7 +877,9 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
       ><button :disabled="saving" @click="load">重新读取</button
       ><button @click="downloadDraft">下载草稿</button>
     </div>
+    <button v-if="canCopyRecovered" :disabled="saving" @click="copyRecovered">另存画布草稿为新白板</button>
     <DraftRecovery
+      :busy="saving"
       v-if="recovered"
       :draft="recovered"
       :base-changed="recovered.diagram?.documentHash !== state?.documentHash"

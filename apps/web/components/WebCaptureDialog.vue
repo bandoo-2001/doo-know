@@ -18,10 +18,11 @@ const emit = defineEmits<{
 }>();
 
 const emptyCapture: WebCapture = { title: '', sourceUrl: '', markdown: '' };
-const url = ref('');
+const props=defineProps<{initial?:WebCapture}>();
+const url = ref(props.initial?.sourceUrl||'');
 const urlInput = ref<{ focus: (options?: { cursor: 'all' }) => void }>();
 const previewHeading = ref<HTMLElement>();
-const capture = ref({ ...emptyCapture });
+const capture = ref({ ...(props.initial || emptyCapture) });
 const editing = ref(false);
 const busy = ref(false);
 const error = ref('');
@@ -34,7 +35,7 @@ const preview = computed(() =>
     FORBID_ATTR: ['href'],
   }),
 );
-const extracted = computed(() => !!capture.value.sourceUrl);
+const extracted = computed(() => !!capture.value.sourceUrl || !!capture.value.markdown);
 const sourceUrl = computed(() => httpUrl(capture.value.sourceUrl));
 const canSubmit = computed(() =>
   extracted.value

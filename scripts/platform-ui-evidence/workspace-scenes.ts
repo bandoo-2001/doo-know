@@ -198,8 +198,8 @@ export const workspaceScenes: Scene[] = [
     // The journal legitimately rewrites an ordinary relative link. A long,
     // reference-free document exercises the actual bounded cross-directory scan.
     await large(env);
-    await clickNoteAction(env.page, '移动或重命名');
-    const dialog = card('移动或重命名笔记')(env.page);
+    await clickNoteAction(env.page, '重命名或移动');
+    const dialog = card('重命名或移动笔记')(env.page);
     await dialog.locator('.directory-select .ant-select-selector').click();
     await dialog.getByRole('combobox', { name: '目标目录', exact: true }).fill(destination);
     await env.page.locator('.directory-tree-popup:visible').getByTitle(destination, { exact: true }).click();

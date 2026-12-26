@@ -83,9 +83,9 @@ test('more actions remain distinguishable and clickable in dark and light note a
     await page.evaluate(async theme => { const path = '/preferences.ts'; (await import(path)).setEditorPreferences({ theme }); }, theme);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const more = page.getByRole('button', { name: '更多操作', exact: true });
-    await expect(more).toBeVisible(); await expect(page.locator('.shared-status')).toBeVisible();
+    await expect(more).toBeVisible(); await expect(page.locator('.share-button.is-shared')).toBeVisible();
     await readableContrast(more, info, theme + '-note-more');
-    await readableContrast(page.locator('.shared-status'), info, theme + '-shared-status', 4.5);
+    await readableContrast(page.locator('.share-button.is-shared'), info, theme + '-shared-status', 4.5);
     await page.screenshot({ path: info.outputPath(theme + '-note-more.png'), animations: 'disabled' });
     await more.click(); await expect(page.locator('.note-action-menu')).toBeVisible(); await page.keyboard.press('Escape');
   }

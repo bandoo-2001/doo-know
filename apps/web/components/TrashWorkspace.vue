@@ -2,8 +2,10 @@
 import { DOO_ASSETS_DIRECTORY } from '../../../shared/storage-paths';
 import { withOperationPreviews } from '../diagrams/operation-previews';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useMediaQuery } from '@vueuse/core';
 import { Modal as AModal } from 'ant-design-vue';
 import { api, ApiError } from '../api';
+import { compactWorkspaceQuery } from '../workspace-layout';
 import type { ManagementBatchResult, ManagementItemResult, ManagementTrashItem, ManagementTrashPage, ManagementTrashPurgeInput, ManagementTrashRestoreInput } from '../../../shared/management-contracts';
 
 const emit = defineEmits<{ 'open-note': [id: string]; changed: []; back: [] }>();
@@ -37,6 +39,13 @@ const page = ref<ManagementTrashPage>(),
 let storageKey = '',
   disposed = false;
 const locked = computed(() => busy.value || !!pending.value || !!purgeDraft.value);
+const compact = useMediaQuery(compactWorkspaceQuery);
+const filtersOpen = ref(false);
+const batchOpen = ref(false);
+const filtersActive = computed(() => !!activeQuery.value || availability.value !== 'all');
+watch(() => selected.value.length, (length) => {
+  if (length) batchOpen.value = true;
+});
 const visibleItems = computed(() =>
   (page.value?.items || []).filter(
     (item) =>
@@ -421,9 +430,8 @@ onBeforeUnmount(() => {
   <section class="trash-workspace" aria-labelledby="trash-heading" :aria-busy="loading || busy">
     <header class="trash-heading">
       <div>
-        <p class="eyebrow">知识库管理</p>
         <h1 id="trash-heading">回收站</h1>
-        <p class="muted">笔记和文件夹均可恢复，保留原笔记标识；原位置被占用时，可以更换名称。</p>
+        <p v-if="!compact" class="muted">笔记和文件夹均可恢复，保留原笔记标识；原位置被占用时，可以更换名称。</p>
       </div>
       <button class="action" type="button" @click="emit('back')">返回笔记</button>
     </header>
@@ -439,7 +447,15 @@ onBeforeUnmount(() => {
     <p v-if="storageWarning" class="callout warning" role="status">{{ storageWarning }}</p>
     <p v-if="mutationError" class="callout error" role="alert">{{ mutationError }}</p>
     <p v-if="notice" class="callout success" role="status" aria-live="polite">{{ notice }}</p>
-    <form class="trash-search" @submit.prevent="search">
+    <div v-if="compact" class="trash-compact-tools">
+      <button type="button" class="action" aria-controls="trash-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+        {{ filtersActive ? '筛选（已应用）' : '筛选' }}
+      </button>
+      <button v-if="page?.items.length" type="button" class="action" aria-controls="trash-selection" :aria-expanded="batchOpen" @click="batchOpen = !batchOpen">
+        批量操作<span v-if="selected.length"> · {{ selected.length }} 项</span>
+      </button>
+    </div>
+    <form v-show="!compact || filtersOpen" id="trash-filters" class="trash-search" @submit.prevent="search">
       <label class="search-field"
         ><span>搜索回收站</span
         ><input
@@ -468,7 +484,7 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="loading && !page" class="empty" role="status">正在读取回收站…</p>
     <template v-if="page">
-      <div class="selection-bar">
+      <div v-show="!compact || batchOpen" id="trash-selection" class="selection-bar">
         <label class="check-label"
           ><input
             type="checkbox"
@@ -695,6 +711,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .trash-heading,
+.trash-compact-tools,
 .selection-bar,
 .batch-actions,
 .item-actions,
@@ -709,6 +726,10 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   margin-bottom: 24px;
+}
+.trash-compact-tools {
+  gap: 8px;
+  margin: 0 0 8px;
 }
 h1,
 h2,
@@ -730,7 +751,6 @@ h2 {
 p {
   line-height: 1.75;
 }
-.eyebrow,
 .muted,
 .item-meta {
   color: var(--muted, #7188a3);
@@ -969,7 +989,13 @@ input[type='checkbox'] {
 }
 @media (max-width: 743px) {
   .trash-workspace {
-    padding-top: 22px;
+    padding-top: 14px;
+  }
+  .trash-heading {
+    margin-bottom: 12px;
+  }
+  .trash-heading h1 {
+    margin: 3px 0;
   }
   .trash-search {
     flex-wrap: wrap;

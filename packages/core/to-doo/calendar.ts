@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import ICAL from 'ical.js';
-import type { ToDooDateTime } from '../../../shared/to-doo-contracts.js';
+import { toDooCalendarPlanSchema, type ToDooCalendarTodoTiming, type ToDooDateTime } from '../../../shared/to-doo-contracts.js';
+import { addDays, dateTimeInstant } from './recurrence.js';
 
 export type CalendarItem = {
   component: 'VEVENT' | 'VTODO';
@@ -11,6 +12,7 @@ export type CalendarItem = {
   description: string;
   start: ToDooDateTime;
   end: ToDooDateTime | null;
+  todo?: ToDooCalendarTodoTiming;
   allDay: boolean;
   status: string | null;
   rrule: string | null;
@@ -103,6 +105,8 @@ export function parseCalendar(
     'dtend',
     'due',
     'duration',
+    'completed',
+    'x-dooknow-time-block',
     'summary',
     'description',
     'status',
@@ -120,10 +124,10 @@ export function parseCalendar(
     const uid = String(component.getFirstPropertyValue('uid') ?? '');
     if (!uid || uid.length > 1000)
       throw new CalendarFormatError('Calendar item requires a bounded UID');
-    const start = dateTime(
-      component.getFirstProperty('dtstart') ?? component.getFirstProperty('due'),
-      options.timeZone,
-    );
+    const isTodo = component.name === 'vtodo';
+    const plan = dateTime(component.getFirstProperty('dtstart'), options.timeZone);
+    const due = dateTime(component.getFirstProperty('due'), options.timeZone);
+    const start = plan ?? due;
     if (!start) throw new CalendarFormatError('Calendar item requires DTSTART or DUE');
     let end = dateTime(component.getFirstProperty('dtend'), options.timeZone);
     const duration = component.getFirstPropertyValue('duration') as ICAL.Duration | null;
@@ -137,6 +141,29 @@ export function parseCalendar(
         ...start,
         date: startTime.toString().slice(0, 10),
         time: start.time ? startTime.toString().slice(11, 16) : null,
+      };
+    }
+    let todo: ToDooCalendarTodoTiming | undefined;
+    if (isTodo) {
+      const completed = component.getFirstPropertyValue('completed')?.toString();
+      if (completed && (!completed.endsWith('Z') || !Number.isFinite(Date.parse(completed))))
+        throw new CalendarFormatError('Invalid VTODO completion date');
+      const plans = component.getAllProperties('x-dooknow-time-block').map(property => {
+        try {
+          return toDooCalendarPlanSchema.parse(JSON.parse(String(property.getFirstValue())));
+        } catch {
+          throw new CalendarFormatError('Invalid To Doo calendar time block');
+        }
+      });
+      const minutes = duration ? Math.ceil(duration.toSeconds() / 60) : null;
+      if (minutes !== null && (minutes < 1 || minutes > 525600))
+        throw new CalendarFormatError('VTODO duration is outside the supported range');
+      todo = {
+        plan,
+        due: due ?? (plan && duration ? end : null),
+        completedAt: completed ? new Date(completed).toISOString() : null,
+        ...(minutes !== null ? { durationMinutes: minutes } : {}),
+        ...(plans.length ? { plans } : {}),
       };
     }
     const recurrenceProperty = component.getFirstProperty('recurrence-id');
@@ -178,7 +205,7 @@ export function parseCalendar(
         'Calendar title or description exceeds application limits; split or map the input explicitly',
       );
     items.push({
-      component: component.name === 'vtodo' ? 'VTODO' : 'VEVENT',
+      component: isTodo ? 'VTODO' : 'VEVENT',
       uid,
       recurrenceId,
       recurrenceTimeZone,
@@ -186,6 +213,7 @@ export function parseCalendar(
       description,
       start,
       end,
+      ...(todo ? { todo } : {}),
       allDay: start.time === null,
       status: component.getFirstPropertyValue('status')
         ? String(component.getFirstPropertyValue('status'))
@@ -252,6 +280,13 @@ function rawDate(
   );
   return result;
 }
+function wallMillis(value: ToDooDateTime) {
+  return Date.parse(value.date + 'T' + (value.time ?? '00:00') + ':00Z');
+}
+function shiftCalendarTime(value: ToDooDateTime, offset: number): ToDooDateTime {
+  const shifted = new Date(wallMillis(value) + offset).toISOString();
+  return { ...value, date: shifted.slice(0, 10), time: value.time === null ? null : shifted.slice(11, 16) };
+}
 export function expandCalendar(
   items: CalendarItem[],
   options: { from: string; to: string; limit?: number },
@@ -312,10 +347,6 @@ export function expandCalendar(
     } else dates.add(item.start.date + (item.start.time ? 'T' + item.start.time + ':00' : ''));
     for (const date of item.additionalDates) dates.add(date.replace(/Z$/, ''));
     const excluded = new Set(item.excludedDates.map((date) => date.replace(/Z$/, '')));
-    const span = item.end
-      ? Date.parse(item.end.date + 'T' + (item.end.time ?? '00:00') + ':00Z') -
-        Date.parse(item.start.date + 'T' + (item.start.time ?? '00:00') + ':00Z')
-      : null;
     for (const date of [...dates].sort()) {
       if (excluded.has(date) || excluded.has(date.slice(0, 10))) continue;
       const identity = JSON.stringify([item.uid, date.replace(/Z$/, '')]);
@@ -330,21 +361,23 @@ export function expandCalendar(
         date: date.slice(0, 10),
         time: item.start.time === null ? null : date.slice(11, 16),
       };
-      let end: ToDooDateTime | null = null;
-      if (span !== null) {
-        const value = new Date(
-          Date.parse(start.date + 'T' + (start.time ?? '00:00') + ':00Z') + span,
-        );
-        end = {
-          ...item.end!,
-          date: value.toISOString().slice(0, 10),
-          time: item.end!.time === null ? null : value.toISOString().slice(11, 16),
-        };
-      }
+      const offset = wallMillis(start) - wallMillis(item.start);
+      const days = Math.round((Date.parse(start.date) - Date.parse(item.start.date)) / 86400000);
+      const shift = (value: ToDooDateTime | null) => value && shiftCalendarTime(value, offset);
       append({
         ...item,
         start,
-        end,
+        end: shift(item.end),
+        ...(item.todo ? { todo: {
+          ...item.todo,
+          plan: shift(item.todo.plan),
+          due: shift(item.todo.due),
+          ...(item.todo.plans ? { plans: item.todo.plans.map(plan => ({
+            ...plan,
+            start: shiftCalendarTime(plan.start, offset),
+            dateEndExclusive: plan.dateEndExclusive && addDays(plan.dateEndExclusive, days),
+          })) } : {}),
+        } } : {}),
         recurrenceId: date,
         recurrenceTimeZone: item.start.timeZone,
         rrule: null,
@@ -436,7 +469,7 @@ export function exportCalendar(
   ];
   const zones = new Map<string, { from: number; to: number }>();
   for (const item of items)
-    for (const value of [item.start, item.end])
+    for (const value of [item.start, item.end, item.todo?.plan, item.todo?.due])
       if (value?.time && value.timeMode !== 'floating' && value.timeZone !== 'UTC') {
         const year = Number(value.date.slice(0, 4)),
           range = zones.get(value.timeZone);
@@ -459,15 +492,34 @@ export function exportCalendar(
       'DTSTAMP:19700101T000000Z',
       'SUMMARY:' + escapeText(item.title),
     );
-    const start = formatTime(item.start);
-    lines.push((component === 'VTODO' ? 'DUE' : 'DTSTART') + start.parameter + ':' + start.value);
-    if (item.end && component === 'VEVENT') {
-      const end = formatTime(item.end);
-      lines.push('DTEND' + end.parameter + ':' + end.value);
+    const writeTime = (name: string, value: ToDooDateTime) => {
+      const formatted = formatTime(value);
+      lines.push(name + formatted.parameter + ':' + formatted.value);
+    };
+    if (component === 'VTODO') {
+      const todo = item.todo ?? { plan: null, due: item.start, completedAt: null };
+      const { plan, due } = todo;
+      // Standard clients require matching value types and a due date after DTSTART.
+      const standardPlan = plan && (!due || ((plan.time === null) === (due.time === null) &&
+        (plan.time === null ? plan.date < due.date : dateTimeInstant(plan).getTime() < dateTimeInstant(due).getTime())));
+      if (standardPlan) writeTime('DTSTART', plan);
+      if (due) writeTime('DUE', due);
+      if (!due && todo.durationMinutes && standardPlan)
+        lines.push('DURATION:PT' + todo.durationMinutes + 'M');
+      if (todo.completedAt)
+        lines.push('COMPLETED:' + todo.completedAt.slice(0, 19).replace(/[-:]/g, '') + 'Z');
+      for (const block of todo.plans ?? [])
+        lines.push('X-DOOKNOW-TIME-BLOCK;VALUE=TEXT:' + escapeText(JSON.stringify(block)));
+    } else {
+      writeTime('DTSTART', item.start);
+      if (item.end) writeTime('DTEND', item.end);
     }
     if (options.includeDescription && item.description)
       lines.push('DESCRIPTION:' + escapeText(item.description));
-    if (item.status && /^[A-Z-]+$/.test(item.status)) lines.push('STATUS:' + item.status);
+    if (item.status && (component === 'VTODO'
+      ? ['NEEDS-ACTION', 'IN-PROCESS', 'COMPLETED', 'CANCELLED']
+      : ['TENTATIVE', 'CONFIRMED', 'CANCELLED']).includes(item.status))
+      lines.push('STATUS:' + item.status);
     if (item.rrule) {
       try {
         lines.push('RRULE:' + ICAL.Recur.fromString(item.rrule).toString());

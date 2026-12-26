@@ -12,6 +12,7 @@ import {
   MenuItem as AMenuItem,
   Segmented as ASegmented,
 } from 'ant-design-vue';
+import ToDooDaySchedule from './ToDooDaySchedule.vue';
 import ToDooDateField from './ToDooDateField.vue';
 import ToDooSelect from './ToDooSelect.vue';
 import ToDooIcon from './ToDooIcon.vue';
@@ -110,7 +111,7 @@ watch(today, async () => {
   await props.model.load({
     ...state.query,
     ...range,
-    filter: { ...state.filter },
+    filter: { ...state.filter, ...(!props.timeline ? range : {}) },
     cursor: undefined,
   });
 });
@@ -284,8 +285,13 @@ function timelineSummary(item: ToDooItem) {
     parts.push('截止在当前区间外：' + deadlineLabel(item));
   return parts.join(' · ');
 }
+const itemByOccurrence = computed(() => {
+  const index = new Map<string, ToDooItem>();
+  for (const item of items.value) if (item.occurrence) index.set(item.occurrence.id, item);
+  return index;
+});
 function itemFor(id: string | null) {
-  return items.value.find((i) => i.occurrence?.id === id);
+  return id ? itemByOccurrence.value.get(id) : undefined;
 }
 let blockOpen = 0,
   calendarActive = true;
@@ -294,6 +300,7 @@ onActivated(() => {
 });
 onDeactivated(() => {
   calendarActive = false;
+  scheduleDay.value = '';
   blockOpen++;
 });
 function showTaskPicker() {
@@ -437,21 +444,86 @@ function monthEntries(date: string): MonthEntry[] {
     append({ kind: 'anniversary', key: 'anniversary:' + anniversary.id, anniversary }, true);
   return entries.sort((left, right) => left.timeOrder - right.timeOrder || left.sourceOrder - right.sourceOrder);
 }
-const agendaDays = computed(() =>
-  (props.view === 'week'
-    ? weekDays.value
-    : days.value.filter((day) => day.slice(0, 7) === anchor.value.slice(0, 7))
-  ).filter(
-    (day) =>
-      showEmptyDates.value ||
-      day === anchor.value ||
-      day === today.value ||
-      blocks(day).length > 0 ||
-      due(day).length > 0 ||
-      external(day).length > 0 ||
-      anniversaries(day).length > 0,
-  ),
-);
+// Calendar cells, the expanded day and the phone agenda share sorting and date boundaries.
+const scheduleDay = ref('');
+const agenda = ref<HTMLElement>();
+const scheduleList = ref<HTMLElement>();
+watch(scheduleList, panel => panel?.focus({ preventScroll: true }), { flush: 'post' });
+const entriesByDay = computed(() => new Map(days.value.map(day => [day, monthEntries(day)])));
+const agendaDays = computed(() => days.value.filter(day =>
+  (props.view === 'week' || day.slice(0, 7) === anchor.value.slice(0, 7)) &&
+  (showEmptyDates.value || day === anchor.value || day === today.value || entriesByDay.value.get(day)?.length),
+));
+const schedules = computed(() => new Map(days.value.map(day => [
+  day, (entriesByDay.value.get(day) || []).map(entry => scheduleRow(entry, day)),
+])));
+function scheduleRow(entry: MonthEntry, day: string) {
+  const { key, kind } = entry;
+  switch (entry.kind) {
+    case 'block': {
+      const item = itemFor(entry.block.occurrenceId);
+      const segment = blockSegment(entry.block, day);
+      return { key, kind, title: item?.title || entry.block.title || '时间安排',
+        time: segment?.time || (entry.block.allDay ? '全天' : '待定'),
+        description: entry.block.allDay ? '全天安排' :
+          (segment?.time ? '计划' : '未指定时刻') + ' · ' + (segment?.duration ?? entry.block.durationMinutes) + ' 分钟',
+        done: item?.status === 'done' };
+    }
+    case 'deadline':
+      return { key, kind, title: entry.item.title, time: deadline(entry.item)?.time || '当天',
+        description: '截止 · ' + day, done: entry.item.status === 'done' };
+    case 'external': {
+      const segment = externalSegment(entry.event, day);
+      const period = segment?.time
+        ? segment.time + '—' + segment.endTime + ' · ' + segment.duration + ' 分钟'
+        : '全天';
+      return { key, kind, title: entry.event.title, time: segment?.time || '全天',
+        description: (entry.event.readOnly ? '只读事件' : '日历事件') + ' · ' + period };
+    }
+    case 'anniversary':
+      return { key, kind, title: entry.anniversary.name, anniversaryId: entry.anniversary.id,
+        time: '全天', description: '纪念日' };
+  }
+}
+function openScheduleEntry(day: string, key: string) {
+  const entry = entriesByDay.value.get(day)?.find(value => value.key === key);
+  if (!entry) return;
+  scheduleDay.value = '';
+  switch (entry.kind) {
+    case 'block': return openBlock(entry.block);
+    case 'deadline': return emit('open', entry.item);
+    case 'external': return inspectExternal(entry.event);
+    case 'anniversary': return emit('edit', 'anniversary', entry.anniversary);
+  }
+}
+function createOnDay(date: string) {
+  scheduleDay.value = '';
+  emit('create-task', { planDate: date });
+}
+function scrollToAnchor() {
+  const panel = agenda.value;
+  if (!panel?.clientHeight) return;
+  const target = panel.querySelector<HTMLElement>('.todo-agenda-day[data-date="' + anchor.value + '"]');
+  if (target) {
+    const inset = panel.querySelector<HTMLElement>('.todo-agenda-toolbar')?.offsetHeight ?? 0;
+    panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - inset;
+  }
+}
+// Only reposition on entry or a date change. Background refreshes must not undo scrolling.
+let pendingAgendaScroll = true;
+watch([anchor, () => props.view, () => props.timeline, mobilePresentation], () => {
+  scheduleDay.value = '';
+  pendingAgendaScroll = true;
+});
+watch([agenda, anchor, () => props.view, () => state.loading, mobilePresentation], () => {
+  if (!pendingAgendaScroll || !agenda.value || state.loading || props.timeline) return;
+  pendingAgendaScroll = false;
+  scrollToAnchor();
+}, { flush: 'post' });
+function goToToday() {
+  if (anchor.value === today.value && !props.timeline) scrollToAnchor();
+  emit('navigate', { date: today.value, calendarView: props.view });
+}
 function drag(event: DragEvent, id: string) {
   event.dataTransfer?.setData('application/x-to-doo-block', id);
 }
@@ -495,6 +567,14 @@ async function drop(event: DragEvent, date: string, time?: string) {
   } else await props.model.saveEntity('timeBlock', { ...b, start }, b.revision, '计划时间已更新');
 }
 async function preview() {
+  // Unscheduled work is not part of the visible month/week. Only fetch
+  // those candidates when the user explicitly requests a planning preview.
+  if (!props.timeline && state.snapshot?.workspace && state.query.filter?.from) {
+    const date = anchor.value, dataset = state.snapshot.datasetId;
+    const loaded = await props.model.load({ ...state.query, filter: { ...state.filter }, cursor: undefined });
+    if (!loaded || !calendarActive || !planOpen.value || state.query.view !== 'calendar' ||
+        date !== anchor.value || dataset !== state.snapshot?.datasetId) return;
+  }
   const chosen = items.value
     .filter(
       (i) =>
@@ -784,13 +864,23 @@ watch(
       ><AButton
         class="todo-button"
         html-type="button"
-        @click="emit('navigate', { date: today, calendarView: view })"
+        @click="goToToday"
         type="default"
       >
         今天
       </AButton>
     </div>
-    <div class="todo-actions">
+    <div v-if="!timeline" class="todo-mobile-calendar-choice">
+      <ASegmented
+        aria-label="手机日历展示"
+        v-model:value="mobilePresentation"
+        :options="[
+          { label: '议程', value: 'agenda' },
+          { label: '网格', value: 'grid' },
+        ]"
+      />
+    </div>
+    <div class="todo-actions todo-calendar-tools">
       <ASegmented
         v-if="!timeline && !contextualNavigation"
         aria-label="日历视图"
@@ -802,7 +892,7 @@ watch(
         @change="calendarViewChanged"
       />
       <APopover v-model:open="displayOpen" trigger="click" placement="bottomRight" overlay-class-name="todo-ant-popup todo-calendar-display-popup">
-        <AButton ref="displayTrigger" html-type="button" @keydown.esc.stop.prevent="closeDisplay" type="default" class="todo-button" :aria-expanded="displayOpen">显示内容</AButton>
+        <AButton ref="displayTrigger" html-type="button" @keydown.esc.stop.prevent="closeDisplay" type="default" class="todo-button" aria-label="显示内容" title="显示内容" :aria-expanded="displayOpen">显示<span class="todo-calendar-long-label">内容</span></AButton>
         <template #content>  <div class="todo-calendar-options todo-calendar-display-panel"
           @keydown.capture="displayEscape.capture" @keydown="displayKeydown">
     <label class="todo-calendar-jump"
@@ -830,12 +920,14 @@ watch(
         class="todo-button"
         html-type="button"
         type="default"
+        aria-label="安排已有任务"
+        title="安排已有任务"
         @click="showTaskPicker"
-        >安排已有任务</AButton
+        >安排<span class="todo-calendar-long-label">已有任务</span></AButton
       >
-      <AButton class="todo-button" html-type="button" type="default" @click="emit('edit', 'timeBlock', undefined, { start: { date: anchor, time: '09:00', timeZone: state.snapshot?.settings.timeZone || 'UTC' } })">＋ 预留时间</AButton>
+      <AButton class="todo-button" html-type="button" type="default" aria-label="＋ 预留时间" title="预留时间" @click="emit('edit', 'timeBlock', undefined, { start: { date: anchor, time: '09:00', timeZone: state.snapshot?.settings.timeZone || 'UTC' } })"><span class="todo-calendar-long-label">＋ </span>预留<span class="todo-calendar-long-label">时间</span></AButton>
       <ADropdown :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
-        <AButton html-type="button" type="text" aria-label="日历工具">更多</AButton>
+        <AButton html-type="button" type="text" aria-label="日历工具" title="更多日历工具"><ToDooIcon name="more" :size="18" /></AButton>
         <template #overlay><AMenu :selectable="false">
           <AMenuItem key="continuous" @click="planOpen = true">连续安排</AMenuItem>
         </AMenu></template>
@@ -1001,16 +1093,6 @@ watch(
     </div>
   </template>
   <template v-else>
-    <div class="todo-mobile-calendar-choice">
-      <ASegmented
-        aria-label="手机日历展示"
-        v-model:value="mobilePresentation"
-        :options="[
-          { label: '议程', value: 'agenda' },
-          { label: '网格', value: 'grid' },
-        ]"
-      />
-    </div>
     <div
       class="todo-calendar-grid-scroll"
       :class="{ 'is-mobile-grid': mobilePresentation === 'grid' }"
@@ -1045,7 +1127,18 @@ watch(
           >
             {{ day.slice(0, 7) !== anchor.slice(0, 7) ? Number(day.slice(5, 7)) + '/' : ''
             }}{{ Number(day.slice(-2)) }}</button
-          ><div class="todo-month-day-events"><template v-for="entry in monthEntries(day)" :key="entry.key"><button
+          >
+          <button
+            v-if="entriesByDay.get(day)?.length"
+            class="todo-day-count"
+            type="button"
+            aria-haspopup="dialog"
+            :aria-label="'查看 ' + day + ' 的 ' + entriesByDay.get(day)?.length + ' 项日程'"
+            title="展开当天日程"
+            @click="scheduleDay = day"
+            @keydown.esc.stop.prevent="scheduleDay = ''"
+          >{{ entriesByDay.get(day)?.length }} 项</button>
+          <div class="todo-month-day-events"><template v-for="entry in entriesByDay.get(day)" :key="entry.key"><button
             v-if="entry.kind === 'block'"
             type="button"
             draggable="true"
@@ -1240,7 +1333,7 @@ watch(
       {{ readableEvent.title }} · {{ readableEvent.time }}—{{ readableEvent.endTime }} ·
       {{ readableEvent.duration }} 分钟
     </p>
-    <div class="todo-mobile-agenda" :class="{ 'is-mobile-grid': mobilePresentation === 'grid' }">
+    <div ref="agenda" class="todo-mobile-agenda" :class="{ 'is-mobile-grid': mobilePresentation === 'grid' }">
       <div class="todo-agenda-toolbar">
         <AButton
           html-type="button"
@@ -1255,66 +1348,18 @@ watch(
         v-for="day in agendaDays"
         :key="day"
         class="todo-panel todo-agenda-day"
+        :class="{ 'is-today': day === today }"
         :data-date="day"
       >
-        <h3 class="todo-panel-header">{{ label(day) }}{{ day === today ? ' · 今天' : '' }}</h3>
-        <AButton
-          v-for="b in blocks(day)"
-          :key="b.id"
-          class="todo-saved-row todo-text-button todo-agenda-plan"
-          :class="{ 'is-done': itemFor(b.occurrenceId)?.status === 'done' }"
-          html-type="button"
-          @click="openBlock(b)"
-          type="text"
-        >
-          <span>{{ blockSegment(b, day)?.time || (b.allDay ? '全天' : '未指定时刻') }}</span
-          ><span
-            >{{ itemFor(b.occurrenceId)?.status === 'done' ? '✓ ' : ''
-            }}{{ itemFor(b.occurrenceId)?.title || b.title || '时间安排'
-            }}<small>{{
-              b.allDay ? '全天安排' : blockSegment(b, day)?.duration + ' 分钟'
-            }}</small></span
-          ></AButton
-        ><AButton
-          v-for="item in due(day)"
-          :key="item.key"
-          html-type="button"
-          class="todo-saved-row todo-text-button todo-agenda-plan"
-          :class="{ 'is-done': item.status === 'done' }"
-          @click="emit('open', item)"
-          type="text"
-        >
-          ◆ 截止 {{ deadlineLabel(item) }} · {{ item.title }}
-        </AButton>
-        <AButton
-          v-for="e in external(day)"
-          :key="e.id"
-          html-type="button"
-          class="todo-saved-row todo-text-button"
-          @click="inspectExternal(e)"
-          type="text"
-        >
-          <span
-            >{{ e.title }} · {{ e.readOnly ? '只读事件' : '日历事件'
-            }}<small
-              >{{ externalSegment(e, day)?.time || '全天'
-              }}<template v-if="externalSegment(e, day)?.time"
-                >—{{ externalSegment(e, day)?.endTime }} ·
-                {{ externalSegment(e, day)?.duration }} 分钟</template
-              ></small
-            ></span
-          >
-        </AButton>
-        <AButton
-          v-for="a in anniversaries(day)"
-          :key="a.id"
-          type="text"
-          class="todo-saved-row todo-text-button"
-          :data-anniversary-id="a.id"
-          :data-date="day"
-          @click="emit('edit', 'anniversary', a)"
-          >◇ {{ a.name }} · 纪念日</AButton
-        >
+        <h3 class="todo-panel-header">
+          <span>{{ label(day) }}{{ day === today ? ' · 今天' : '' }}</span>
+          <small v-if="entriesByDay.get(day)?.length">{{ entriesByDay.get(day)?.length }} 项</small>
+        </h3>
+        <ToDooDaySchedule
+          :date="day"
+          :entries="schedules.get(day) || []"
+          @select="openScheduleEntry(day, $event)"
+        />
         <AButton
           html-type="button"
           class="todo-link todo-pad"
@@ -1325,6 +1370,32 @@ watch(
         </AButton>
       </section>
     </div>
+    <AModal
+      :open="!!scheduleDay"
+      :title="scheduleDay ? label(scheduleDay) + ' · 当天日程' : ''"
+      :width="480"
+      :destroy-on-close="true"
+      wrap-class-name="todo-ant-modal todo-day-schedule-modal"
+      @cancel="scheduleDay = ''"
+    >
+      <div
+        v-if="scheduleDay"
+        ref="scheduleList"
+        class="todo-day-schedule"
+        tabindex="-1"
+        @keydown.esc.stop.prevent="scheduleDay = ''"
+      >
+        <ToDooDaySchedule
+          :date="scheduleDay"
+          :entries="schedules.get(scheduleDay) || []"
+          @select="openScheduleEntry(scheduleDay, $event)"
+        />
+      </div>
+      <template #footer>
+        <AButton @click="scheduleDay = ''">关闭</AButton>
+        <AButton type="primary" @click="createOnDay(scheduleDay)">添加当天任务</AButton>
+      </template>
+    </AModal>
   </template>
   <div
     v-if="showHabits && state.snapshot?.habits.some((h) => !h.deletedAt)"
@@ -1392,7 +1463,7 @@ watch(
       ><ToDooDateField v-model="planTime" type="time" aria-label="连续安排开始时间" /><AButton
         class="todo-button"
         html-type="button"
-        :disabled="state.busy || !planTime"
+        :disabled="state.busy || state.loading || !planTime"
         :loading="state.busy"
         @click="preview"
         type="default"
@@ -1508,16 +1579,20 @@ watch(
   outline-offset: -2px;
 }
 .todo-agenda-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--todo-paper);
   display: flex;
   justify-content: flex-end;
 }
 .todo-agenda-toolbar .ant-btn {
-  font-size: 11px;
+  font-size: var(--todo-caption-size);
   color: var(--todo-muted);
 }
 @container (max-width: 650px) {
   .todo-calendar-toolbar > .todo-actions {
-    gap: 8px;
+    gap: var(--todo-space-4);
   }
   .todo-calendar-display-panel {
     align-items: flex-start;

@@ -11,7 +11,6 @@ import type { DirectoryInfo, OrganizeInput, OrganizationReply } from '../../../s
 import '../whiteboards/whiteboards.css';
 import { createPrimaryDocument, pendingCreation, cancelCreation, type PendingCreation } from '../diagrams/primary-creation';
 import { diagramFences } from '../../../shared/diagram-fences';
-import { createEditorSnippet, type EditorSnippet } from '../../../shared/editor-snippets';
 import { findDiagramRange, withDiagramPreview } from '../editor/diagram-edits';
 import { hashDiagramCode, stripDiagramPreviews, type DiagramSaveNeed } from '../../../shared/diagram-portability';
 
@@ -28,7 +27,7 @@ import { knowledgeMarkdown } from '../../../shared/knowledge-markdown';
 import { defineAsyncComponent, reactive, ref, computed, onMounted, onBeforeUnmount, watch, nextTick, useId } from 'vue';
 import { useNoteTemplates } from '../useNoteTemplates';
 import type { TemplateKey } from '../note-templates';
-import type { NoteTask } from '../../../shared/note-tasks';
+import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { NModal, NAlert } from 'naive-ui';
 import { Button as AButton, Input as AInput, Alert as AAlert, Select as ASelect, Popover as APopover, Dropdown as ADropdown, Menu as AMenu, MenuItem as AMenuItem } from 'ant-design-vue';
 import ToDooCaptureDialog from './to-doo/ToDooCaptureDialog.vue';
@@ -43,10 +42,11 @@ import { copyText } from '../copy-text';
 import Icon from './Icon.vue';
 import LoadingState from './LoadingState.vue';
 import TreeBranch from './TreeBranch.vue';
-import NotebookHome from './NotebookHome.vue';
 import TreeContextMenu, { type TreeAction } from './TreeContextMenu.vue';
-import NoteCollection from './NoteCollection.vue';
 import CollectionWorkspace from './CollectionWorkspace.vue';
+import NotebookHome from './NotebookHome.vue';
+import FolderNavigation from './FolderNavigation.vue';
+import SearchMatchText from './SearchMatchText.vue';
 import { createCollectionFeed } from '../collection-feed';
 import type { CollectionNote } from '../../../shared/collection-contracts';
 import NoteEditorHost from './NoteEditorHost.vue';
@@ -56,10 +56,12 @@ import { documentEditorEnabled } from '../editor/compatibility';
 import type { EditorKind, ImageReplacementTarget, SelectionBookmark } from '../editor/contracts';
 import { handleSaveShortcut } from '../editor/keyboard-shortcuts';
 import { captureAssetTarget, resolveAssetTarget, type AssetTarget } from '../editor/asset-bookmark';
-import EditorToolbar from './EditorToolbar.vue';
+import NoteEditorTools from './NoteEditorTools.vue';
+import EditorModes from './EditorModes.vue';
+import EditorHistoryControls from './EditorHistoryControls.vue';
 import DocumentBreadcrumb from './DocumentBreadcrumb.vue';
 import DocumentNavigation from './DocumentNavigation.vue';
-import { emptyToolbarState, type MarkdownAction } from '../editor/toolbar-state';
+import { emptyToolbarState } from '../editor/toolbar-state';
 import DocumentOutline from './DocumentOutline.vue';
 import { outlineFromTokens, type OutlineHeading } from '../document-outline';
 import WorkspaceFooter from './WorkspaceFooter.vue';
@@ -68,14 +70,21 @@ import { compactWorkspaceQuery } from '../workspace-layout';
 import { provideWorkspaceMainMenu, createAppNavigationMemory } from '../workspace-main-menu';
 import SettingsWorkspace from './settings/SettingsWorkspace.vue';
 import SettingsOverlay from './settings/SettingsOverlay.vue';
+import {stopSync} from '../studio/sync';
+import {confirmOfflineLogout} from '../offline-notes';
+import {takeClip} from '../incoming-clip';
+import {changeCheck, mismatches} from '../task-checks';
+import NoteTabs from './NoteTabs.vue';
+import MergeNote from './MergeNote.vue';
 import AppsWorkspace from './AppsWorkspace.vue';
 import ToDooReminderCards from './to-doo/ToDooReminderCards.vue';
 import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
+import { toDooReminderSelection } from '../to-doo-reminders';
 import { pinnedApps, setAppPinned, type WorkspaceAppId } from '../app-shortcuts';
 import { createBlogWorkbench, type BlogSection } from '../blog-workbench';
 import { prepareBlogDiagrams } from '../blog-diagrams';
 import { toDooCaptureFromNote } from '../to-doo-capture';
-import type { ToDooCommand, ToDooSnapshot } from '../../../shared/to-doo-contracts';
+import { toDooCommandSchema, type ToDooCommand, type ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import { settingsSections, normalizeSettingsSection } from '../settings';
 import { editorPreferences, setEditorPreferences } from '../preferences';
 import { createEditorViewTransitions } from '../editor/view-transitions';
@@ -89,7 +98,7 @@ import NoteMoveDialog from './NoteMoveDialog.vue';
 import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
 import SetupImport from './SetupImport.vue';
 import { useNoteDraft } from '../useNoteDraft';
-import { filenameResults, mergeSearchResults, type WorkspaceSearchResult } from '../search-results';
+import { filenameResults, mergeSearchResults, searchHighlightPattern, type WorkspaceSearchResult } from '../search-results';
 import { searchNeedle } from '../../../shared/search-matching';
 import { previewSource } from '../preview-source';
 import { markdownDestination, markdownAnchorLines } from '../markdown-links';
@@ -98,6 +107,8 @@ import { clearMcpSettings } from '../mcp-settings-draft';
 import {
   createWorkspaceNavigation,
   readWorkspaceRoute,
+  toDooRouteSelection,
+  type ToDooRouteSelection as ToDooSelection,
   toDooSections,
   type WorkspaceRoute,
   type WorkspaceNavigationState,
@@ -110,17 +121,18 @@ const TransferPanel = asyncPanel(() => import('./settings/TransferPanel.vue'));
 const TrashWorkspace = asyncPanel(() => import('./TrashWorkspace.vue'));
 const GitRemotePanel = asyncPanel(() => import('./GitRemotePanel.vue'));
 const DocumentProperties=defineAsyncComponent(()=>import('./DocumentProperties.vue'));
+const QuickCenter=asyncPanel(()=>import('./QuickCenter.vue'));
 const AiPanel=asyncPanel(()=>import('./ai/AiPanel.vue'));
 const aiOpen=ref(false),aiMounted=ref(false);
 const aiLaunch=ref<AiLaunch>();
-const QuickCenter=asyncPanel(()=>import('./QuickCenter.vue'));
 const LinkedTasks=asyncPanel(()=>import('./LinkedTasks.vue'));
 const quickCenter=ref(false),linkedTasks=ref(false);
+const quickInitial=ref<'task'|'schedule'>();
 const StructuredNotes=defineAsyncComponent(()=>import('./StructuredNotes.vue'));
 const ResourcePublication=defineAsyncComponent(()=>import('./ResourcePublication.vue'));
 const publishFolder=ref<string>();
-const EditorInsertMenu=defineAsyncComponent(()=>import('./EditorInsertMenu.vue'));
-const MarkdownPaste=defineAsyncComponent(()=>import('./MarkdownPaste.vue'));
+const SelectionNotes=defineAsyncComponent(()=>import('./SelectionNotes.vue'));
+const LiveBlocks=defineAsyncComponent(()=>import('../studio/LiveBlocks.vue'));
 const WebCaptureDialog = defineAsyncComponent(() => import('./WebCaptureDialog.vue'));
 const NoteBacklinks=defineAsyncComponent(()=>import('./NoteBacklinks.vue'));
 const DiagramSaveDialog=defineAsyncComponent(()=>import('./DiagramSaveDialog.vue'));
@@ -169,7 +181,7 @@ const primaryDiagram=computed(()=>note.value?.documentType&&note.value.documentT
 const unfinishedCreation=ref<PendingCreation>();
 const boardDirty=ref(false),boardPickerOpen=ref(false),boardCreating=ref(false);
 let boardInsertTarget:{id:string;epoch:number;content:string;selection:SelectionBookmark}|undefined;
-const propertiesOpen=ref(false),insertMenuOpen=ref(false),markdownPasteOpen=ref(false),readingExportBusy=ref(false);
+const propertiesOpen=ref(false),readingExportBusy=ref(false);
 let editorDialogSnapshot:{id:string;epoch:number;snapshot:EditorSnapshot}|undefined;
 const propertiesSource=ref('');
 async function captureEditorDialog() {
@@ -179,30 +191,12 @@ async function captureEditorDialog() {
   editorDialogSnapshot={id,epoch,snapshot};propertiesSource.value=snapshot.markdown;return true;
 }
 async function openProperties(){try{if(await captureEditorDialog())propertiesOpen.value=true;}catch(cause){showError(cause);}}
-async function openInsertMenu(){try{if(await captureEditorDialog())insertMenuOpen.value=true;}catch(cause){showError(cause);}}
-async function openMarkdownPaste(){try{if(await captureEditorDialog())markdownPasteOpen.value=true;}catch(cause){showError(cause);}}
-function pasteMarkdown(markdown:string){
-  const target=editorDialogSnapshot;
-  if(!target||!currentView(target.id,target.epoch)||!editorRef.value?.pasteMarkdown(markdown,target.snapshot.markdown,target.snapshot.selection)){
-    tell('正文已变化，请重新选择粘贴位置');return;
-  }
-  markdownPasteOpen.value=false;
-}
 function applyProperties(markdown:string){
   const target=editorDialogSnapshot;
   if(!target||!currentView(target.id,target.epoch)||!editorRef.value?.replaceMarkdown(markdown,target.snapshot.markdown)){
     tell('正文已变化，请重新打开属性后修改');return;
   }
   propertiesOpen.value=false;tell('属性已应用，请手动保存笔记');
-}
-function insertSnippet(item:EditorSnippet){
-  const target=editorDialogSnapshot;
-  if(!target||!currentView(target.id,target.epoch)){tell('笔记已切换，请重新选择插入位置');return;}
-  const snippet=createEditorSnippet(item.id,target.snapshot.markdown);
-  if(!editorRef.value?.insertSourceSnippet(snippet.markdown,target.snapshot.markdown,target.snapshot.selection)){
-    tell('正文已变化，请重新选择插入位置');return;
-  }
-  insertMenuOpen.value=false;
 }
 async function exportReading(print=false){
   if(!note.value||readingExportBusy.value)return;
@@ -236,12 +230,17 @@ const noteInfo = ref<NoteInfo>(),
 const blogModel = createBlogWorkbench(api, prepareBlogDiagrams);
 const appsApp = ref<WorkspaceRoute['app']>(readWorkspaceRoute().app);
 const appsSection = ref<BlogSection | ToDooAppSection>(readWorkspaceRoute().appSection || (appsApp.value === 'to-doo' ? 'tasks' : 'overview'));
-type ToDooSelection = Pick<WorkspaceRoute, 'task' | 'occurrence' | 'list' | 'date' | 'calendarView' | 'taskFilter' | 'appPage'>;
-const toDooSelection = ref<ToDooSelection>({ task: readWorkspaceRoute().task, occurrence: readWorkspaceRoute().occurrence, list: readWorkspaceRoute().list, date: readWorkspaceRoute().date, calendarView: readWorkspaceRoute().calendarView, taskFilter: readWorkspaceRoute().taskFilter, appPage: readWorkspaceRoute().appPage });
+const toDooSelection = ref<ToDooSelection>(toDooRouteSelection(readWorkspaceRoute()));
 const appsRef = ref<InstanceType<typeof AppsWorkspace>>();
 const OfficeFileView = defineAsyncComponent(() => import('./OfficeFileView.vue'));
+const officeCitation=ref<{id:string;page:number}>();
 const officeView = ref<InstanceType<typeof OfficeFileView>>();
 const activeOffice = ref<OfficeDocument>();
+const selectionNotes = ref<InstanceType<typeof SelectionNotes>>();
+const annotationsDirty = computed(()=>!!selectionNotes.value?.hasUnsavedChanges?.());
+function allowAnnotationLeave(){
+  return !annotationsDirty.value || selectionNotes.value?.requestLeave?.() !== false;
+}
 const officeDirty = computed(() => !!officeView.value?.hasUnsavedChanges());
 let confirmedOfficeLeave = -1;
 function allowOfficeLeave(intent: number) {
@@ -277,36 +276,127 @@ async function returnFromApp() {
   });
 }
 
-type CapturedTask = Extract<ToDooCommand, { action: 'create_task' }>['payload'];
+type CaptureCommand = Extract<ToDooCommand, { action: 'create_task' }>;
+type CapturedTask = CaptureCommand['payload'];
+type PendingCapture = { datasetId: string; command: CaptureCommand };
 const toDooCaptureOpen = ref(false), toDooCaptureBusy = ref(false), toDooCaptureError = ref('');
 const toDooCaptureFormId = 'to-doo-capture-' + useId();
 const capturedTask = ref<CapturedTask>(), capturedList = ref('inbox');
 const captureLists = ref<ToDooSnapshot['lists']>([]);
-let captureRequestId = '';
+const captureDataset = ref(''), capturePending = ref<PendingCapture>();
+const captureRecovery = new Map<string, PendingCapture>();
+let captureKey = '', captureEpoch = 0;
+function noteCaptureKey(scope: { ownerId: string; knowledgeId: string }, noteId: string) {
+  return 'dooknow.to-doo.note-capture:' + JSON.stringify([scope.ownerId, scope.knowledgeId, noteId]);
+}
+function readPendingCapture(key: string, noteId: string) {
+  if (captureRecovery.has(key)) return captureRecovery.get(key);
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || 'null') as PendingCapture | null;
+    const parsed = toDooCommandSchema.safeParse(value?.command);
+    if (value && typeof value.datasetId === 'string' && parsed.success &&
+        parsed.data.action === 'create_task' && parsed.data.payload.source?.noteId === noteId)
+      return value; // Replay the original body, including the original presence of optional fields.
+  } catch { /* The in-memory draft is still available when browser storage is disabled. */ }
+}
+function retainPendingCapture(key: string, value?: PendingCapture) {
+  if (value) captureRecovery.set(key, value);
+  else captureRecovery.delete(key);
+  try {
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+    else sessionStorage.removeItem(key);
+  } catch { /* Retain in this workspace instance when storage is unavailable. */ }
+}
 async function captureNoteTask(check?:{from:number;to:number;text:string}) {
   linkedTasks.value=false;
-  if (!note.value) return;
+  const target = note.value, scope = draftScope.value;
+  if (!target || !scope || toDooCaptureBusy.value) return;
+  const epoch = ++captureEpoch;
+  const key = noteCaptureKey(scope, target.id);
+  const current = () => epoch === captureEpoch && note.value?.id === target.id && currentCreationScope(scope);
   try {
     await editorRef.value?.flush();
+    if (!current()) return;
     const markdown = noteInfo.value?.editorMode === 'full' ? draft.value : '';
-    if(check && markdown.slice(check.from,check.to).trim()!==check.text){tell("笔记已变化，请重新选择待办事项");return}
-    capturedTask.value = toDooCaptureFromNote({ noteId: note.value.id, title: note.value.title || note.value.relativePath,
+    if(check && markdown.slice(check.from,check.to).trim()!==check.text){
+      tell('笔记已变化，请重新选择待办事项');
+      return;
+    }
+    const pending = readPendingCapture(key, target.id);
+    captureKey = key;
+    capturePending.value = pending;
+    capturedTask.value = pending ? JSON.parse(JSON.stringify(pending.command.payload)) : toDooCaptureFromNote({ noteId: target.id, title: target.title || target.relativePath,
       markdown, savedMarkdown: noteInfo.value?.editorMode === 'full' ? savedContent.value : '',
       selection: check ? {anchor:check.from,head:check.to} : mode.value === 'preview' ? undefined : editorRef.value?.selection(), contentHash: noteInfo.value?.contentHash });
-    captureRequestId = crypto.randomUUID(); capturedList.value = 'inbox'; toDooCaptureError.value = ''; toDooCaptureOpen.value = true;
-    const response = await api<ToDooSnapshot>('/api/to-doo/state?kind=list&limit=1000');
-    captureLists.value = response.lists.filter(list => !list.deletedAt && !list.archivedAt);
-  } catch (cause) { toDooCaptureError.value = cause instanceof Error ? cause.message : '暂时无法准备任务'; }
+    capturedList.value = pending?.command.payload.listId ?? 'inbox';
+    captureLists.value = [];
+    captureDataset.value = '';
+    toDooCaptureError.value = '';
+    toDooCaptureOpen.value = true;
+    let cursor: string | undefined;
+    do {
+      const query = new URLSearchParams({ kind: 'list', limit: '500' });
+      if (cursor) query.set('cursor', cursor);
+      const response = await api<ToDooSnapshot>('/api/to-doo/state?' + query);
+      if (!current() || !toDooCaptureOpen.value) return;
+      if ((pending && response.datasetId !== pending.datasetId) ||
+          (captureDataset.value && response.datasetId !== captureDataset.value)) {
+        captureDataset.value = '';
+        throw Error('To Doo 数据集已变化，请回到原资料库核对这次提交。');
+      }
+      captureDataset.value = response.datasetId;
+      captureLists.value.push(...response.lists.filter(list => !list.deletedAt && !list.archivedAt));
+      cursor = response.page.nextCursor || undefined;
+    } while (cursor);
+  } catch (cause) {
+    if (current()) toDooCaptureError.value = cause instanceof Error ? cause.message : '暂时无法准备任务';
+  }
 }
 async function saveCapturedTask() {
-  if (!capturedTask.value || toDooCaptureBusy.value) return;
-  toDooCaptureBusy.value = true; toDooCaptureError.value = '';
-  try {
-    const result = await api<{ ids: string[] }>('/api/to-doo/commands', 'POST', { requestId: captureRequestId, action: 'create_task', payload: { ...capturedTask.value, listId: capturedList.value === 'inbox' ? null : capturedList.value } });
+  const task = capturedTask.value, scope = draftScope.value;
+  if (!task || !scope || !captureDataset.value || toDooCaptureBusy.value) return;
+  const noteId = task.source?.noteId;
+  if (!noteId || note.value?.id !== noteId || noteCaptureKey(scope, noteId) !== captureKey) {
     toDooCaptureOpen.value = false;
-    appsApp.value = 'to-doo'; appsSection.value = 'tasks'; toDooSelection.value = { task: result.ids[0], ...(capturedList.value !== 'inbox' ? { list: capturedList.value } : {}) };
+    tell('原资料已切换，请从当前笔记重新打开任务表单。');
+    return;
+  }
+  const retry = capturePending.value, key = captureKey, epoch = captureEpoch;
+  const pending = retry ?? {
+    datasetId: captureDataset.value,
+    command: JSON.parse(JSON.stringify({ requestId: crypto.randomUUID(), action: 'create_task',
+      payload: { ...task, listId: capturedList.value === 'inbox' ? null : capturedList.value } })) as CaptureCommand,
+  };
+  const current = () => epoch === captureEpoch && currentCreationScope(scope) &&
+    note.value?.id === pending.command.payload.source?.noteId;
+  toDooCaptureBusy.value = true; toDooCaptureError.value = '';
+  capturePending.value = pending;
+  retainPendingCapture(key, pending);
+  try {
+    if (retry) {
+      const state = await api<ToDooSnapshot>('/api/to-doo/state?kind=list&limit=1');
+      if (!current()) return;
+      if (state.datasetId !== pending.datasetId) throw Error('To Doo 数据集已变化，请回到原资料库核对这次提交。');
+    }
+    const result = await api<{ ids: string[] }>('/api/to-doo/commands', 'POST', pending.command);
+    if (!result.ids?.[0]) throw Error('任务结果待核对，请重试原提交。');
+    retainPendingCapture(key);
+    if (!current()) return;
+    capturePending.value = undefined;
+    toDooCaptureOpen.value = false;
+    const list = pending.command.payload.listId;
+    appsApp.value = 'to-doo'; appsSection.value = 'tasks'; toDooSelection.value = { task: result.ids[0], ...(list ? { list } : {}) };
     await openApps();
-  } catch (cause) { toDooCaptureError.value = cause instanceof Error ? cause.message : '任务结果待核对，请保留输入后重试'; }
+  } catch (cause) {
+    const rejected = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 &&
+      ![408, 425, 429].includes(cause.status) && !cause.data.retryable &&
+      (!retry || [400, 404, 422].includes(cause.status));
+    if (rejected) retainPendingCapture(key);
+    if (current()) {
+      if (rejected) capturePending.value = undefined;
+      toDooCaptureError.value = cause instanceof Error ? cause.message : '任务结果待核对，请重试原提交。';
+    }
+  }
   finally { toDooCaptureBusy.value = false; }
 }
 async function openBlogNote(id: string, line?: number) {
@@ -321,6 +411,8 @@ async function openBlogNote(id: string, line?: number) {
 async function resolveAppSection(app: WorkspaceRoute['app'], section?: BlogSection | ToDooAppSection, selection: ToDooSelection = {}): Promise<BlogSection | ToDooAppSection> {
   if (section) return section;
   if (app !== 'to-doo') return 'overview';
+  if (selection.habit) return 'habits';
+  if (selection.anniversary) return 'anniversaries';
   if ((['task', 'occurrence', 'list', 'date', 'calendarView', 'taskFilter'] as const).some(key => selection[key] !== undefined)) return 'tasks';
   try {
     const preferences = await api<{ defaultView: string }>('/api/to-doo/settings');
@@ -336,7 +428,7 @@ async function navigateApp(app: WorkspaceRoute['app'], section?: BlogSection | T
     const remembered = appNavigationMemory.recall(app);
     if (remembered) {
       section = remembered.appSection || section;
-      selection = { task: remembered.task, occurrence: remembered.occurrence, list: remembered.list, date: remembered.date, calendarView: remembered.calendarView, taskFilter: remembered.taskFilter, appPage: remembered.appPage };
+      selection = toDooRouteSelection(remembered);
     }
   }
   const nextSection = await resolveAppSection(app, section, selection);
@@ -358,6 +450,7 @@ async function navigateApp(app: WorkspaceRoute['app'], section?: BlogSection | T
 const initialNoteId = new URLSearchParams(window.location.search).get('note');
 const noteLine = ref<number | undefined>();
 const editorRef = ref<InstanceType<typeof NoteEditorHost>>();
+const editorTools = ref<InstanceType<typeof NoteEditorTools>>();
 const documentEditingEnabled=documentEditorEnabled();
 const editorKind=ref<EditorKind>(documentEditingEnabled?editorPreferences.editorKind:'source');
 const editorComposing=ref(false),editorHint=ref('');
@@ -367,6 +460,7 @@ const editorViews = createEditorViewTransitions({
   context: () => `${note.value?.id}:${viewEpoch}`,
   flush: () => editorRef.value?.flush() ?? Promise.resolve(undefined),
   apply(change) {
+    if (!allowAnnotationLeave()) return;
     if ('kind' in change) {
       editorKind.value = change.kind;
       mode.value = 'edit';
@@ -428,10 +522,12 @@ watch(gitAvailable, (enabled) => {
 });
 const createMenuOpen = ref(false);
 const webCaptureOpen = ref(false);
+const incomingClip=ref<ReturnType<typeof takeClip>>();
 let webCaptureIntent = 0;
 let returnRoute: WorkspaceRoute = {};
 function openImport() {
   createMenuOpen.value = false;
+  importMode.value = 'single';
   importFolder.value =
     folder.value || note.value?.relativePath.split('/').slice(0, -1).join('/') || '00-Inbox';
   importOpen.value = true;
@@ -700,7 +796,6 @@ const favoriteIds = computed(() => {
   return [...values].filter(([, favorite]) => favorite).map(([id]) => id);
 });
 const currentFavorite = computed(() => !!note.value && favoriteIds.value.includes(note.value.id));
-const collectionEntries = computed<TreeEntry[]>(() => collection.value === 'notes' ? [] : collectionFeed.entriesFor(collection.value).map(item => ({ ...item, type: 'note', updatedAt: item.updatedAt || undefined })));
 async function toggleFavorite(id: string, next = !favoriteIds.value.includes(id)) {
   if (favoriteBusy.value) return;
   favoriteBusy.value = true;
@@ -838,6 +933,7 @@ const searchFeedback = computed(() => searchRecallLimited.value
 const showSearchSettings = computed(() => !searchRecallLimited.value ||
   searchReasons.value.some((reason) => reason !== 'RECALL_LIMIT'));
 const importFolder = ref('40-Resources'),
+  importMode = ref<'single' | 'batch'>('single'),
   importBusy = ref(false),
   batchImportBusy = ref(false),
   downloading = ref(false),
@@ -875,16 +971,30 @@ watch(
   () => {
     collapsedOutline.value = [];
     outlineOpen.value = false;
-    propertiesOpen.value=false;insertMenuOpen.value=false;markdownPasteOpen.value=false;backlinksOpen.value=false;diagramSaveContext.value=undefined;editorDialogSnapshot=undefined;
+    propertiesOpen.value=false;backlinksOpen.value=false;diagramSaveContext.value=undefined;editorDialogSnapshot=undefined;
   },
 );
 const query = ref(''),
   searchBusy = ref(false),
   searchError = ref(''),
+  contentSearchReady = ref(false),
   searchWaiting = ref(false),
   searchCursor = ref<string>(),
-  results = ref<any[]>([]),
+  results = ref<WorkspaceSearchResult[]>([]),
   assets = ref<any[]>([]);
+const searchShortcutLabel = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⇧ ⌘ F' : 'Ctrl ⇧ F';
+const searching = computed(() => !!query.value.trim());
+const searchInput = ref<{ focus: (options?: { cursor: 'all' }) => void }>();
+const treeScroll = ref<HTMLElement>();
+const searchHighlight = computed(() => searchHighlightPattern(query.value));
+const searchScopeLabel = computed(() => {
+  if (!contentSearchReady.value)
+    return searchBusy.value || searchWaiting.value ? '已查文件名，正在查正文' : '仅文件名与路径';
+  if (searchMode.value === 'semantic') return '文件名与语义结果';
+  if (searchMode.value === 'hybrid' && !searchDegraded.value)
+    return '文件名与正文 · 混合检索';
+  return '文件名与正文';
+});
 let sidebarRevision = 0;
 watch([query, drawer], () => { sidebarRevision++; }, { flush: 'sync' });
 let viewEpoch = 0;
@@ -899,9 +1009,23 @@ let draftIdentityGeneration = 0, signingOut = false;
 let draftIdentityRequest: Promise<boolean> | undefined;
 const currentView = (id: string, epoch: number) => note.value?.id === id && viewEpoch === epoch;
 let searchTimer: ReturnType<typeof setTimeout>;
+let searchRequest: AbortController | undefined;
 let noticeTimer: ReturnType<typeof setTimeout>;
+const pendingSave = ref<{
+  noteId: string;
+  requestId: string;
+  content: string;
+  expected: string;
+  revisionId?: string;
+}>();
+const autoSaveBlocked = ref(false);
+// Reverting to the old server text is still a new edit if a different write is in flight.
+const changedDuringSave=computed(()=>{
+  const pending=pendingSave.value;
+  return !!pending&&!pending.revisionId&&pending.noteId===note.value?.id&&draft.value!==pending.content;
+});
 const dirty = computed(
-  () => !!note.value && (boardDirty.value || editorComposing.value || largeDirty.value || draft.value !== savedContent.value),
+  () => !!note.value && (boardDirty.value || editorComposing.value || largeDirty.value || changedDuringSave.value || draft.value !== savedContent.value),
 );
 watch(
   () => dirty.value || officeDirty.value,
@@ -922,6 +1046,9 @@ const localDrafts = useNoteDraft(
     enabled: noteInfo.value?.editorMode === 'full' && !primaryDiagram.value && !editorComposing.value,
   }),
   (text) => {
+    // A restored draft can be based on an older disk version. Require an
+    // explicit first save, just as the recovery prompt promises.
+    autoSaveBlocked.value=true;
     draft.value = text;
   },
 );
@@ -931,6 +1058,20 @@ const draftScope = localDrafts.scope,
   draftBusy = localDrafts.busy,
   draftError = localDrafts.error,
   draftSavedAt = localDrafts.savedAt;
+const noteSaveLabel = computed(() => {
+  if (busy.value) return '保存中';
+  // The adjacent verification action covers the remote write. Only acknowledge a
+  // local draft when its version still matches the entire current editor value.
+  if (pendingSave.value && pendingSave.value.noteId === note.value?.id)
+    return draftSavedAt.value ? '草稿在本机' : '保存待核对';
+  if (recoveryDraft.value) return '待恢复草稿';
+  if (canAutoSave.value) return '等待自动保存';
+  if (draftSavedAt.value) return '草稿在本机';
+  return dirty.value ? '未保存' : '原文已保存';
+});
+const localDraftMessage = computed(() => draftSavedAt.value
+  ? `本地草稿已暂存 · ${new Date(draftSavedAt.value).toLocaleTimeString('zh-CN')} · ${pendingSave.value?.noteId === note.value?.id ? '请核对原文保存结果' : canAutoSave.value ? '等待自动保存' : '原文仍需手动保存'}`
+  : '');
 const expandedFolders = ref(new Set<string>());
 const expandedStorageKey = computed(() => draftScope.value &&
   'dooknow.expanded-folders:' + JSON.stringify([draftScope.value.ownerId, draftScope.value.knowledgeId]));
@@ -967,12 +1108,6 @@ const formatDisabled = computed(
     draftBusy.value ||
     !!recoveryDraft.value,
 );
-function formatNote(action: MarkdownAction) {
-  if (!formatDisabled.value) editorRef.value?.format(action);
-}
-function editHistory(action: 'undo' | 'redo') {
-  if (!formatDisabled.value) editorRef.value?.editHistory(action);
-}
 async function browseRoot() {
   const intent = ++navigationIntent;
   await run(() =>
@@ -992,8 +1127,8 @@ async function browseRoot() {
   );
 }
 const navigation = createWorkspaceNavigation({
-  dirty: () => historyWriteLocked.value || dirty.value || officeDirty.value || !!embeddedPrimaryId.value || !!appsRef.value?.hasUnsavedChanges(),
-  canPreserveDraft: (route) => !historyWriteLocked.value && !embeddedPrimaryId.value && (
+  dirty: () => historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value || !!embeddedPrimaryId.value || !!appsRef.value?.hasUnsavedChanges(),
+  canPreserveDraft: (route) => !annotationsDirty.value && !historyWriteLocked.value && !embeddedPrimaryId.value && (
     panel.value === 'office' ||
     (route.view === 'apps' && route.app === 'to-doo' && panel.value === 'apps' && appsApp.value === 'to-doo') ||
     (!appsRef.value?.hasUnsavedChanges() && (!!route.view || (!!route.note && note.value?.id === route.note)))),
@@ -1087,7 +1222,10 @@ async function applyRoute(route: WorkspaceRoute, intent = ++navigationIntent) {
   if (route.view === 'apps') {
     appNavigationMemory.remember(route);
     appsApp.value = route.app; appsSection.value = nextAppSection;
-    toDooSelection.value = { task: route.task, occurrence: route.occurrence, list: route.list, date: route.date, calendarView: route.calendarView, taskFilter: route.taskFilter || (route.app === 'to-doo' && !route.appSection && nextAppSection === 'tasks' && !route.task && !route.occurrence && !route.list && !route.date && !route.calendarView && !route.appPage ? 'today' : undefined), appPage: route.appPage };
+    const selection = toDooRouteSelection(route);
+    if (route.app === 'to-doo' && !route.appSection && nextAppSection === 'tasks' &&
+        !Object.values(selection).some(value => value !== undefined)) selection.taskFilter = 'today';
+    toDooSelection.value = selection;
     return openApps(false, intent);
   }
   if (route.view === 'trash') return openTrash(false, intent);
@@ -1129,7 +1267,41 @@ function workspaceChanged(event: Event) {
   });
 }
 const md = new MarkdownIt({ html: false, linkify: true }).use(markdownStyles).use(markdownTasks).use(knowledgeMarkdown).use(previewSource).use(diagramFences);
-const uncheckedLines=computed(()=>{
+async function syncCheck(item:ReturnType<typeof mismatches>[number], direction:'note'|'task', version:string, offset:number){
+  if(busy.value || editorComposing.value || !note.value || noteInfo.value?.editorMode!=='full')
+    throw Error('请等当前编辑操作结束后再同步。');
+  const {id, modifiedAt}=note.value, epoch=viewEpoch;
+  await editorRef.value?.flush();
+  if (!currentView(id, epoch) || !linkedTasks.value) return;
+  const content=draft.value;
+  if (direction==='task' && dirty.value) throw Error('请先保存笔记，再把勾选状态同步到 To Doo。');
+  const [source, page]=await Promise.all([
+    api<NoteDocument>(`/api/notes/${id}`),
+    api<NoteTaskPage>('/api/to-doo/note-tasks','POST',{noteId:id,offset}),
+  ]);
+  if (!currentView(id,epoch) || !linkedTasks.value) return;
+  if (busy.value || editorComposing.value || source.modifiedAt!==modifiedAt || source.content!==savedContent.value ||
+    note.value?.modifiedAt!==modifiedAt || draft.value!==content || (direction==='task' && dirty.value))
+    throw Error('原文发生变化，请核对最新内容再同步。');
+  const linked = page.items[0];
+  if (page.version!==version || !linked || linked.task!==item.task.task ||
+    linked.occurrence!==item.task.occurrence || linked.revision!==item.task.revision || linked.status!==item.task.status)
+    throw Error('关联任务已更新，请核对最新状态再同步。');
+  const current = mismatches(allChecks.value, [linked]).find(c=>c.check.from===item.check.from && c.check.text===item.check.text);
+  if (!current) throw Error('待办位置发生变化，请重新核对。');
+  if (direction==='task') {
+    await api('/api/to-doo/commands','POST',{
+      action:'set_occurrence_status',requestId:crypto.randomUUID(),
+      payload:{ id:linked.occurrence, expectedRevision:linked.revision, status:current.done?'done':'todo' },
+    });
+    window.dispatchEvent(new Event('dooknow-to-doo-changed'));
+    return;
+  }
+  draft.value=changeCheck(content,current.check,linked.status==='done');
+  linkedTasks.value=false;
+  await save();
+}
+const allChecks=computed(()=>{
   if(!linkedTasks.value||noteInfo.value?.editorMode!=='full')return [];
   const source=draft.value;
   const start=frontmatterRange(source)?.end||0;
@@ -1139,12 +1311,13 @@ const uncheckedLines=computed(()=>{
   const body=source.slice(0,start).replace(/[^\n]/g,' ')+source.slice(start);
   return md.parse(body,{}).flatMap(token=>{
     const marker=token.children?.[0];
-    if(marker?.type!=='task_marker'||marker.content!=='未完成'||!token.map)return [];
+    if(marker?.type!=='task_marker'||!token.map)return [];
     const i=token.map[0],text=lines[i]?.trim();
     if(!text||!text.replace(/^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s*/,'').trim())return [];
     return [{text,line:i+1,from:offsets[i],to:offsets[i]+lines[i].length}];
   });
 });
+const uncheckedLines=computed(()=>allChecks.value.filter(c=>/^(?:[-*+]|\d+[.)])\s+\[ \]/.test(c.text)));
 const flatten = (items: TreeEntry[]): TreeEntry[] =>
   items.flatMap((x) => [x, ...(x.children ? flatten(x.children) : [])]);
 const flat = computed(() => flatten(tree.value));
@@ -1408,6 +1581,8 @@ async function refresh() {
     collectionFeed.observeFavorites(flatten(entries));
     tree.value = entries;
     treeLoaded.value = true;
+    const clip=takeClip();
+    if(clip){incomingClip.value=clip; openWebCapture();}
   })().finally(() => {
     // Only the latest read owns the indicator, including reads invalidated by a mutation.
     if (treeRefreshRequest === request) treeRefreshing.value = false;
@@ -1424,8 +1599,9 @@ async function refresh() {
 }
 let collectionRefreshing = false;
 async function refreshCollection() {
+  const kind = collection.value;
   if (
-    collection.value === 'notes' ||
+    kind === 'notes' ||
     document.hidden ||
     collectionRefreshing ||
     ['settings', 'trash', 'apps'].includes(panel.value)
@@ -1433,7 +1609,11 @@ async function refreshCollection() {
     return;
   collectionRefreshing = true;
   try {
-    await collectionFeed.checkForUpdates(collection.value);
+    await collectionFeed.checkForUpdates(kind);
+    if (
+      panel.value === 'collection' && collection.value === kind &&
+      collectionFeed.updated.value && collectionFeed.scrollTop.value < 80
+    ) await collectionFeed.refresh();
   } catch (cause) {
     showError(cause);
   } finally {
@@ -1567,7 +1747,7 @@ async function select(entry: TreeEntry, syncUrl = true, intent = entry.type === 
 const leaveOpen = ref(false);
 let pendingNavigation: (() => Promise<void>) | undefined;
 async function guard(fn: () => Promise<void>, intent = navigationIntent) {
-  if (!allowOfficeLeave(intent)) return;
+  if (!allowAnnotationLeave() || !allowOfficeLeave(intent)) return;
   if (historyWriteLocked.value) return;
   if (panel.value === 'apps' && !await confirmAppLeave(intent)) return;
   if(embeddedPrimaryId.value){await embeddedPrimaryRef.value?.requestClose();return;}
@@ -1609,13 +1789,6 @@ async function leave(action: 'save' | 'discard' | 'cancel') {
 const conflict = ref<{ version: string; opened: string; content: string; revisionId?: string }>(),
   latest = ref(''),
   latestOpen = ref(false);
-const pendingSave = ref<{
-  noteId: string;
-  requestId: string;
-  content: string;
-  expected: string;
-  revisionId?: string;
-}>();
 async function onLargeSaved(meta: NoteInfo) {
   const epoch = viewEpoch;
   if (!currentView(meta.id, epoch)) return;
@@ -1801,7 +1974,6 @@ async function performSave(
   const target = note.value,
     epoch = viewEpoch;
   const text = content ?? draft.value;
-  const localVersion = await localDrafts.flush();
   try {
     const requestId = retry?.requestId || crypto.randomUUID();
     pendingSave.value = {
@@ -1811,6 +1983,7 @@ async function performSave(
       expected: expected || target.modifiedAt,
       revisionId,
     };
+    const localVersion = await localDrafts.flush();
     let n: any = revisionId
       ? await restoreHistory(api, target, revisionId, expected || target.modifiedAt, requestId)
       : await api<NoteDocument>(`/api/notes/${target.id}`, 'PUT', {
@@ -1861,6 +2034,7 @@ async function performSave(
     pendingSave.value = undefined;
     note.value = n;
     savedContent.value = n.content;
+    autoSaveBlocked.value = false;
     if (revisionId) draft.value = n.content;
     conflict.value = undefined;
     if (revisionId || draft.value === text) await localDrafts.clearSaved(target.id, localVersion);
@@ -1902,6 +2076,50 @@ function time(v: string) {
   } catch {
     return v;
   }
+}
+
+const networkReady=ref(true);
+function trackConnection(){networkReady.value=navigator.onLine!==false}
+onMounted(()=>{
+ trackConnection();
+ window.addEventListener('online',trackConnection);
+ window.addEventListener('offline',trackConnection);
+});
+onBeforeUnmount(()=>{
+ window.removeEventListener('online',trackConnection);
+ window.removeEventListener('offline',trackConnection);
+});
+watch(() => note.value?.id, () => { autoSaveBlocked.value = false; });
+watch(conflict, value => { if (value) autoSaveBlocked.value = true; });
+const canAutoSave = computed(() => !!editorPreferences.autoSaveSeconds && networkReady.value && !autoSaveBlocked.value &&
+  panel.value === 'note' && noteInfo.value?.editorMode === 'full' && !primaryDiagram.value &&
+  draft.value !== savedContent.value && !editorComposing.value && !noteOpening.value &&
+  !busy.value && !pendingSave.value && !conflict.value && !error.value && !dialogError.value &&
+  !draftLoading.value && !recoveryDraft.value && !leaveOpen.value && !revisionsOpen.value &&
+  !diagramSaveContext.value && !props.serviceUnavailable && !signingOut);
+const mergeTarget = ref<NoteDocument>();
+watch(conflict, () => { mergeTarget.value = undefined; });
+async function compareConflict() {
+  const original = conflict.value, id=note.value?.id;
+  if (!id || !original) return;
+  await run(async () => {
+    const remote = await api<NoteDocument>('/api/notes/'+id);
+    if (original !== conflict.value || id !== note.value?.id) return;
+    original.version = remote.modifiedAt;
+    mergeTarget.value = remote;
+  });
+}
+async function applyMerge(text:string) {
+  const remote = mergeTarget.value;
+  if (!remote || remote.id !== note.value?.id || remote.modifiedAt !== conflict.value?.version || busy.value) return;
+  draft.value = text;
+  if (text === savedContent.value) {
+    // Even reverting to the initial content must check the new server version.
+    savedContent.value = remote.content;
+    note.value = remote;
+  }
+  if (text === savedContent.value) { conflict.value = undefined; return; }
+  await save(remote.modifiedAt, text);
 }
 async function confirmConflict() {
   const c = conflict.value;
@@ -2172,8 +2390,36 @@ async function submitCreate() {
 const panel = ref<'empty' | 'folder' | 'note' | 'office' | 'trash' | 'settings' | 'apps' | 'collection'>('empty'),
   revisionsOpen = ref(false),
   deleteOpen = ref(false);
+watch([canAutoSave, draft, () => note.value?.id, () => editorPreferences.autoSaveSeconds],
+  ([enabled, content, id, seconds], _, cleanup) => {
+    if (!enabled || !id || !seconds) return;
+    const epoch = viewEpoch;
+    const timer = setTimeout(async () => {
+      if (!alive || !currentView(id,epoch) || !canAutoSave.value || draft.value !== content || navigator.onLine===false) return;
+      await save();
+      if (currentView(id,epoch) && (error.value || dialogError.value || conflict.value)) autoSaveBlocked.value = true;
+    }, seconds * 1000);
+    cleanup(() => clearTimeout(timer));
+  });
 watch([()=>note.value?.id,panel],()=>{linkedTasks.value=false});
 const taskPinKey=computed(()=>draftScope.value&&note.value&&'dooknow.note-tasks:'+JSON.stringify([draftScope.value.ownerId,draftScope.value.knowledgeId,note.value.id]));
+const recentVisits=ref<string[]>([]);
+const visitKey=computed(()=>draftScope.value&&'dooknow.visits:'+JSON.stringify([draftScope.value.ownerId,draftScope.value.knowledgeId]));
+watch(visitKey,key=>{
+  recentVisits.value=[];
+  if(!key)return;
+  try{
+    const stored=JSON.parse(localStorage.getItem(key)||'[]');
+    if(Array.isArray(stored))recentVisits.value=stored.filter((id:unknown)=>typeof id==='string').slice(0,30);
+  }catch{/* use the session list */}
+},{immediate:true});
+watch([visitKey,()=>panel.value==='note'?note.value?.id&&'note:'+note.value.id:
+  panel.value==='office'?activeOffice.value&&'file:'+activeOffice.value.id:
+  panel.value==='apps'&&appsApp.value==='to-doo'&&toDooSelection.value.task?'task:'+toDooSelection.value.task:undefined],([key,id])=>{
+  if(!key||!id)return;
+  recentVisits.value=[id,...recentVisits.value.filter(v=>v!==id)].slice(0,30);
+  try{localStorage.setItem(key,JSON.stringify(recentVisits.value))}catch{/* use the session list */}
+});
 const tasksPinned=ref(false);
 watch(taskPinKey,key=>{
   try{tasksPinned.value=!!key&&localStorage.getItem(key)==='1'}
@@ -2282,13 +2528,17 @@ async function openAppsHome() {
 async function openReminderTarget(card?: ToDooReminderCard) {
   const intent = ++navigationIntent;
   await run(async () => {
+    const section = card?.section || 'notifications';
+    if (panel.value === 'apps' && appsApp.value !== 'to-doo' && !await confirmAppLeave(intent)) return;
+    if (panel.value === 'apps' && appsApp.value === 'to-doo' &&
+        (await appsRef.value?.requestSectionLeave(section)) === false) return;
     if (await retainNoteContext(intent) === false || !currentIntent(intent)) return;
     rememberAppReturnRoute();
     const selection: ToDooSelection = card
-      ? { task: card.taskId, occurrence: card.occurrenceId, date: card.date }
+      ? toDooReminderSelection({ ...card, sourceId: card.event.sourceId })
       : {};
     appsApp.value = 'to-doo';
-    appsSection.value = card?.section || 'notifications';
+    appsSection.value = section;
     toDooSelection.value = selection;
     panel.value = 'apps';
     drawer.value = false;
@@ -2319,7 +2569,7 @@ async function openAppShortcut(id: WorkspaceAppId) {
     destination.appSection = section;
     appsApp.value = id;
     appsSection.value = section;
-    toDooSelection.value = { task: destination.task, occurrence: destination.occurrence, list: destination.list, date: destination.date, calendarView: destination.calendarView, taskFilter: destination.taskFilter };
+    toDooSelection.value = toDooRouteSelection(destination);
     panel.value = 'apps';
     drawer.value = false;
     navigation.commit(destination);
@@ -2336,7 +2586,7 @@ async function openTrash(syncUrl = true, intent = ++navigationIntent) {
   });
 }
 async function retainNoteContext(intent = navigationIntent) {
-  if (!allowOfficeLeave(intent)) return false;
+  if (!allowAnnotationLeave() || !allowOfficeLeave(intent)) return false;
   if (historyWriteLocked.value) return false;
   if (panel.value === 'apps' && !await confirmAppLeave(intent)) return false;
   if(noteInfo.value?.editorMode === 'full') await editorRef.value?.flush();
@@ -2490,6 +2740,7 @@ watch(
   (value) => (mode.value = value),
 );
 async function logout() {
+  if(!confirmOfflineLogout())return;
   const intent = ++navigationIntent;
   await run(() =>
     guard(async () => {
@@ -2497,6 +2748,7 @@ async function logout() {
       invalidateDraftIdentity();
       treeRefreshEpoch++;
       searchEpoch++;
+      searchRequest?.abort();
       try {
         await localDrafts.logout();
         await api('/api/auth/sign-out', 'POST', {});
@@ -2583,7 +2835,7 @@ async function imported(value: { id: string; relativePath: string }) {
 }
 async function webCaptureSaved({ id }: Pick<NoteDocument, 'id'>) {
   const intent = webCaptureIntent;
-  webCaptureOpen.value = false;
+  webCaptureOpen.value = false; incomingClip.value=undefined;
   tell('网页已保存到收集箱');
   await run(async () => {
     await refresh();
@@ -2675,6 +2927,7 @@ const normalOutline = computed(() => {
   return outlineFromTokens(md.parse(draft.value, {}),metadataLines);
 });
 const articleLine = ref(1);
+let positionedPreview: { container: HTMLElement; top: number } | undefined;
 const activeHeading = computed(() => {
   let line: number | undefined;
   for (const item of normalOutline.value) {
@@ -2686,11 +2939,15 @@ const activeHeading = computed(() => {
 watch(
   () => note.value?.id,
   () => {
+    positionedPreview = undefined;
     articleLine.value = noteLine.value || 1;
   },
 );
 function trackPreview(event: Event) {
   const container = event.currentTarget as HTMLElement;
+  if (positionedPreview?.container === container && Math.abs(positionedPreview.top - container.scrollTop) < 1)
+    return;
+  positionedPreview = undefined;
   const headings = container.querySelectorAll<HTMLElement>(
     ':is(h1,h2,h3,h4,h5,h6)[data-source-line]',
   );
@@ -2714,13 +2971,19 @@ async function goToHeading(line: number) {
   outlineOpen.value = false;
   noteLine.value = line;
   articleLine.value = line;
-  if (note.value) navigation.commit({ note: note.value.id, line }, true);
+  const noteId = note.value?.id;
+  const epoch = viewEpoch;
+  if (noteId) navigation.commit({ note: noteId, line }, true);
   await nextTick();
+  if (!noteId || !currentView(noteId, epoch) || noteLine.value !== line) return;
   if (mode.value !== 'preview') editorRef.value?.goToLine(line, 'start');
-  if (mode.value !== 'edit')
-    document
-      .querySelector(`.preview-panel [data-source-line="${line}"]`)
-      ?.scrollIntoView({ block: 'start' });
+  const container = previewRef.value;
+  const heading = container?.querySelector<HTMLElement>(`[data-source-line="${line}"]`);
+  if (!container || !heading || mode.value === 'edit') return;
+  container.scrollTop += heading.getBoundingClientRect().top - container.getBoundingClientRect().top;
+  // The browser clamps jumps near the end. Preserve the clicked heading until
+  // the reader moves away from the actual landing position.
+  positionedPreview = { container, top: container.scrollTop };
 }
 let pendingPreviewLine: { noteId: string; epoch: number; line: number } | undefined;
 async function revealLine(line: number, navigateEditor = true, matchQuery?: string) {
@@ -3036,8 +3299,9 @@ async function searchPage(
       mode: searchMode.value,
       ...(searchDirectory.value ? { filters: { directory: searchDirectory.value } } : {}),
       ...(cursor ? { cursor } : {}),
-    });
+    }, { signal: searchRequest?.signal });
   } catch (e) {
+    if (epoch !== searchEpoch) return;
     if (
       cursor &&
       e instanceof ApiError &&
@@ -3060,6 +3324,9 @@ async function searchPage(
   }));
   searchDegraded.value = !!response.degraded;
   searchReasons.value = response.reasons || [];
+  contentSearchReady.value = !!items.length || !searchReasons.value.some(
+    (reason) => ['TOKENIZER_UNAVAILABLE', 'NOT_PREPARED'].includes(reason),
+  );
   const local = visibleFilenameMatches();
   results.value = cursor
     ? mergeSearchResults(results.value, items, local)
@@ -3069,6 +3336,8 @@ async function searchPage(
 }
 function beginSearch(q: string) {
   clearTimeout(searchTimer);
+  searchRequest?.abort();
+  searchRequest = q.trim() ? new AbortController() : undefined;
   const epoch = ++searchEpoch;
   searchCursor.value = undefined;
   filenameLimit.value = filenamePageSize;
@@ -3076,6 +3345,7 @@ function beginSearch(q: string) {
   searchDegraded.value = false;
   searchReasons.value = [];
   searchError.value = '';
+  contentSearchReady.value = false;
   searchBusy.value = !!q.trim();
   searchWaiting.value = false;
   if (!q.trim()) return;
@@ -3085,7 +3355,7 @@ function beginSearch(q: string) {
     searchBusy.value = true;
     try {
       if (searchMode.value === 'semantic') {
-        const runtime = await api('/api/platform/search-runtime');
+        const runtime = await api('/api/platform/search-runtime', 'GET', undefined, { signal: searchRequest?.signal });
         if (epoch !== searchEpoch) return;
         vectorReady.value = !!runtime.components?.vectorReady;
         if (!vectorReady.value) throw new ApiError(503, { code: 'VECTOR_NOT_CONFIGURED' });
@@ -3129,7 +3399,23 @@ async function moreSearch() {
     if (epoch === searchEpoch) searchBusy.value = false;
   }
 }
-watch([query, searchMode, searchDirectory], () => beginSearch(query.value));
+let directoryScrollTop = 0;
+let selectionBeforeSearch = '';
+watch([query, searchMode, searchDirectory], async ([value], [previous]) => {
+  if (value.trim() && !previous.trim()) {
+    directoryScrollTop = treeScroll.value?.scrollTop || 0;
+    selectionBeforeSearch = selected.value;
+  }
+  beginSearch(value);
+  if (!previous.trim() && !value.trim()) return;
+  await nextTick();
+  const scroller = treeScroll.value;
+  if (!scroller || query.value !== value) return;
+  scroller.scrollTop = value.trim() ? 0 : directoryScrollTop;
+  if (!value.trim() && selectionBeforeSearch !== selected.value) {
+    scroller.querySelector('.tree-row.selected')?.scrollIntoView({ block: 'nearest' });
+  }
+});
 watch(flat, () => {
   if (!query.value.trim()) return;
   const contentHits = results.value
@@ -3140,8 +3426,18 @@ watch(flat, () => {
     visibleFilenameMatches(),
   );
 });
-function showQuickCenter(){
+async function focusNotebookSearch() {
+  sidebarCollapsed.value = false;
+  if (compactSidebar.value && !drawer.value) {
+    searchOpenedDrawer = document.activeElement === mobileSearchButton.value;
+    drawer.value = true;
+  }
+  await nextTick();
+  searchInput.value?.focus({ cursor: 'all' });
+}
+function showQuickCenter(action?:'task'|'schedule'|Event){
   if (!treeLoaded.value||!draftIdentityReady.value||historyWriteLocked.value)return;
+  quickInitial.value=action==='task'||action==='schedule'?action:undefined;
   drawer.value=false;
   createMenuOpen.value=false;
   quickCenter.value=true;
@@ -3154,10 +3450,10 @@ async function showLinkedTasks(){
     if(note.value?.id===target&&panel.value==='note')linkedTasks.value=true;
   });
 }
-async function openTaskTarget(task?: Pick<NoteTask,'task'|'list'> & {occurrence?:string},section:ToDooAppSection='tasks'){
+async function openTaskTarget(task?: Pick<NoteTask,'task'|'list'> & {occurrence?:string},section:ToDooAppSection='tasks',date?:string){
   quickCenter.value=false;
   linkedTasks.value=false;
-  const selection:ToDooSelection=task?{task:task.task,...(task.list?{list:task.list}:{}),...(task.occurrence?{occurrence:task.occurrence}:{})}:{};
+  const selection:ToDooSelection=task?{task:task.task,...(task.list?{list:task.list}:{}),...(task.occurrence?{occurrence:task.occurrence}:{})}:date?{date,calendarView:'week'}:{};
   const intent=++navigationIntent;
   await run(async()=>{
     if(panel.value==='apps' && appsApp.value==='to-doo' &&
@@ -3200,6 +3496,18 @@ async function captureAiText(): Promise<CapturedText|undefined> {
   }};
 }
 async function openAiCitation(source:AiCitation){
+  if(source.officeId){
+    const id=source.officeId,page=Number(source.location?.match(/第\s*(\d+)\s*页/)?.[1]||1);
+    await run(async()=>{
+      await openOfficeById(id);
+      if(activeOffice.value?.id===id){
+        officeCitation.value={id,page};
+        tell(source.title);
+        if(window.innerWidth<1120)aiOpen.value=false;
+      }
+    });
+    return;
+  }
   const id=source.noteId;
   if(!id)return;
   await run(async()=>{
@@ -3247,10 +3555,14 @@ async function quickCommand(id:string){
   quickCenter.value=false;
   await nextTick();
   if(id==='note')create('note');
+  else if(id==='task'||id==='schedule')showQuickCenter(id);
+  else if(id==='clip')openWebCapture();
+  else if(id==='whiteboard')create('whiteboard');
+  else if(id==='ai')await showAssistant();
+  else if(id==='notifications')await openReminderTarget();
   else if(id==='daily'||id==='weekly'||id==='monthly')openTemplate(id);
   else if(id==='template')openTemplate('meeting');
   else if(id==='tasks'||id==='calendar')await openTaskTarget(undefined,id);
-  else if(id==='ai')await showAssistant();
   else if(id==='linked')await showLinkedTasks();
   else if(id==='home')await browseRoot();
   else if(id==='settings')await settings();
@@ -3267,6 +3579,39 @@ function searchShortcut(event: KeyboardEvent) {
       event.target.closest('[role="dialog"],[role="menu"],.excalidraw')||
       (!event.shiftKey&&event.target.closest('input,textarea,select,[contenteditable="true"],.cm-editor,.ProseMirror'))))return;
     event.preventDefault();event.stopPropagation();showQuickCenter();return;
+  }
+  if (!notesMode.value || event.defaultPrevented || event.isComposing || event.altKey ||
+      !(event.ctrlKey || event.metaKey) || !event.shiftKey || event.key.toLowerCase() !== 'f') return;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) ||
+      (target !== document.body && !target.closest('.workspace')) ||
+      target.closest('[role="dialog"], [role="menu"], .excalidraw') ||
+      document.querySelector('.n-modal, .ant-modal-mask, .workspace-menu-open')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void focusNotebookSearch();
+}
+function searchKey(event: KeyboardEvent, index = -1) {
+  if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey ||
+      event.altKey || event.shiftKey) return;
+  const row = index >= 0;
+  if (event.key === 'Escape' && (row || query.value)) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!row) query.value = '';
+    searchInput.value?.focus();
+    return;
+  }
+  if (!searching.value || !results.value.length) return;
+  if (!row && event.key === 'Enter') {
+    event.preventDefault();
+    void openSearchResult(results.value[0]);
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const next = event.key === 'ArrowDown' ? index + 1 : row ? index - 1 : results.value.length - 1;
+    const button = treeScroll.value?.querySelectorAll<HTMLButtonElement>('.search-result')[next];
+    if (button) button.focus();
+    else searchInput.value?.focus();
   }
 }
 function openSearchResult(result: WorkspaceSearchResult, needle=query.value) {
@@ -3285,7 +3630,7 @@ function shortcut(e: KeyboardEvent) {
   });
 }
 function unload(e: BeforeUnloadEvent) {
-  if (historyWriteLocked.value || dirty.value || officeDirty.value || appsRef.value?.hasUnsavedChanges()) {
+  if (historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value || appsRef.value?.hasUnsavedChanges()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3355,6 +3700,7 @@ onBeforeUnmount(() => {
   viewEpoch++;
   searchEpoch++;
   editorViews.cancel();
+  stopSync();
   gitUnsaved.value = false;
   clearMcpSettings();
   navigation.dispose();
@@ -3366,6 +3712,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('dooknow-workspace-changed', workspaceChanged);
   stopGitPoll?.();
   clearTimeout(searchTimer);
+  searchRequest?.abort();
   clearTimeout(noticeTimer);
   window.removeEventListener('dooknow-open-whiteboard', openDiagramEvent);
   window.removeEventListener('dooknow-portable-diagram', portableDiagram);
@@ -3377,6 +3724,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', unload);
 });
 const sidebarRef = ref<HTMLElement>();
+const mobileSearchButton = ref<HTMLButtonElement>();
+let searchOpenedDrawer = false;
 const compactSidebar = ref(false);
 const notesMode = computed(() => !['settings', 'trash', 'apps'].includes(panel.value));
 let sidebarMedia: MediaQueryList | undefined;
@@ -3388,12 +3737,13 @@ onMounted(() => {
 });
 onBeforeUnmount(() => sidebarMedia?.removeEventListener('change', updateSidebarCompact));
 async function openNotebookDrawer() {
+  searchOpenedDrawer = false;
   drawer.value = true;
   await nextTick();
-  if (compactSidebar.value) sidebarRef.value?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus();
+  if (compactSidebar.value) sidebarRef.value?.querySelector<HTMLElement>('.mobile-only')?.focus();
 }
 function sidebarEscape(event: KeyboardEvent) {
-  if (!compactSidebar.value || !drawer.value) return;
+  if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !compactSidebar.value || !drawer.value) return;
   event.preventDefault();
   event.stopPropagation();
   void closeNotebookDrawer();
@@ -3407,7 +3757,8 @@ function createTriggerEscape(event: KeyboardEvent) {
 async function closeNotebookDrawer() {
   drawer.value = false;
   await nextTick();
-  const target = document.getElementById(notesMode.value ? 'workspace-note-sidebar-toggle' : 'workspace-sidebar-toggle');
+  const target = (searchOpenedDrawer && mobileSearchButton.value) ||
+    document.getElementById(notesMode.value ? 'workspace-note-sidebar-toggle' : 'workspace-sidebar-toggle');
   target?.focus({ preventScroll: true });
 }
 
@@ -3429,7 +3780,7 @@ async function closeNotebookDrawer() {
     <Transition name="scrim">
       <div v-if="drawer && !appOwnsNavigation" class="drawer-scrim" @click="closeNotebookDrawer"></div>
     </Transition>
-    <aside v-if="!appOwnsNavigation" id="notebook-navigation" ref="sidebarRef" :class="['sidebar', { open: drawer }]" :inert="compactSidebar && !drawer" aria-label="笔记导航" @keydown.esc="sidebarEscape">
+    <aside v-show="!appOwnsNavigation" id="notebook-navigation" ref="sidebarRef" :class="['sidebar', { open: drawer }]" :inert="appOwnsNavigation || (compactSidebar && !drawer)" aria-label="笔记导航" @keydown.esc="sidebarEscape">
       <div class="brand">
         <button v-if="notesMode" class="notebook-home-button" type="button" title="返回知识库首页"
           aria-label="返回知识库首页" @click="browseRoot">
@@ -3458,12 +3809,23 @@ async function closeNotebookDrawer() {
       <div v-show="panel !== 'settings' && panel !== 'apps'" class="notebook-sidebar-content">
         <div class="sidebar-actions">
           <AInput
+            ref="searchInput"
             v-model:value="query"
             allow-clear
             placeholder="搜索笔记与目录"
             aria-label="搜索笔记与目录"
-            ><template #prefix><Icon name="search" :size="17" /></template
-          ></AInput>
+            aria-keyshortcuts="Control+Shift+F Meta+Shift+F"
+            aria-describedby="notebook-search-help"
+            autocomplete="off"
+            enterkeyhint="go"
+            @keydown="searchKey"
+          >
+            <template #prefix><Icon name="search" :size="16" /></template>
+            <template #suffix>
+              <kbd v-if="!query && !compactSidebar" class="search-shortcut" aria-hidden="true">{{ searchShortcutLabel }}</kbd>
+            </template>
+          </AInput>
+          <span id="notebook-search-help" class="sr-only">按 Ctrl 或 ⌘ 加 Shift 加 F 搜索。用上下键选择，回车打开，Esc 返回。</span>
           <div class="sidebar-create">
             <AButton
               type="primary"
@@ -3524,28 +3886,23 @@ async function closeNotebookDrawer() {
         </div>
         <div class="tree-heading">
           <button type="button" class="icon-button" aria-label="统一搜索与快捷操作" title="统一搜索与快捷操作 (Ctrl / ⌘ K)" :disabled="!treeLoaded" @click="showQuickCenter"><Icon name="search" :size="16"/></button>
-          <button v-if="!query" type="button" class="icon-button" aria-label="打开知识助手" title="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="16"/></button>
-          <span>{{
-            query
-              ? '搜索结果'
-              : collection === 'recent'
-                ? '最近编辑'
-                : collection === 'favorites'
-                  ? '收藏'
-                  : '笔记本'
-          }}</span
-          ><button
+          <span>{{ searching ? '搜索结果' : '笔记本' }}</span>
+          <button v-if="!searching" type="button" class="icon-button" aria-label="打开知识助手" title="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="16"/></button>
+          <button v-if="searching && (searchDirectory || searchMode !== 'hybrid')" class="text-link search-reset"
+            type="button" @click="searchDirectory = ''; searchMode = 'hybrid'; searchInput?.focus()">重置筛选</button>
+          <button
+            v-if="!searching"
             class="icon-button"
             :disabled="!treeLoaded"
             aria-label="新建文件夹"
             @click="create('folder')"
           >
             <Icon name="plus" /></button
-          ><button class="icon-button" aria-label="刷新目录" :disabled="treeRefreshing" :aria-busy="treeRefreshing" @click="run(refresh)">
+          ><button v-if="!searching" class="icon-button" aria-label="刷新目录" :disabled="treeRefreshing" :aria-busy="treeRefreshing" @click="run(refresh)">
             <Icon name="refresh" :size="17" />
           </button>
         </div>
-        <div v-if="query" class="search-options">
+        <div v-if="searching" class="search-options">
           <label class="sr-only" for="workspace-search-mode">搜索模式</label>
           <ASelect
             id="workspace-search-mode"
@@ -3565,25 +3922,9 @@ async function closeNotebookDrawer() {
             root-label="所有目录"
           />
         </div>
-        <div class="tree-scroll" :aria-busy="query ? searchBusy || searchWaiting : treeRefreshing">
-          <template v-if="query"
-            ><button
-              v-for="r in results"
-              :key="r.id"
-              class="search-result"
-              @click="
-                run(() =>
-                  r.type === 'folder' || r.type === 'file'
-                    ? select({ type: r.type, name: r.title, path: r.relativePath })
-                    : r.type === 'office' ? openOfficeById(r.id) : openNote(r.id, r.filenameMatch ? r.line : { line: r.line || 1, query: searchNeedle(query) }),
-                )
-              "
-            >
-              <b>{{ r.title }}</b
-              ><small>{{ r.relativePath }}</small
-              ><small v-if="!r.filenameMatch && r.line">第 {{ r.line }} 行</small
-              ><span>{{ r.snippet }}</span>
-            </button>
+        <div ref="treeScroll" class="tree-scroll" :aria-busy="searching ? searchBusy || searchWaiting : treeRefreshing">
+          <template v-if="searching">
+            <p class="search-scope" :role="searchBusy || searchWaiting ? undefined : 'status'">{{ searchScopeLabel }}</p>
             <p v-if="searchDegraded && !searchError" class="search-feedback" role="status">
               {{ searchFeedback }}<button
                 v-if="showSearchSettings"
@@ -3592,10 +3933,6 @@ async function closeNotebookDrawer() {
               >
                 检查搜索设置
               </button>
-            </p>
-            <p v-if="results.length" class="muted search-results-count">
-              已显示 {{ results.length }}
-              {{ results.some((item) => item.type === 'folder' || item.type === 'file' || item.type === 'office') ? '项' : '篇' }}
             </p>
             <p
               v-if="searchBusy || searchWaiting"
@@ -3613,6 +3950,29 @@ async function closeNotebookDrawer() {
               >
               <AButton size="small" @click="settings('search')">检查搜索设置</AButton>
             </div>
+            <button
+              v-for="(r, index) in results"
+              :key="r.id"
+              class="search-result"
+              type="button"
+              :aria-current="selected === r.relativePath ? 'page' : undefined"
+              @click="openSearchResult(r)"
+              @keydown="searchKey($event, index)"
+            >
+              <b><Icon :name="r.type === 'folder' ? 'folder' : 'file'" :size="15" /><SearchMatchText :text="r.title" :pattern="searchHighlight" /></b>
+              <small class="search-result-path" :title="r.relativePath">
+                <SearchMatchText :text="r.relativePath" :pattern="searchHighlight" />
+              </small>
+              <small v-if="!r.filenameMatch && r.line">第 {{ r.line }} 行</small>
+              <span v-if="r.snippet" class="search-result-excerpt">
+                <SearchMatchText :text="r.snippet" :pattern="searchHighlight" />
+              </span>
+            </button>
+            <p v-if="results.length" class="muted search-results-count" aria-live="polite">
+              已显示 {{ results.length }}
+              {{ results.some((item) => item.type === 'folder' || item.type === 'file' || item.type === 'office') ? '项' : '篇' }}
+            </p>
+            <p v-else-if="searchError && !contentSearchReady" class="muted empty-search">没有匹配的文件名或路径</p>
             <AButton
               v-if="moreLocalMatches || (searchCursor && !searchError)"
               :loading="searchBusy && !moreLocalMatches"
@@ -3625,9 +3985,13 @@ async function closeNotebookDrawer() {
                 !results.length && !searchBusy && !searchWaiting && !searchError && !searchDegraded
               "
               class="muted empty-search"
-            >
-              没有匹配的笔记
-            </p></template
+            >没有匹配的笔记</p>
+            <button
+              v-if="!results.length && !searchBusy && !searchWaiting"
+              class="text-link search-restart"
+              type="button"
+              @click="query = ''; searchInput?.focus()"
+            >清空搜索</button></template
           ><LoadingState
             v-else-if="!treeLoaded && treeRefreshing"
             variant="list"
@@ -3635,17 +3999,7 @@ async function closeNotebookDrawer() {
           /><div v-else-if="!treeLoaded" class="tree-load-error">
             <p class="muted">目录暂时无法读取</p>
             <AButton size="small" @click="run(refresh)">重新加载目录</AButton>
-          </div><NoteCollection
-            v-else-if="collection !== 'notes'"
-            :entries="collectionEntries"
-            :selected="selected"
-            :kind="collection"
-            :menu-path="treeMenuPath"
-            :total="collectionFeed.total.value"
-            @select="select"
-            @menu="showTreeMenu"
-            @browse="showCollection(collection === 'favorites' ? 'favorites' : 'recent')"
-          /><TreeBranch
+          </div><TreeBranch
             v-else
             :entries="tree"
             :selected="selected"
@@ -3716,19 +4070,18 @@ async function closeNotebookDrawer() {
       />
     </SettingsOverlay>
     <DocumentProperties v-if="propertiesOpen" :markdown="propertiesSource" :read-only="formatDisabled" @apply="applyProperties" @close="propertiesOpen=false" />
-    <AiPanel v-if="aiMounted" v-show="aiOpen&&notesMode" :visible="aiOpen&&notesMode" :entries="flat" :launch="aiLaunch"
+    <AiPanel :draft-scope="draftScope" v-if="aiMounted" v-show="aiOpen&&notesMode" :visible="aiOpen&&notesMode" :entries="flat" :launch="aiLaunch"
       :note-id="aiNote?.id" :folder="aiFolder" :folders="folders" :dirty="dirty" :capture="captureAiText"
       @close="aiOpen=false" @settings="settings('ai')" @cite="openAiCitation" @refresh="run(refresh)"
       @organize="organizeAiNote" @move="reviewAiMove" />
-    <QuickCenter v-if="quickCenter" :entries="flat" :has-note="panel==='note'&&!!note&&!primaryDiagram"
+    <QuickCenter v-if="quickCenter" :entries="flat" :initial-action="quickInitial" :has-note="panel==='note'&&!!note&&!primaryDiagram"
+      @schedule="date=>openTaskTarget(undefined,'calendar',date)"
       @close="quickCenter=false" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
-    <LinkedTasks v-if="linkedTasks&&note" :key="note.id" :note-id="note.id" :checks="uncheckedLines" :pinned="tasksPinned" @pin="toggleTaskPin"
+    <LinkedTasks v-if="linkedTasks&&note" :key="note.id" :note-id="note.id" :checks="uncheckedLines" :all-checks="allChecks" :sync-check="syncCheck" :pinned="tasksPinned" @pin="toggleTaskPin"
       @open="openTaskTarget" @close="linkedTasks=false" @capture="captureNoteTask" />
     <ResourcePublication v-if="publishFolder!==undefined" :key="publishFolder" :folder="publishFolder" @close="publishFolder=undefined" />
-    <MarkdownPaste v-if="markdownPasteOpen" :read-only="formatDisabled" @insert="pasteMarkdown" @close="markdownPasteOpen=false" />
     <NoteBacklinks v-if="backlinksOpen && note" :note-id="note.id" @open="openBacklink" @close="backlinksOpen=false" />
     <DiagramSaveDialog v-if="diagramSaveContext" :needs="diagramSaveContext.needs" :busy="diagramSaveBusy" :error="diagramSaveError" @generate="finishDiagramSave(true)" @source-only="finishDiagramSave(false)" @close="diagramSaveContext=undefined" />
-    <EditorInsertMenu v-if="insertMenuOpen" :open="insertMenuOpen" :read-only="formatDisabled" @insert="insertSnippet" @close="insertMenuOpen=false" />
     <SidebarResizer v-if="!appOwnsNavigation" v-model="sidebarWidth" :default-width="240" @commit="saveSidebarWidth" />
     <main
       ref="mainRef"
@@ -3739,6 +4092,9 @@ async function closeNotebookDrawer() {
 
       <div v-if="notesMode && compactSidebar && !(note && panel === 'note')" class="notes-directory-entry">
         <button id="workspace-note-sidebar-toggle" type="button" class="icon-button" aria-label="打开侧栏" aria-controls="notebook-navigation" :aria-expanded="drawer" @click="openNotebookDrawer"><Icon name="sidebar" :size="18" /><span>目录</span></button>
+        <button ref="mobileSearchButton" type="button" class="icon-button" aria-label="搜索知识库" aria-controls="notebook-navigation" :aria-expanded="drawer" @click="focusNotebookSearch">
+          <Icon name="search" :size="18" /><span>搜索</span>
+        </button>
         <button type="button" class="icon-button" aria-label="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="18"/><span>AI</span></button>
       </div>
       <div v-if="noteOpening || (!treeLoaded && treeRefreshing)" class="workspace-load-progress">
@@ -3794,6 +4150,7 @@ async function closeNotebookDrawer() {
       </DiagramDocumentWorkspace>
       <section v-if="note && !primaryDiagram " v-show="panel === 'note'" class="note-workspace">
         <header class="note-header">
+          <NoteTabs :locked="dirty||busy||noteOpening" v-if="draftScope" :scope="'dooknow.tabs:'+JSON.stringify([draftScope.ownerId,draftScope.knowledgeId])" :current="note.id" :entries="flat" @open="id=>run(()=>openNote(id))" @home="browseRoot" />
           <div class="note-topline">
             <DocumentNavigation
               :compact="compactSidebar"
@@ -3813,38 +4170,12 @@ async function closeNotebookDrawer() {
               @folder="select"
             />
             <div class="toolbar">
-              <span
+              <EditorHistoryControls
                 v-if="noteInfo?.editorMode === 'full'"
-                role="status"
-                aria-live="polite"
-                :title="busy ? '保存中' : dirty ? '未保存' : '已保存'"
-                :class="['save-state', { dirty }]"
-                >● {{ busy ? '保存中' : dirty ? '未保存' : '已保存' }}</span
-              >
-              <div v-if="noteInfo?.editorMode === 'full'" class="history-controls">
-                <button
-                  class="icon-button"
-                  type="button"
-                  aria-label="撤销"
-                  title="撤销 · Ctrl/Cmd+Z"
-                  :disabled="formatDisabled || !editorState.canUndo"
-                  @mousedown.prevent
-                  @click="editHistory('undo')"
-                >
-                  <Icon name="undo" :size="18" />
-                </button>
-                <button
-                  class="icon-button"
-                  type="button"
-                  aria-label="重做"
-                  title="重做 · Ctrl/Cmd+Shift+Z"
-                  :disabled="formatDisabled || !editorState.canRedo"
-                  @mousedown.prevent
-                  @click="editHistory('redo')"
-                >
-                  <Icon name="redo" :size="18" />
-                </button>
-              </div>
+                :state="editorState"
+                :disabled="formatDisabled"
+                @history="editorRef?.editHistory($event)"
+              />
               <AButton
                 v-if="pendingSave?.noteId === note.id"
                 :disabled="busy"
@@ -3879,20 +4210,25 @@ async function closeNotebookDrawer() {
                 :disabled="shareBusy"
                 @click="manageShare"
                 ><template #icon><Icon name="share" /></template>{{ note.shared ? '已分享' : '分享' }}</AButton
-              ><AButton
-                v-if="noteInfo?.editorMode === 'full'"
-                class="save-button"
-                title="保存"
-                aria-label="保存"
-                type="primary"
-                :loading="busy"
-                :disabled="
-                  busy || !!props.serviceUnavailable || (!dirty && pendingSave?.noteId !== note.id)
-                "
-                @click="save()"
-                ><template #icon><Icon name="save" /></template>保存
-                <span class="shortcut">Ctrl+S</span></AButton
               >
+              <div v-if="noteInfo?.editorMode === 'full'" class="note-save-group">
+                <span role="status" aria-live="polite" class="save-state" :class="{ dirty }" :title="localDraftMessage || noteSaveLabel">
+                  {{ noteSaveLabel }}
+                  <span v-if="localDraftMessage && noteSaveLabel === '草稿在本机'" class="sr-only local-draft-status">
+                    {{ localDraftMessage }}
+                  </span>
+                </span>
+                <AButton
+                  class="save-button"
+                  title="保存原文 (Ctrl / ⌘ + S)"
+                  aria-keyshortcuts="Control+S Meta+S"
+                  aria-label="保存"
+                  type="primary"
+                  :loading="busy"
+                  :disabled="busy || !!props.serviceUnavailable || (!dirty && pendingSave?.noteId !== note.id)"
+                  @click="save()"
+                ><template #icon><Icon name="save" /></template>保存</AButton>
+              </div>
               <NoteActions
                 :key="note.id"
                 v-model:line-numbers="showLineNumbers"
@@ -3904,41 +4240,51 @@ async function closeNotebookDrawer() {
                 @portable="exportPortableNote"
                 @history="history()"
                 @upload="prepareUpload"
-              @search="editorRef?.openSearch()"
-              @insert-menu="openInsertMenu"
-              @properties="openProperties"
-              @export-html="exportReading(false)"
-              @print="exportReading(true)"
                 @delete="confirmDelete"
-                ><button type="button" @click="showLinkedTasks">关联任务</button><button type="button" @click="captureNoteTask()"><Icon name="task" />创建关联任务</button></NoteActions>
+              >
+                <template v-if="noteInfo?.editorMode === 'full'">
+                  <div class="note-extra-paired">
+                    <button type="button" :disabled="formatDisabled" @click="openProperties"><Icon name="settings" />笔记属性</button>
+                    <button type="button" @click="backlinksOpen = true"><Icon name="link" />反向引用</button>
+                  </div>
+                  <div class="note-extra-paired">
+                    <button type="button" @click="exportReading(false)"><Icon name="download" />导出 HTML</button>
+                    <button type="button" @click="exportReading(true)"><Icon name="printer" />打印笔记</button>
+                  </div>
+                </template>
+                <div class="note-extra-paired">
+                  <button type="button" @click="captureNoteTask()"><Icon name="task" />创建关联任务</button>
+                  <button type="button" @click="showLinkedTasks"><Icon name="list"/>关联任务</button>
+                </div>
+              </NoteActions>
             </div>
           </div>
           <span v-if="note.shared" id="note-sharing-state" class="sr-only">已分享，保存后的修改将同步公开。点击分享可管理公开状态。</span>
-          <div v-if="noteInfo?.editorMode === 'full'" class="document-format-row">
-            <EditorToolbar
+          <div v-if="noteInfo?.editorMode === 'full'" class="document-format-row" :class="{ 'is-reading': mode === 'preview' }">
+            <NoteEditorTools
+              v-if="mode !== 'preview'"
+              :key="`${note.id}:${editorGeneration}`"
+              ref="editorTools"
+              :editor="editorRef"
               :label="documentEditingEnabled ? '正文格式' : 'Markdown 格式'"
               :state="editorState"
               :disabled="formatDisabled"
+              allow-private-resources
               :uploading="uploadBusy || uploadPreparing"
-              @format="formatNote"
-              @insert-table="(rows, columns) => editorRef?.insertTable(rows, columns)"
               @whiteboard="openBoardPicker"
               @upload="prepareUpload"
-              @paste-markdown="openMarkdownPaste"
-              @backlinks="backlinksOpen=true"
-              @search="editorRef?.openSearch()"
-              @insert-menu="openInsertMenu"
-              @properties="openProperties"
-              @export-html="exportReading(false)"
-              @print="exportReading(true)"
+              @warning="tell"
             />
             <div class="mode-row">
-              <div v-if="documentEditingEnabled" class="mode-tabs">
-                <button type="button" :aria-pressed="mode !== 'preview' && editorKind === 'document'" :class="{active:mode !== 'preview' && editorKind === 'document'}" @click="switchEditing('document')">文档编辑</button>
-                <button type="button" :aria-pressed="mode !== 'preview' && editorKind === 'source'" :class="{active:mode !== 'preview' && editorKind === 'source'}" @click="switchEditing('source')">Markdown 源码</button>
-                <button type="button" :aria-pressed="mode === 'preview'" :class="{active:mode === 'preview'}" @click="changeNoteView('preview')">阅读</button>
-              </div>
-              <label v-if="documentEditingEnabled && editorKind === 'source' && mode !== 'preview'" class="source-preview-toggle"><input type="checkbox" :checked="mode === 'split'" @change="changeNoteView(($event.target as HTMLInputElement).checked?'split':'edit')"/>同时预览</label>
+              <EditorModes
+                v-if="documentEditingEnabled"
+                :kind="editorKind"
+                :reading="mode === 'preview'"
+                :split="mode === 'split'"
+                @edit="switchEditing"
+                @read="changeNoteView('preview')"
+                @split="changeNoteView($event ? 'split' : 'edit')"
+              />
               <div v-if="!documentEditingEnabled" class="mode-tabs">
                 <button
                   :aria-pressed="mode === 'edit'"
@@ -4006,6 +4352,7 @@ async function closeNotebookDrawer() {
             </div>
           </div>
         </header>
+        <LiveBlocks v-if="panel==='note' && noteInfo?.editorMode==='full' && /\{\{(数据库|项目):/.test(draft)" :key="note.id" :content="draft" :tree="tree" />
         <LinkedTasks v-if="tasksPinned&&!linkedTasks&&panel==='note'" :key="note.id" inline pinned
           :note-id="note.id" :checks="[]" @pin="toggleTaskPin" @open="openTaskTarget" @capture="captureNoteTask"/>
         <LargeFileWorkspace
@@ -4050,7 +4397,7 @@ async function closeNotebookDrawer() {
                     @open-link="openEditorLink"
                     @upload-file="uploadPastedFile"
                     @upload-files="uploadFiles"
-                    @insert-menu="openInsertMenu"
+                    @insert-menu="editorTools?.openInsertMenu()"
                     @replace-image="prepareImageReplacement"
                     :generation="editorGeneration"
                     :kind="documentEditingEnabled ? editorKind : 'source'"
@@ -4069,11 +4416,12 @@ async function closeNotebookDrawer() {
                     "
                     :show-line-numbers="showLineNumbers"
                     :wrap="editorPreferences.wrap"
-                    @line-change="articleLine = $event"
+                    @line-change="mode !== 'preview' && (articleLine = $event)"
                     @state-change="editorState = $event"
                   />
                 </section>
                 <section v-if="mode !== 'edit'" class="preview-panel">
+                  <SelectionNotes ref="selectionNotes" v-if="mode==='preview'" :key="note.id" :source="note.id" :source-version="note.updatedAt" :title="note.title" :target="previewRef" />
                   <div class="panel-label">预览 <Icon name="eye" :size="16" /></div>
                   <div
                     ref="previewRef"
@@ -4104,10 +4452,6 @@ async function closeNotebookDrawer() {
               />
             </aside>
           </div>
-          <p v-if="draftSavedAt && dirty && !editorComposing" class="local-draft-status" role="status">
-            本地草稿已暂存 · {{ new Date(draftSavedAt).toLocaleTimeString('zh-CN') }} ·
-            原文仍需手动保存
-          </p>
         </template>
         <input
           ref="uploadInput"
@@ -4118,7 +4462,7 @@ async function closeNotebookDrawer() {
           @change="upload"
         />
       </section>
-      <OfficeFileView v-if="panel === 'office' && activeOffice" :key="activeOffice.id" ref="officeView" :doc="activeOffice" @close="closeOffice" @saved="run(refresh)" />
+      <OfficeFileView v-if="panel === 'office' && activeOffice" :key="activeOffice.id" ref="officeView" :doc="activeOffice" :initial-page="officeCitation?.id===activeOffice.id?officeCitation.page:1" @close="closeOffice" @saved="run(refresh)" />
       <section v-if="panel === 'empty'" class="utility-view workspace-empty">
         <LoadingState v-if="noteOpening || (!treeLoaded && treeRefreshing)" variant="document" :label="noteOpening ? '正在打开笔记…' : '正在准备工作区…'" />
         <div v-else-if="!treeLoaded" class="utility-empty">
@@ -4145,13 +4489,29 @@ async function closeNotebookDrawer() {
           @create="create($event, '')"
         />
       </section>
-      <section v-else-if="panel === 'folder' && folder" class="folder-view">
+      <section v-else-if="panel === 'folder' && folder" :key="folder" class="folder-view">
         <header class="folder-header">
-          <span class="breadcrumb">{{ folder.split('/').join('　/　') }}</span>
+          <FolderNavigation
+            v-model="folderFilter"
+            :folder="folder"
+            :can-filter="!!folderEntries.length"
+            @root="browseRoot"
+            @folder="select"
+          >
+            <select v-model="folderSort" aria-label="文件夹排序" class="folder-sort">
+              <option value="name-asc">名称升序</option>
+              <option value="name-desc">名称降序</option>
+              <option value="modified-desc">最近修改</option>
+              <option value="modified-asc">最早修改</option>
+            </select>
+          </FolderNavigation>
           <div class="folder-title-row">
             <div class="folder-heading">
               <h1>{{ folder.split('/').at(-1) }}</h1>
-              <p class="folder-info">
+              <p v-if="folderFilter.trim()" class="folder-info" role="status">
+                匹配 {{ filteredEntries.length }} 项，共 {{ folderEntries.length }} 项
+              </p>
+              <p v-else class="folder-info">
                 {{ folderEntries.filter((x) => x.type === 'folder').length }} 个文件夹 ·
                 {{ folderEntries.filter((x) => x.type === 'note').length }} 篇笔记 ·
                 {{ folderEntries.filter((x) => x.type === 'file' || x.type === 'office').length }} 个文件
@@ -4203,12 +4563,12 @@ async function closeNotebookDrawer() {
           </AButton>
         </div>
         <StructuredNotes v-if="folderMode!=='files'" :key="folderModeKey" :preferences-key="folderModeKey" :entries="sortedFolderEntries" :filter="folderFilter" :mode="folderMode" :scope="draftScope" @open="select($event)" @saved="run(refresh)" />
-        <table v-else class="folder-table">
+        <table v-else-if="filteredEntries.length" class="folder-table">
           <thead>
             <tr>
-              <th>名称</th>
+              <th :aria-sort="folderSort === 'name-asc' ? 'ascending' : folderSort === 'name-desc' ? 'descending' : undefined">名称</th>
               <th>类型</th>
-              <th>修改时间</th>
+              <th :aria-sort="folderSort === 'modified-asc' ? 'ascending' : folderSort === 'modified-desc' ? 'descending' : undefined">修改时间</th>
               <th class="folder-entry-actions"><span class="sr-only">操作</span></th>
             </tr>
           </thead>
@@ -4221,11 +4581,14 @@ async function closeNotebookDrawer() {
               @keydown="folderRowKey(entry, $event)"
             >
               <td>
-                <button type="button" class="folder-entry-open" @click="select(entry)">
+                <button type="button" class="folder-entry-open" :title="entry.name" @click="select(entry)">
                   <Icon :name="entry.type === 'folder' ? 'folder' : entry.documentType==='mindmap'?'graph':entry.documentType==='flowchart'?'code':entry.documentType==='whiteboard'?'whiteboard':'file'" :size="23" /><span>{{
                     entry.name
                   }}</span>
                 </button>
+                <time v-if="entry.updatedAt && folderSort.startsWith('modified')" class="folder-entry-compact-time" :datetime="entry.updatedAt">
+                  {{ new Date(entry.updatedAt).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}
+                </time>
               </td>
               <td>{{ entry.type === 'folder' ? '文件夹' : entry.type === 'office' ? officeLabels[entry.fileType] : entry.type === 'file' ? (/\.([^.]+)$/.exec(entry.name)?.[1]?.toUpperCase() || '文件') : entry.documentType==='mindmap'?'脑图':entry.documentType==='flowchart'?'流程图':entry.documentType==='whiteboard'?'白板':'Markdown' }}</td>
               <td :title="entry.path">
@@ -4253,19 +4616,21 @@ async function closeNotebookDrawer() {
             </tr>
           </tbody>
         </table>
-        <div class="folder-empty">
-          <Icon name="file" :size="44" />
-          <p>
-            {{ folderEntries.length ? '选择文件以打开或下载' : '这个文件夹为空' }}
-          </p>
-          <AButton v-if="!folderEntries.length" type="primary" @click="create('note')"
-            >新建笔记</AButton
-          >
+        <div v-else-if="folderEntries.length" class="folder-empty">
+          <Icon name="search" :size="32" />
+          <p>当前文件夹没有匹配项</p>
+          <AButton @click="folderFilter = ''">显示全部内容</AButton>
+        </div>
+        <div v-else class="folder-empty">
+          <Icon name="folder" :size="40" />
+          <p>这个文件夹为空</p>
         </div>
       </section>
       <AppsWorkspace
         v-else-if="panel === 'apps'"
         ref="appsRef"
+        :recent-visits="recentVisits"
+        :draft-scope="draftScope"
         :pinned-apps="pinnedApps"
         @toggle-pin="toggleAppPin"
         :app="appsApp"
@@ -4276,7 +4641,12 @@ async function closeNotebookDrawer() {
         @navigate="navigateApp"
         @return-app="returnFromApp"
         @menu-select="drawer = false"
+        @settings="settings"
+        @quick="quickCommand"
+        @clip="clip=>{incomingClip=clip;openWebCapture()}"
+        @ask="showAssistant"
         @open-mcp-settings="settings('mcp')"
+        @open-file="(id,page)=>run(async()=>{await openOfficeById(id);officeCitation={id,page:page||1}})"
         @open-note="openBlogNote"
         @note-created="run(refresh)"
       />
@@ -4351,16 +4721,30 @@ async function closeNotebookDrawer() {
     <NoteCopyDialog v-model:show="copyOpen" :note-id="copyTarget?.id" :relative-path="copyTarget?.path" :folders="folders" @copied="copied" />
     <ToDooCaptureDialog v-model:open="toDooCaptureOpen" :busy="toDooCaptureBusy">
       <form v-if="capturedTask" :id="toDooCaptureFormId" class="to-doo-capture-form" @submit.prevent="saveCapturedTask">
-        <label>任务标题<AInput v-model:value="capturedTask.title" aria-label="任务标题" :maxlength="256" :disabled="toDooCaptureBusy" /></label>
+        <label>任务标题<AInput v-model:value="capturedTask.title" aria-label="任务标题" :maxlength="256" :disabled="toDooCaptureBusy || !!capturePending" /></label>
         <label>目标或清单<ToDooListTreeSelect :lists="captureLists" :allow-create="false"
           :value="capturedList === 'inbox' ? null : capturedList" @change="capturedList = $event ?? 'inbox'"
-          aria-label="目标或清单" :disabled="toDooCaptureBusy" /></label>
-        <label>行动说明<AInput.TextArea v-model:value="capturedTask.description" aria-label="行动说明" :auto-size="{minRows:3,maxRows:10}" :disabled="toDooCaptureBusy" /></label>
+          aria-label="目标或清单" :disabled="toDooCaptureBusy || !!capturePending" /></label>
+        <label>行动说明<AInput.TextArea v-model:value="capturedTask.description" aria-label="行动说明" :auto-size="{minRows:3,maxRows:10}" :disabled="toDooCaptureBusy || !!capturePending" /></label>
         <p class="muted">{{ capturedTask.source?.draft ? '来源包含尚未保存的笔记内容，将保留本次引用快照，笔记仍由你手动保存。' : '任务将关联这篇资料，原文与勾选状态保持不变。' }}</p>
         <AAlert v-if="toDooCaptureError" type="error" :message="toDooCaptureError" role="alert" />
+        <p v-if="capturePending && !toDooCaptureBusy" role="status">提交结果待核对。重试会使用原内容，也可以稍后从这篇资料继续。</p>
       </form>
       <template #actions>
-        <div v-if="capturedTask" class="dialog-actions todo-capture-actions"><AButton html-type="button" :disabled="toDooCaptureBusy" @click="toDooCaptureOpen=false">取消</AButton><AButton :form="toDooCaptureFormId" type="primary" html-type="submit" :loading="toDooCaptureBusy" :disabled="toDooCaptureBusy || !capturedTask.title.trim()">创建任务</AButton></div>
+        <div v-if="capturedTask" class="dialog-actions todo-capture-actions">
+          <AButton html-type="button" :disabled="toDooCaptureBusy" @click="toDooCaptureOpen = false">
+            {{ capturePending && !toDooCaptureBusy ? '稍后处理' : '取消' }}
+          </AButton>
+          <AButton
+            :form="toDooCaptureFormId"
+            type="primary"
+            html-type="submit"
+            :loading="toDooCaptureBusy"
+            :disabled="toDooCaptureBusy || !captureDataset || !capturedTask.title.trim()"
+          >
+            {{ capturePending && !toDooCaptureBusy ? '重试原提交' : '创建任务' }}
+          </AButton>
+        </div>
       </template>
     </ToDooCaptureDialog>
     <NModal
@@ -4368,24 +4752,36 @@ async function closeNotebookDrawer() {
       preset="card"
       class="dialog-card"
       title="导入 Markdown"
+      aria-label="导入 Markdown"
       :mask-closable="!importBusy && !batchImportBusy"
       :close-on-esc="!importBusy && !batchImportBusy"
       :closable="!importBusy && !batchImportBusy"
     >
-      <label>导入到</label
-      ><DirectoryTreeSelect
-        v-model:value="importFolder"
-        label="导入目录"
-        :disabled="importBusy || batchImportBusy"
-        :folders="[
-          ...folders,
-          ...(!folders.some((item) => item.value === '40-Resources')
-            ? [{ label: '40-Resources（导入时创建）', value: '40-Resources' }]
-            : []),
-        ]"
-      />
-      <details class="batch-import-details">
-        <summary>批量导入文件或目录</summary>
+      <div class="import-mode-switch" role="group" aria-label="导入方式">
+        <AButton size="small" :type="importMode === 'single' ? 'primary' : 'default'"
+          :aria-pressed="importMode === 'single'" aria-controls="single-note-import"
+          :disabled="importBusy || batchImportBusy" @click="importMode = 'single'">单个 Markdown</AButton>
+        <AButton size="small" :type="importMode === 'batch' ? 'primary' : 'default'"
+          :aria-pressed="importMode === 'batch'" aria-controls="batch-note-import"
+          :disabled="importBusy || batchImportBusy" @click="importMode = 'batch'">批量导入文件或目录</AButton>
+      </div>
+      <div v-show="importMode === 'single'" id="single-note-import">
+        <label for="note-import-directory">导入目录</label>
+        <DirectoryTreeSelect
+          id="note-import-directory"
+          v-model:value="importFolder"
+          label="导入目录"
+          :disabled="importBusy || batchImportBusy"
+          :folders="[
+            ...folders,
+            ...(!folders.some((item) => item.value === '40-Resources')
+              ? [{ label: '40-Resources（导入时创建）', value: '40-Resources' }]
+              : []),
+          ]"
+        />
+        <SetupImport :destination="importFolder" @busy="importBusy = $event" @imported="imported" />
+      </div>
+      <div v-show="importMode === 'batch'" id="batch-note-import">
         <TransferPanel
           inline
           :folder-path="importFolder"
@@ -4399,19 +4795,17 @@ async function closeNotebookDrawer() {
             }
           "
         />
-      </details>
-      <SetupImport
-        :destination="importFolder"
-        @busy="(value) => (importBusy = value)"
-        @imported="imported"
-      />
-      <div class="dialog-actions">
-        <AButton :disabled="importBusy || batchImportBusy" @click="importOpen = false">完成</AButton>
       </div>
+      <template #footer>
+        <div class="dialog-actions">
+          <AButton :disabled="importBusy || batchImportBusy" @click="importOpen = false">完成</AButton>
+        </div>
+      </template>
     </NModal>
     <WebCaptureDialog
       v-if="webCaptureOpen"
-      @close="webCaptureOpen = false"
+       :initial="incomingClip"
+      @close="webCaptureOpen = false; incomingClip=undefined"
       @saved="webCaptureSaved"
     />
     <GitCommitDialog v-if="gitAvailable" v-model="gitCommitOpen" />
@@ -4444,6 +4838,10 @@ async function closeNotebookDrawer() {
           </div>
         </div>
         <p class="muted">取消后会保留当前编辑内容。</p>
+        <template v-if="!conflict.revisionId && noteInfo?.editorMode==='full' && !primaryDiagram">
+          <AButton v-if="!mergeTarget" @click="compareConflict">逐段比较与合并</AButton>
+          <MergeNote v-else :local="draft" :remote="mergeTarget.content" :title="mergeTarget.title" @apply="applyMerge" />
+        </template>
         <div class="dialog-actions">
           <AButton @click="conflict = undefined">取消</AButton
           ><AButton @click="viewLatest">查看最新版本</AButton
@@ -4454,7 +4852,7 @@ async function closeNotebookDrawer() {
     <NModal v-model:show="latestOpen" preset="card" class="dialog-card" title="最新已保存原文">
       <pre class="latest-source">{{ latest }}</pre>
     </NModal>
-    <ShareDialog v-model:show="shareOpen" :title="shareContext?.title || ''" :status="share" :busy="shareBusy" :error="dialogError" @action="shareAction" />
+    <ShareDialog v-model:show="shareOpen" :title="shareContext?.title || ''" :status="share" :diagram-document="!!primaryDiagram" :busy="shareBusy" :error="dialogError" @action="shareAction" />
     <NModal
       v-model:show="createOpen"
       preset="card"

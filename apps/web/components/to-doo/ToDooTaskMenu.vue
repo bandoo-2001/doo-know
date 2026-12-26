@@ -9,6 +9,7 @@ import {
 } from 'ant-design-vue';
 import type { ToDooEntityKind } from '../../../../shared/to-doo-contracts';
 import {
+  toDooPending,
   toDooPriorityLabels,
   toDooStatusLabels,
   type ToDooItem,
@@ -30,6 +31,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [item: ToDooItem];
   child: [id: string];
+  focusTask: [occurrenceId: string];
   remove: [];
   edit: [kind: ToDooEntityKind, entity?: Record<string, any>, seed?: Record<string, any>];
 }>();
@@ -242,6 +244,12 @@ async function priority(value: string) {
               ></AMenuItem
             >
           </ASubMenu>
+          <AMenuItem
+            v-if="!parentDelete && !item.task.archivedAt && item.occurrence && toDooPending(item.status)"
+            key="focus-task"
+            :disabled="blocked"
+            @click="emit('focusTask', item.occurrence.id)"
+          ><ToDooIcon name="focus" :size="16" />转到专注</AMenuItem>
           <slot name="additional" />
           <AMenuItem @click="emit('open', item)">打开任务详情</AMenuItem>
           <AMenuItem @click="emit('child', item.task.id)">添加子任务</AMenuItem>

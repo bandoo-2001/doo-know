@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { testPassword } from '../support/credentials.js';
+import { showSidebar } from '../support/settings-navigation';
 
 async function login(page: Page) {
   await page.goto('/');
@@ -82,7 +83,7 @@ test('existing library rejects forbidden paths, browses folders and preserves or
   await page.getByText('高级设置', { exact: true }).click();
   await page.getByLabel('服务器上的知识库目录', { exact: true }).fill(f.dataRoot);
   await page.getByRole('button', { name: '确认并继续', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('换一个保存位置');
+  await expect(page.getByRole('alert')).toContainText('超出了允许的保存范围');
   await page.getByRole('button', { name: '打开文件夹 personal', exact: true }).click();
   await page.getByRole('button', { name: '使用这个文件夹', exact: true }).click();
   await page.getByRole('button', { name: '确认并继续', exact: true }).click();
@@ -92,6 +93,7 @@ test('existing library rejects forbidden paths, browses folders and preserves or
   );
   await page.getByRole('button', { name: '暂时跳过', exact: true }).click();
   await page.getByRole('button', { name: '进入工作区', exact: true }).click();
+  await showSidebar(page);
   await page
     .locator('.tree-scroll')
     .getByRole('button', { name: '展开 00-Inbox', exact: true })

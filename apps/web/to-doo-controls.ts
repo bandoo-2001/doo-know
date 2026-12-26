@@ -5,8 +5,11 @@ import {
   provide,
   shallowRef,
   type InjectionKey,
+  type Ref,
   type VNodeChild,
 } from 'vue';
+
+export const toDooWeekStart: InjectionKey<Readonly<Ref<number>>> = Symbol('to-doo.week-start');
 
 export type ToDooControlOption = {
   value?: unknown;

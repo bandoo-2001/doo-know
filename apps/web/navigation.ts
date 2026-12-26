@@ -32,6 +32,8 @@ export type WorkspaceRoute = {
   appSection?: 'overview' | 'articles' | 'taxonomy' | 'settings' | 'design' | ToDooAppSection;
   task?: string;
   occurrence?: string;
+  habit?: string;
+  anniversary?: string;
   reminder?: string;
   list?: string;
   date?: string;
@@ -57,6 +59,11 @@ export type WorkspaceRoute = {
     | 'about'
     | 'maintenance';
 };
+export type ToDooRouteSelection = Pick<WorkspaceRoute,
+  'task' | 'occurrence' | 'habit' | 'anniversary' | 'list' | 'date' | 'calendarView' | 'taskFilter' | 'appPage'>;
+export function toDooRouteSelection({ task, occurrence, habit, anniversary, list, date, calendarView, taskFilter, appPage }: WorkspaceRoute): ToDooRouteSelection {
+  return { task, occurrence, habit, anniversary, list, date, calendarView, taskFilter, appPage };
+}
 export type WorkspaceNavigationState = { canBack: boolean; canForward: boolean };
 export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute {
   const url = new URL(href),
@@ -95,6 +102,8 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
             : {}),
           ...(entity('task') ? { task: entity('task') } : {}),
           ...(entity('occurrence') ? { occurrence: entity('occurrence') } : {}),
+          ...(entity('habit') ? { habit: entity('habit') } : {}),
+          ...(entity('anniversary') ? { anniversary: entity('anniversary') } : {}),
           ...(entity('reminder') ? { reminder: entity('reminder') } : {}),
           ...(entity('list') ? { list: entity('list') } : {}),
           ...(validDate ? { date } : {}),
@@ -181,6 +190,8 @@ export function createWorkspaceNavigation(options: {
       'appSection',
       'task',
       'occurrence',
+      'habit',
+      'anniversary',
       'reminder',
       'list',
       'date',
@@ -201,6 +212,8 @@ export function createWorkspaceNavigation(options: {
       for (const key of [
         'task',
         'occurrence',
+        'habit',
+        'anniversary',
         'reminder',
         'list',
         'date',

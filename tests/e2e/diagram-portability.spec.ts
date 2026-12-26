@@ -1,5 +1,6 @@
+import {createBrowserBoard,changeBrowserBoard} from '../support/browser-primary-board';
 import { test, expect } from '../support/browser-test';
-import { openDocumentNote } from '../support/document-editor';
+import { formatButton, openDocumentNote } from '../support/document-editor';
 import { createHash } from 'node:crypto';
 
 test.setTimeout(60000);
@@ -15,7 +16,7 @@ async function insertSvg(page: import('@playwright/test').Page, content = svg) {
     .last()
     .click();
   await page.keyboard.press('End');
-  await page.getByRole('button', { name: '按 Markdown 粘贴', exact: true }).click();
+  await (await formatButton(page, '按 Markdown 粘贴')).click();
   const paste = page.getByRole('dialog', { name: '按 Markdown 粘贴', exact: true });
   await paste.getByLabel('Markdown 内容', { exact: true }).fill('```svg\n' + content + '\n```\n');
   await paste.getByRole('button', { name: '插入 Markdown', exact: true }).click();
@@ -105,26 +106,15 @@ test('独立白板生成普通Markdown预览副本，原白板内容和保存状
   context,
 }) => {
   await openDocumentNote(page, context, '# 白板入口\n');
-  const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const response = await page.request.post('/api/notes', {
-    headers: { origin, 'x-csrf-token': csrf.token },
-    data: {
-      folderPath: '00-Inbox',
-      fileName: `portable-${crypto.randomUUID()}.excalidraw`,
-      content: JSON.stringify({
+  const board=await createBrowserBoard(page,'00-Inbox/portable-'+crypto.randomUUID()+'.md',JSON.stringify({
         type: 'excalidraw',
         version: 2,
         elements: [{ id: 'box', type: 'rectangle', x: 0, y: 0, width: 100, height: 60 }],
         appState: { viewBackgroundColor: '#ffffff' },
         files: {},
-      }),
-      requestId: crypto.randomUUID(),
-    },
-  });
-  expect(response.status()).toBe(201);
-  const board = await response.json();
+      }));
   await page.goto('/?note=' + board.id);
-  const workspace = page.getByTestId('whiteboard-workspace');
+  const workspace = page.getByTestId('diagram-document-workspace');
   await expect(workspace.locator('canvas.interactive')).toBeVisible({ timeout: 30000 });
   const canonical = (await (await page.request.get('/api/notes/' + board.id)).json()).content;
   const created = page.waitForResponse(
@@ -139,33 +129,22 @@ test('独立白板生成普通Markdown预览副本，原白板内容和保存状
   expect(preview.content).toContain('.excalidraw)');
   expect(preview.content).not.toContain('/api/');
   expect((await (await page.request.get('/api/notes/' + board.id)).json()).content).toBe(canonical);
-  await expect(workspace.locator('.whiteboard-status')).toContainText('已保存');
+  await expect(workspace.getByRole('status')).toContainText('已保存');
 });
 
 test('白板在PNG上传期间更新时保留父笔记草稿，重新生成后绑定新版本', async ({ page, context }) => {
   const raw = '# 父笔记\n\n保留正文。\n';
   const note = await openDocumentNote(page, context, raw);
-  const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const headers = { origin, 'x-csrf-token': csrf.token };
-  const created = await page.request.post('/api/notes', {
-    headers,
-    data: {
-      folderPath: '00-Inbox',
-      fileName: 'changing-' + crypto.randomUUID() + '.excalidraw',
-      content: JSON.stringify({
+  const board=await createBrowserBoard(page,'00-Inbox/changing-'+crypto.randomUUID()+'.md',JSON.stringify({
         type: 'excalidraw',
         version: 2,
         elements: [{ id: 'box', type: 'rectangle', x: 0, y: 0, width: 80, height: 40 }],
         appState: { viewBackgroundColor: '#ffffff' },
         files: {},
-      }),
-    },
-  });
-  expect(created.status()).toBe(201);
-  const board = await created.json();
+      }));
   await page.getByRole('textbox', { name: '文档正文', exact: true }).locator('p').last().click();
   await page.keyboard.press('End');
-  await page.getByRole('button', { name: '按 Markdown 粘贴', exact: true }).click();
+  await (await formatButton(page, '按 Markdown 粘贴')).click();
   const paste = page.getByRole('dialog', { name: '按 Markdown 粘贴', exact: true });
   await paste
     .getByLabel('Markdown 内容', { exact: true })
@@ -189,19 +168,10 @@ test('白板在PNG上传期间更新时保留父笔记草稿，重新生成后�
   const dialog = page.getByRole('dialog', { name: '保存图形预览', exact: true });
   await dialog.getByRole('button', { name: '生成预览并保存', exact: true }).click();
   await requested;
-  const latest = await (await page.request.get('/api/notes/' + board.id)).json();
-  const scene = JSON.parse(latest.content);
-  scene.appState.viewBackgroundColor = '#fef3c7';
-  const changed = await page.request.put('/api/notes/' + board.id, {
-    headers,
-    data: {
-      content: JSON.stringify(scene),
-      expectedModifiedAt: latest.modifiedAt,
-      requestId: crypto.randomUUID(),
-    },
-  });
-  expect(changed.status()).toBe(200);
-  const current = await changed.json();
+  const latest = await (await page.request.get('/api/notes/' + board.id+'/diagram')).json();
+  const scene=JSON.parse(latest.source.content);
+  scene.appState.viewBackgroundColor='#fef3c7';
+  const current=await changeBrowserBoard(page,board.id,JSON.stringify(scene));
   release();
   await expect(dialog.getByRole('alert')).toContainText('白板设计在生成预览时已变化');
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toBe(raw);

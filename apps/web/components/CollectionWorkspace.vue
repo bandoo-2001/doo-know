@@ -4,7 +4,7 @@ import Icon from './Icon.vue';
 import type { CollectionKind, CollectionNote } from '../../../shared/collection-contracts';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { CollectionFeed } from '../collection-feed';
-import { collectionWindow, COLLECTION_CARD_HEIGHT } from '../collection-window';
+import { collectionLayout, collectionWindow } from '../collection-window';
 
 const props = defineProps<{
   kind: CollectionKind;
@@ -33,8 +33,12 @@ const error = computed(() => props.feed.error.value);
 const updated = computed(() => props.feed.updated.value);
 const nextCursor = computed(() => props.feed.nextCursor.value);
 const heading = computed(() => (props.kind === 'recent' ? '最近' : '收藏'));
+const list = props.feed.list;
+const switchLabel = computed(() => list.value ? '切换为卡片视图' : '切换为列表视图');
+const layout = computed(() => collectionLayout(width.value, list.value));
 const window = computed(() =>
   collectionWindow({
+    list: list.value,
     count: items.value.length,
     width: width.value,
     height: height.value,
@@ -44,7 +48,8 @@ const window = computed(() =>
 const visible = computed(() => items.value.slice(window.value.start, window.value.end));
 const gridStyle = computed(() => ({
   gridTemplateColumns: `repeat(${window.value.columns}, minmax(0, 1fr))`,
-  '--collection-card-height': `${COLLECTION_CARD_HEIGHT}px`,
+  '--collection-card-height': `${layout.value.itemHeight}px`,
+  gap: `${layout.value.gap}px`,
 }));
 const entry = (note: CollectionNote): TreeEntry => ({
   id: note.id,
@@ -99,6 +104,21 @@ async function restorePosition() {
   await nextTick();
   if (scroll.value) scroll.value.scrollTop = position.value;
 }
+async function toggleLayout() {
+  // Keep the first visible note in view, including when there are multiple cards per row.
+  cancelAnimationFrame(frame);
+  frame = 0;
+  const previous = layout.value;
+  const padding = scroll.value ? parseFloat(getComputedStyle(scroll.value).paddingTop) : 0;
+  const offset = Math.max(0, (scroll.value?.scrollTop || 0) - padding);
+  const first = Math.floor((offset + previous.gap) / previous.stride) * previous.columns;
+  list.value = !list.value;
+  const row = Math.floor(first / layout.value.columns);
+  position.value = row ? padding + row * layout.value.stride : 0;
+  props.feed.rememberScroll(position.value);
+  await nextTick();
+  if (scroll.value) scroll.value.scrollTop = position.value;
+}
 async function refresh() {
   await props.feed.refresh();
   await restorePosition();
@@ -106,7 +126,11 @@ async function refresh() {
 async function more() {
   if (!error.value && !updated.value && !loading.value) await props.feed.loadMore();
 }
-watch(() => props.kind, restorePosition);
+watch(() => props.kind, () => {
+  cancelAnimationFrame(frame);
+  frame = 0;
+  void restorePosition();
+});
 onMounted(async () => {
   await restorePosition();
   if (scroll.value) {
@@ -132,17 +156,26 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="collection-workspace"
+    :class="{ 'collection-list': list }"
     role="region"
     :aria-label="`${heading}笔记`"
     :aria-busy="loading"
   >
     <header class="collection-heading">
       <div>
-        <p class="collection-eyebrow">我的笔记</p>
         <h1>{{ heading }}</h1>
         <p class="collection-count">{{ total }} 篇笔记<span>按最近修改排序</span></p>
       </div>
       <div class="collection-heading-actions">
+        <button
+          class="collection-switch"
+          type="button"
+          :aria-label="switchLabel"
+          :title="switchLabel"
+          @click="toggleLayout"
+        >
+          <Icon :name="list ? 'apps' : 'list'" :size="17" />
+        </button>
         <button
           class="collection-refresh"
           type="button"
@@ -190,7 +223,7 @@ onBeforeUnmount(() => {
           }}
         </p>
       </div>
-      <div v-if="items.length" role="list" :aria-label="`${heading}笔记卡片`">
+      <div v-if="items.length" role="list" :aria-label="`${heading}笔记${list ? '列表' : '卡片'}`">
         <div :style="{ height: window.top + 'px' }" aria-hidden="true"></div>
         <div class="collection-card-grid" :style="gridStyle">
           <article
@@ -217,7 +250,7 @@ onBeforeUnmount(() => {
                 ]"
               >
                 {{
-                  item.summary ||
+                  (item.summaryState === 'ready' ? item.summary : '') ||
                   (item.summaryState === 'pending'
                     ? '摘要正在准备…'
                     : item.summaryState === 'unavailable'
@@ -227,7 +260,7 @@ onBeforeUnmount(() => {
               </p>
               <div class="collection-card-meta">
                 <span class="collection-card-path" :title="item.path"
-                  ><Icon name="folder" :size="13" />{{ parent(item.path) }}</span
+                  ><Icon name="folder" :size="13" /><span>{{ parent(item.path) }}</span></span
                 ><time
                   :datetime="item.updatedAt || undefined"
                   :title="
@@ -288,6 +321,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .collection-workspace {
+  container: collection / inline-size;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -305,12 +339,6 @@ onBeforeUnmount(() => {
   gap: 20px;
   padding: 24px;
   border-bottom: 1px solid var(--workbench-line, #edf0f5);
-}
-.collection-eyebrow {
-  margin: 0 0 4px;
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.04em;
 }
 .collection-heading h1 {
   margin: 0;
@@ -341,16 +369,21 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 31px;
+  min-height: 34px;
   border-radius: var(--ui-radius, 8px);
   font-size: 12px;
 }
-.collection-refresh {
-  width: 31px;
+.collection-switch, .collection-refresh {
+  width: 34px;
   padding: 0;
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--muted);
+}
+.collection-heading-actions button:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
 }
 .collection-create {
   padding: 5px 11px;
@@ -394,11 +427,11 @@ onBeforeUnmount(() => {
 .collection-card-open {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
   height: 100%;
   min-width: 0;
-  padding: 19px 19px 16px;
+  padding: 14px 15px 13px;
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -422,7 +455,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   margin: 0;
   color: var(--muted);
@@ -438,8 +471,9 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   gap: 4px;
   min-width: 0;
+  max-width: calc(100% - 64px);
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
 }
 .collection-card-path {
@@ -451,11 +485,14 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.collection-card-path svg {
-  flex-shrink: 0;
+.collection-card-path svg { flex-shrink: 0; }
+.collection-card-path > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .collection-card-meta time {
-  max-width: calc(100% - 48px);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -471,8 +508,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 27px;
-  height: 27px;
+  width: 31px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius, 8px);
@@ -591,30 +628,70 @@ onBeforeUnmount(() => {
 .collection-skeleton i:last-child {
   width: 50%;
 }
-@media (max-width: 600px) {
-  .collection-heading {
-    padding: 22px 20px 19px;
-    gap: 12px;
-  }
-  .collection-heading h1 {
-    font-size: 23px;
-  }
+/* A list row uses the same button, context menu and virtual window as a card. */
+.collection-list .collection-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.collection-list .collection-card:is(:hover, :focus-within, .menu-open) {
+  background: var(--surface);
+}
+.collection-list .collection-card-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(105px, 26%);
+  align-content: center;
+  gap: 4px 20px;
+  padding: 8px 90px 8px 10px;
+  outline-offset: -2px;
+}
+.collection-list h2, .collection-list .collection-card-summary {
+  -webkit-line-clamp: 1;
+}
+.collection-list .collection-card-meta {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-content: center;
+  max-width: 100%;
+  font-size: 12px;
+}
+.collection-list .collection-card-actions {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.collection-list .collection-card-actions button { background: transparent; }
+.collection-list .collection-card-actions button:hover { background: var(--blue-soft); }
+.collection-list .collection-skeleton { padding: 12px; border-width: 0 0 1px; }
+.collection-list .collection-skeleton i { margin: 6px 0; }
+.collection-list .collection-skeleton i:nth-child(n + 3) { display: none; }
+@container collection (max-width: 600px) {
   .collection-scroll {
     padding: 18px 18px 12px;
   }
   .collection-update {
     padding-inline: 20px;
   }
-  .collection-heading-actions {
-    gap: 8px;
-  }
   .collection-count {
     gap: 9px;
     font-size: 11px;
   }
-  .collection-count span {
-    padding-left: 9px;
-  }
+  .collection-count span { display: none; }
+  .collection-heading { padding: 14px 16px; gap: 6px; }
+  .collection-heading h1 { font-size: 21px; }
+  .collection-heading-actions { gap: 6px; }
+  .collection-heading-actions button { min-height: 38px; }
+  .collection-refresh, .collection-switch { width: 38px; }
+  .collection-card-meta { max-width: calc(100% - 78px); }
+  .collection-card-actions button { width: 38px; height: 38px; }
+  .collection-list .collection-card-open { display: flex; justify-content: center; padding: 6px 80px 6px 2px; gap: 3px; }
+  .collection-list .collection-card-meta { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+  .collection-list .collection-card-meta time { flex: none; order: -1; }
+  .collection-list .collection-card-summary { display: none; }
+  .collection-list .collection-card-actions { right: 0; }
+}
+@container collection (max-width: 310px) {
+  .collection-heading { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .collection-card {

@@ -3,12 +3,14 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Modal as AModal } from 'ant-design-vue';
 import { filterEditorSnippets, type EditorSnippet } from '../../../shared/editor-snippets';
 
-const props = defineProps<{ open: boolean; readOnly?: boolean }>();
+const props = defineProps<{ open: boolean; readOnly?: boolean; allowPrivateResources?: boolean }>();
 const emit = defineEmits<{ insert: [snippet: EditorSnippet]; close: [] }>();
 const query = ref('');
 const active = ref(0);
 const search = ref<HTMLInputElement>();
-const choices = computed(() => filterEditorSnippets(query.value));
+const choices = computed(() =>
+  filterEditorSnippets(query.value).filter(item => props.allowPrivateResources || item.id !== 'wikilink'),
+);
 watch(query, () => {
   active.value = 0;
 });

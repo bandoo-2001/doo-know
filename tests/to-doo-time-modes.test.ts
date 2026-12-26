@@ -84,6 +84,24 @@ it('recalculates deadline filters and totals from the workspace zone without mov
   ).toEqual([fixed, floating, nextFixed]);
 });
 
+it('applies advanced date conditions using the same local day as the task and calendar views', () => {
+  setTimeZone('Asia/Shanghai');
+  vi.setSystemTime('2026-10-30T18:00:00Z');
+  const fixed = { date: '2026-10-30', time: '20:30', timeZone: 'UTC' };
+  const task = command('create_task', { title: 'Around midnight', due: fixed, plan: fixed }).ids[0];
+  const row = occurrenceFor(task);
+  const date = '2026-10-31';
+  expect(service.snapshot({ kind: 'occurrence', filter: { from: date, to: date } }).occurrences.map(o => o.taskId)).toEqual([task]);
+  expect(service.snapshot({ kind: 'occurrence', filter: { from: '2026-10-30', to: '2026-10-30' } }).occurrences).toEqual([]);
+  command('set_occurrence_status', { id: row.id, expectedRevision: row.revision, status: 'done' });
+  for (const field of ['dueDate', 'plannedDate', 'createdDate', 'completedDate'] as const) {
+    const result = service.snapshot({ view: 'tasks', filter: { group: { operator: 'and', conditions: [{ field, operator: 'on', value: date }] } } });
+    expect(result.tasks.map(t => t.id), field).toEqual([task]);
+    expect(result.occurrences.map(o => o.taskId), field).toEqual([task]);
+    expect(result.timeBlocks.map(b => b.occurrenceId), field).toEqual([row.id]);
+  }
+});
+
 it('materializes floating recurrence in wall time and computes completion successors in the workspace zone', () => {
   setTimeZone('Asia/Shanghai');
   const rule = {

@@ -113,7 +113,7 @@ function change(value: unknown, values: Map<string, unknown>) {
       :allow-clear="allowClear"
       :aria-required="required || undefined"
       option-filter-prop="label"
-      dropdown-class-name="todo-ant-popup"
+      popup-class-name="todo-ant-popup"
       @click.prevent
       @keydown.capture="popupEscape.capture"
       @keydown="popupEscape.bubble"

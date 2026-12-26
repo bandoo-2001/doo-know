@@ -1,3 +1,4 @@
+import {revealToDooTask} from '../support/to-doo-navigation';
 import { readFile } from 'node:fs/promises';
 import type { ToDooCommandResult, ToDooSnapshot } from '../../shared/to-doo-contracts';
 import { test, expect } from '../support/browser-test';
@@ -48,7 +49,7 @@ test('selected task keeps its execution after a bounded save beyond 500 backgrou
   }).flat() });
   await page.goto('/?view=apps&app=to-doo&appSection=tasks&taskFilter=all&list=' + listId);
   await expect(page.locator('.todo-main')).toHaveAttribute('aria-busy', 'false');
-  const target = page.getByRole('button', { name: targetId, exact: true });
+  const target = await revealToDooTask(page,targetId);
   await target.scrollIntoViewIfNeeded();
   await target.click();
   const detail = page.getByRole('complementary', { name: '任务详情', exact: true });

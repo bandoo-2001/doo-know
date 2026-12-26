@@ -1,5 +1,5 @@
 import { test, expect } from '../support/browser-test';
-import { openDocumentNote } from '../support/document-editor';
+import { formatButton, openDocumentNote } from '../support/document-editor';
 
 test('H6 can be created with the keyboard in document and source modes', async ({
   page,
@@ -44,7 +44,7 @@ test('clear formatting preserves link destinations and protected source in one u
       ),
     )
     .toBeGreaterThan(8);
-  await page.getByRole('button', { name: '清除格式', exact: true }).click();
+  await (await formatButton(page, '清除格式')).click();
   await expect(editor.locator('strong, em, [style*="color"]')).toHaveCount(0);
   await expect(editor.getByRole('link', { name: '链接', exact: true })).toHaveAttribute(
     'href',

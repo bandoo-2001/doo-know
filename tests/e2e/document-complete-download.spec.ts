@@ -46,7 +46,7 @@ test('完整下载保存当前编辑内容并打包实际引用的附件', async
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
   await expect(editor).toBeVisible();
   await editor.locator('p').last().fill('下载时需要保存的最新段落。');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   const downloading = page.waitForEvent('download');
   await clickNoteAction(page, '下载完整文档');
   const download = await downloading;

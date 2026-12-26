@@ -39,7 +39,7 @@ function snapshot() {
   return {
     date: '2026-11-16', focusMinutes: 25, focus: null, lists: [{ id: 'inbox', name: '收集箱' }],
     tasks: [{ id: 'o1', title: '准备材料', revision: 'r1', listId: 'inbox' }],
-    habits: [{ id: 'drink', name: '喝水', mode: 'quantity', checked: true, date: '2026-11-16', amount: 2, target: 6, unit: '杯' }],
+    habits: [{ id: 'drink', revision: 'habit-r1', name: '喝水', mode: 'quantity', checked: true, date: '2026-11-16', amount: 2, target: 6, unit: '杯' }],
     hasMore: { lists: false, tasks: false, habits: false },
   }
 }
@@ -113,6 +113,7 @@ test('a lost habit acknowledgement survives closing the app and retries the same
   assert.equal(sent.length, 1)
   assert.equal(first.pending, true)
   assert.equal(sent[0].payload.amount, 4)
+  assert.equal(sent[0].payload.expectedHabitRevision, 'habit-r1')
   const reopened = startWatch(storage, respond)
   await reopened.refresh()
   assert.equal(reopened.cta, '重试同一操作')
@@ -120,6 +121,24 @@ test('a lost habit acknowledgement survives closing the app and retries the same
   assert.deepEqual(sent[1], sent[0])
   assert.equal(reopened.pending, false)
   assert.match(reopened.rows[0].detail, /6 \/ 6/)
+})
+
+test('a skipped habit has no check-in action', async () => {
+  const storage = new Map()
+  const state = snapshot()
+  state.habits[0].skipped = true
+  const page = startWatch(storage, path => {
+    if (path === 'pair/start') return [200, { userCode: '1234ABC', deviceCode: 'claim', expiresIn: 300 }]
+    if (path === 'pair/claim') return [200, { status: 'paired', token: 'test-device' }]
+    assert.equal(path, 'state')
+    return [200, state]
+  })
+  await page.refresh()
+  await page.choose('habits')
+  assert.equal(page.rows[0].detail, '今天已跳过')
+  await page.choose('habit:drink')
+  assert.ok(page.rows.some(row => row.label === '今天已跳过'))
+  assert.ok(page.rows.every(row => row.key !== 'add' && row.key !== 'remaining'))
 })
 
 test('a revoked watch drops its old session and asks for a new pairing code', async () => {
@@ -136,4 +155,42 @@ test('a revoked watch drops its old session and asks for a new pairing code', as
   assert.equal(page.ready, false)
   assert.equal(page.cta, '获取配对码')
   assert.equal(page.session.token, undefined)
+})
+
+test('reminders are opt-in and a lost acknowledgement retries without completing its task', async () => {
+  const storage = new Map()
+  const state = snapshot()
+  const commands = []
+  const respond = (path, body) => {
+    if (path === 'pair/start') return [200, { userCode: '1234ABCD', deviceCode: 'claim', expiresIn: 300 }]
+    if (path === 'pair/claim') return [200, { status: 'paired', token: 'test-device' }]
+    if (path === 'state') return [200, state]
+    commands.push(body)
+    state.reminders = []
+    return commands.length === 1 ? [0] : [200, { ok: true, replayed: true }]
+  }
+  const page = startWatch(storage, respond)
+  await page.refresh()
+  assert.equal(page.rows.some(row => row.key === 'reminders'), false)
+  state.reminders = [{ id: 'r1', revision: 'rev', title: '开会', type: 'task', time: '10:00' }]
+  await page.refresh()
+  assert.ok(page.rows.some(row => row.key === 'reminders' && /1 条/.test(row.detail)))
+  await page.choose('reminders')
+  await page.choose('reminder:r1')
+  assert.equal(page.heading, '任务提醒')
+  await page.choose('ack')
+  assert.equal(page.pending, true)
+  const restored = startWatch(storage, respond)
+  await restored.refresh()
+  await restored.retry()
+  assert.equal(commands.length, 2)
+  assert.deepEqual(commands[0], commands[1])
+  assert.equal(commands[0].action, 'acknowledge_reminder')
+  assert.deepEqual(commands[0].payload, { id: 'r1', expectedRevision: 'rev' })
+  assert.equal(restored.rows[0].label, '暂无提醒')
+  assert.equal(state.tasks.length, 1)
+  delete state.reminders
+  await restored.refresh()
+  assert.equal(restored.screen, 'home')
+  assert.equal(restored.rows.some(row => row.key === 'reminders'), false)
 })

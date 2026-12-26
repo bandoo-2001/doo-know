@@ -1,3 +1,4 @@
+import { formatButton } from '../support/document-editor';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
 
@@ -53,13 +54,13 @@ test('alignment and text colors preserve selections, undo, preview, saving and p
     'color',
     'rgb(220, 38, 38)',
   );
-  await tools.getByRole('button', { name: '居中对齐', exact: true }).click();
+  await (await formatButton(page, '居中对齐')).click();
   await expect.poll(source).toContain('text-align:center');
   await expect(editor.locator('.cm-text-aligned').filter({ hasText: text })).toHaveCSS(
     'text-align',
     'center',
   );
-  await expect(tools.getByRole('button', { name: '居中对齐', exact: true })).toHaveAttribute(
+  await expect((await formatButton(page, '居中对齐'))).toHaveAttribute(
     'aria-pressed',
     'true',
   );
@@ -73,7 +74,7 @@ test('alignment and text colors preserve selections, undo, preview, saving and p
     ['左对齐', 'left'],
     ['居中对齐', 'center'],
   ]) {
-    await tools.getByRole('button', { name, exact: true }).click();
+    await (await formatButton(page, name)).click();
     await expect.poll(source).toContain(`text-align:${alignment}`);
     expect((await source()).match(/<div /g)).toHaveLength(1);
     await mode('阅读').click();
@@ -81,8 +82,7 @@ test('alignment and text colors preserve selections, undo, preview, saving and p
     const paragraph = page.locator('.preview-panel p').filter({ hasText: text });
     await expect(paragraph).toHaveCSS('text-align', alignment);
     await expect(paragraph.locator('span[style*="color"]')).toHaveCSS('color', 'rgb(220, 38, 38)');
-    await expect(colors).toBeDisabled();
-    await expect(tools.getByRole('button', { name: '居中对齐', exact: true })).toBeDisabled();
+    await expect(tools).toBeHidden();
     await mode('Markdown 源码').click();
   }
   await chooseColor('蓝色 #2563eb');

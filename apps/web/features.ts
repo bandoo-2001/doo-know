@@ -42,7 +42,10 @@ export function featureAction<T = any>(
   id: string,
   input: unknown,
 ) {
-  return api<T>(`/api/platform/${feature}/actions`, 'POST', { kind, id, input });
+  // Large Git previews and verified commits can outlive the default 15s HTTP
+  // window. Keep the original request ID if the receipt is still ambiguous.
+  const timeoutMs=feature==='git' && ['git.preview','git.commit','git.restore'].includes(id)?90000:undefined;
+  return api<T>(`/api/platform/${feature}/actions`, 'POST', { kind, id, input },{timeoutMs});
 }
 
 export function clearFeatures() {

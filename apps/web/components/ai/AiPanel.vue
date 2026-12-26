@@ -15,17 +15,20 @@ import {
   type AiCitation,
   type AiOrganization,
   type AiLaunch,
+  type ProjectFocus,
 } from '../../../../shared/ai-contracts';
 import type { TreeEntry } from '../../../../shared/contracts';
 import AiSources from './AiSources.vue';
 import { api } from '../../api';
 import { aiPrompts, answerStream, type CapturedText } from '../../ai';
 import Icon from '../Icon.vue';
+import AiBatch from './AiBatch.vue';
 import AiAnswer from './AiAnswer.vue';
 import DirectoryTreeSelect from '../DirectoryTreeSelect.vue';
 import './ai.css';
 
 const props = defineProps<{
+  draftScope?: import('../../drafts').DraftScope;
   visible: boolean;
   entries: TreeEntry[];
   launch?: AiLaunch;
@@ -53,6 +56,8 @@ const scope = ref<AiScope>(baseScope()),
   model = ref(''),
   job = ref<AiJob>('ask'),
   question = ref('');
+const project = ref<ProjectFocus>(),
+  meeting = ref(false);
 const includeTasks = ref(false),
   includeMemory = ref(false),
   includeHistory = ref(true),
@@ -90,7 +95,7 @@ const ready = computed(
         chosen.value.includes(s.index) &&
         (preview.value?.sources.some((v) => v.kind === 'selection')
           ? s.kind === 'selection'
-          : ['note', 'tasks'].includes(s.kind)),
+          : ['note', 'office', 'project', 'tasks'].includes(s.kind)),
     ),
 );
 const nextModel = computed(() => available.value.find((v) => v.value === model.value));
@@ -140,7 +145,7 @@ async function initialize() {
       !available.value.some((v) => v.value === model.value)
     )
       defaultModel();
-    if (!preview.value && !conversation.value && props.noteId) {
+    if (!project.value && !preview.value && !conversation.value && props.noteId) {
       captured.value = await props.capture();
       if (captured.value) scope.value = 'selection';
     }
@@ -153,6 +158,10 @@ async function initialize() {
 async function acceptLaunch(request: AiLaunch) {
   if (busy.value || request === handled) return;
   handled = request;
+  if (request.threadId) {
+    await run(() => openThread(request.threadId!));
+    return;
+  }
   if (request.history) {
     list(false);
     return;
@@ -164,18 +173,27 @@ async function acceptLaunch(request: AiLaunch) {
     picked.value = request.noteIds.slice();
     scope.value = 'picked';
   }
+  if (request.project) {
+    project.value = { ...request.project };
+    includeMemory.value = false;
+    includeTasks.value = !!request.includeTasks;
+    includeHistory.value = true;
+    scope.value = picked.value.length ? 'picked' : 'none';
+  }
+  meeting.value = !!request.meeting;
   if (question.value && model.value) await check();
 }
 watch(
-  () => props.launch,
-  (value) => {
-    if (value && props.visible && !busy.value) void acceptLaunch(value);
+  [() => props.launch, () => props.visible, busy],
+  ([value, visible, working]) => {
+    if (value && visible && !working && config.value && value !== handled) void acceptLaunch(value);
   },
   { flush: 'post' },
 );
 async function mention(e: KeyboardEvent) {
   const pos = inputBox.value?.selectionStart || 0;
   if (
+    !!project.value ||
     e.key !== '@' ||
     e.isComposing ||
     composing.value ||
@@ -204,7 +222,7 @@ watch(
 watch([() => props.noteId, () => props.folder], () => {
   if (waiting.value) return;
   generation++;
-  if (!compare.value && scope.value !== 'picked') {
+  if (!project.value && !compare.value && scope.value !== 'picked') {
     preview.value = undefined;
     captured.value = undefined;
     if (composing.value && !props.noteId) choose('ask');
@@ -213,6 +231,8 @@ watch([() => props.noteId, () => props.folder], () => {
   }
 });
 function choose(k: AiJob) {
+  if (project.value && !['ask', 'tasks', 'organize', 'review'].includes(k)) return;
+  meeting.value = false;
   compare.value = '';
   job.value = k;
   question.value = aiPrompts[k];
@@ -230,6 +250,7 @@ function choose(k: AiJob) {
   includeTasks.value = k === 'plan' || k === 'weekly';
   if (k === 'plan' || k === 'weekly') scope.value = 'library';
   if (picked.value.length && !composing.value && k !== 'chat') scope.value = 'picked';
+  if (project.value) scope.value = picked.value.length ? 'picked' : 'none';
   dir.value = props.folder;
   void nextTick(() => inputBox.value?.focus({ preventScroll: true }));
 }
@@ -258,6 +279,8 @@ async function check() {
     if (!comparing && scope.value === 'picked' && !picked.value.length)
       throw Error('请指定一至八篇笔记');
     const data: AiInput = {
+      project: project.value,
+      meeting: (meeting.value && job.value === 'tasks') || undefined,
       job: comparing && target ? target.job : job.value,
       question: comparing && target ? target.question : question.value.trim(),
       scope: scope.value,
@@ -321,6 +344,8 @@ function newChat() {
       () => {},
     );
   generation++;
+  project.value = undefined;
+  meeting.value = false;
   preview.value = undefined;
   conversation.value = undefined;
   turns.value = [];
@@ -363,6 +388,21 @@ async function openThread(id: string, older = false) {
   temporary.value = false;
   conversation.value = id;
   turns.value = result.turns;
+  const tail = result.turns.at(-1);
+  if (tail?.project) {
+    project.value = { ...tail.project };
+    picked.value = [
+      ...new Set(
+        tail.sources.map((s) => s.noteId || s.officeId).filter((id): id is string => !!id),
+      ),
+    ];
+    scope.value = picked.value.length ? 'picked' : 'none';
+    includeTasks.value = tail.sources.some(
+      (s) => s.kind === 'project' && !s.title.startsWith('项目日志'),
+    );
+    includeMemory.value = false;
+    includeHistory.value = false;
+  }
   await scroll();
 }
 function remove(id: string) {
@@ -510,7 +550,10 @@ function restore(id: string) {
               >[{{ item.index }}] {{ item.title }}</strong
             ></label
           >
-          <small v-if="item.path">{{ item.path }} · 第 {{ item.line }} 行</small>
+          <small v-if="item.path"
+            >{{ item.path }} · {{ item.location ? item.location + ' · ' : ''
+            }}{{ item.cell || '第 ' + item.line + ' 行' }}</small
+          >
           <details :open="item.text.length < 450">
             <summary>
               查看 {{ item.text.length }} 字{{ item.kind === 'selection' ? ' · 当前选区' : '' }}
@@ -520,7 +563,7 @@ function restore(id: string) {
         </div>
       </template>
       <template v-else>
-        <div v-if="!turns.length && !waiting" class="ai-welcome">
+        <div v-if="!turns.length && !waiting && (!project || !available.length)" class="ai-welcome">
           <span class="ai-symbol"><Icon name="sparkles" :size="28" /></span>
           <h3>
             {{
@@ -581,25 +624,32 @@ function restore(id: string) {
         >
           加载更早的消息
         </button>
-        <AiAnswer
-          v-for="(turn, i) in turns"
-          :key="turn.id"
-          :turn="turn"
-          :capture="captures[turn.id]"
-          :folders="folders"
-          :target-folder="folder"
-          :compare="!busy && !!last && available.length > 1 && i === turns.length - 1"
-          @compare="beginCompare"
-          @cite="
-            wide = false;
-            emit('cite', $event);
-          "
-          @saved="emit('refresh')"
-          @tasks="emit('refresh')"
-          @applied="captures = {}"
-          @organize="(s, p) => emit('organize', s, p)"
-          @move="(s, f) => emit('move', s, f)"
-        />
+        <template v-for="(turn, i) in turns" :key="turn.id">
+          <AiAnswer
+            :turn="turn"
+            :capture="captures[turn.id]"
+            :folders="folders"
+            :target-folder="folder"
+            :compare="!busy && !!last && available.length > 1 && i === turns.length - 1"
+            @compare="beginCompare"
+            @cite="
+              wide = false;
+              emit('cite', $event);
+            "
+            @saved="emit('refresh')"
+            @tasks="emit('refresh')"
+            @applied="captures = {}"
+            @organize="(s, p) => emit('organize', s, p)"
+            @move="(s, f) => emit('move', s, f)"
+          />
+          <AiBatch
+            v-if="draftScope && turn.proposals?.length"
+            :turn="turn"
+            :scope="draftScope"
+            :active="noteId"
+            @refresh="emit('refresh')"
+          />
+        </template>
         <div v-if="waiting" class="ai-turn" aria-live="polite">
           <div class="ai-question">{{ sentQuestion }}</div>
           <div class="ai-answer">{{ streaming || '正在生成…' }}</div>
@@ -623,6 +673,11 @@ function restore(id: string) {
       </template>
       <form v-else @submit.prevent="check">
         <template v-if="!compare">
+          <div v-if="project" class="ai-tip">
+            项目范围已锁定 · {{ picked.length }} 份资料{{
+              project.journal ? ' · 含工作日志' : ''
+            }}。切换项目请从工作台进入，或新建会话。
+          </div>
           <div class="ai-grid">
             <select
               aria-label="AI 用途"
@@ -634,23 +689,31 @@ function restore(id: string) {
                 :key="k"
                 :value="k"
                 :disabled="
-                  !props.noteId && ['polish', 'expand', 'translate', 'explain'].includes(k)
+                  project
+                    ? !['ask', 'tasks', 'organize', 'review'].includes(k)
+                    : !props.noteId && ['polish', 'expand', 'translate', 'explain'].includes(k)
                 "
               >
                 {{ label }}
               </option>
             </select>
-            <select v-model="scope" aria-label="提问范围" :disabled="composing || job === 'chat'">
+            <select
+              v-model="scope"
+              aria-label="提问范围"
+              :disabled="!!project || composing || job === 'chat'"
+            >
               <option v-if="props.noteId" value="selection">选中文字</option>
               <option v-if="props.noteId" value="note">当前笔记</option>
               <option value="picked">指定笔记</option>
               <option value="folder">指定目录</option>
               <option value="library">整个知识库</option>
-              <option v-if="job === 'chat' || includeTasks" value="none">不带笔记</option>
+              <option v-if="project || job === 'chat' || includeTasks" value="none">
+                不带笔记
+              </option>
             </select>
           </div>
           <AiSources
-            v-if="scope === 'picked'"
+            v-if="!project && scope === 'picked'"
             v-model="picked"
             ref="picker"
             :entries="entries"
@@ -680,7 +743,10 @@ function restore(id: string) {
           />
           <div class="ai-line ai-flags">
             <label class="ai-check"><input type="checkbox" v-model="includeTasks" />To Doo</label>
-            <label class="ai-check" v-if="config?.preferences.memory"
+            <label class="ai-check" v-if="job === 'tasks'"
+              ><input type="checkbox" v-model="meeting" />会议纪要与决策</label
+            >
+            <label class="ai-check" v-if="!project && config?.preferences.memory"
               ><input type="checkbox" v-model="includeMemory" />记忆</label
             >
             <label class="ai-check" v-if="conversation && scope !== 'selection'"

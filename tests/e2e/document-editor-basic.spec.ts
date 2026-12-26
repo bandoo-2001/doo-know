@@ -50,7 +50,7 @@ test('文档输入保存后可在源码及重新打开时读到同一内容', as
   await editor.locator('p').first().click();
   await page.keyboard.press('End');
   await page.keyboard.type('新增内容');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.locator('.toolbar').getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.locator('.save-state')).toContainText('已保存');
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();

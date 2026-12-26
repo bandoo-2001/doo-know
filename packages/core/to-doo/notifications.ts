@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/to-doo-contracts.js';
 import { toDooDate } from '../../../shared/to-doo-contracts.js';
 import { createToDooNetwork, type ToDooNetwork } from './network.js';
-import { addDays, dateTimeInstant, localDate, nextAnniversary, scheduleTimeZone } from './recurrence.js';
+import { addDays, dateTimeInstant, localDate, nextAnniversary } from './recurrence.js';
 import {
   getHabitRule,
   getHabitPeriod,
@@ -1215,38 +1215,10 @@ export function notificationDomainPort(
           };
     return state;
   };
-  const prepared = new Set<string>();
   return {
     prepare: (at) => {
+      service.advanceRecurringOccurrences?.(at);
       backfillHabitReminders(service, at);
-      const state = snapshot(),
-        tasks = new Map(state.tasks.map((task) => [task.id, task]));
-      for (const task of state.tasks) {
-        if (task.deletedAt || task.archivedAt || !task.reminders.length) continue;
-        let parent = task,
-          rule = task.recurrence;
-        const seen = new Set<string>();
-        while (!rule && parent.inheritRecurrence && parent.parentTaskId && !seen.has(parent.id)) {
-          seen.add(parent.id);
-          const ancestor = tasks.get(parent.parentTaskId);
-          if (!ancestor) break;
-          parent = ancestor;
-          rule = parent.recurrence;
-        }
-        if (!rule) continue;
-        const day = localDate(at, scheduleTimeZone(rule, state.settings.timeZone)),
-          key = digest([task.id, rule.id, task.reminders, day]);
-        if (prepared.has(key)) continue;
-        const offsets = task.reminders.map((r) => r.offsetMinutes),
-          from = addDays(day, -Math.ceil(Math.max(0, ...offsets) / 1440) - 30),
-          to = addDays(day, Math.ceil(Math.max(0, ...offsets.map((n) => -n)) / 1440) + 1);
-        service.command({
-          requestId: 'rem_materialize_' + key.slice(0, 40),
-          action: 'materialize_occurrences',
-          payload: { taskId: task.id, from, to },
-        });
-        prepared.add(key);
-      }
     },
     due: (at) => notificationPlans(snapshot(), at),
     events: () => snapshot().reminderEvents,

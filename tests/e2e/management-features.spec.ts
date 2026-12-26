@@ -360,9 +360,15 @@ test('trash collision can restore with a new name and permanent removal affects 
   await archive(page, retained);
   await page.goto('/?view=trash');
   await expect(page.getByRole('heading', { name: '回收站', exact: true })).toBeVisible();
+  const filters = page.getByRole('button', { name: '筛选', exact: true });
+  if (await filters.isVisible()) {
+    await expect(page.getByRole('searchbox', { name: '搜索回收站', exact: true })).toBeHidden();
+    await expect(page.locator('.trash-item').first()).toBeInViewport();
+    await filters.click();
+  }
+  const row = page.locator('.trash-item').filter({ hasText: fileName });
   await page.getByRole('searchbox', { name: '搜索回收站', exact: true }).fill(token);
   await page.getByRole('button', { name: '查找', exact: true }).click();
-  const row = page.locator('.trash-item').filter({ hasText: fileName });
   await expect(row.locator('.item-meta')).toContainText(/\d+ B/);
   await uiRestoreWithBusyRetry(page, old.id, () =>
     row.getByRole('button', { name: '恢复并打开', exact: true }).click(),
@@ -385,6 +391,8 @@ test('trash collision can restore with a new name and permanent removal affects 
     '# Current collision fixture\n',
   );
   await page.goto('/?view=trash');
+  await expect(page.getByRole('heading', { name: '回收站', exact: true })).toBeVisible();
+  if (await filters.isVisible()) await filters.click();
   await page.getByRole('searchbox', { name: '搜索回收站', exact: true }).fill(token);
   await page.getByRole('button', { name: '查找', exact: true }).click();
   await page

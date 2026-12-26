@@ -14,6 +14,10 @@ const shortcutsOpen = ref(false);
 const tabs = [{ key: 'editing', label: '编辑行为' }, { key: 'reading', label: '阅读外观' }] as const;
 const activeTab = ref<(typeof tabs)[number]['key']>('editing');
 const shortcuts = [
+  ['搜索知识库', 'Ctrl / ⌘ + Shift + F'],
+  ['选择搜索结果', '↑ / ↓'],
+  ['打开搜索结果', 'Enter'],
+  ['查找当前笔记', 'Ctrl / ⌘ + F'],
   ['保存笔记', 'Ctrl / ⌘ + S'],
   ['撤销', 'Ctrl / ⌘ + Z'],
   ['重做', 'Ctrl / ⌘ + Shift + Z'],
@@ -68,6 +72,7 @@ function reset() {
   Object.assign(draft, {
     editorKind: 'document',
     mode: 'edit',
+    autoSaveSeconds: 0,
     wrap: true,
     lineNumbers: false,
     fontSize: 15,
@@ -142,6 +147,13 @@ function reset() {
             ]"
             style="min-width: 150px"
           />
+        </div>
+        <div class="settings-row settings-row-switch">
+          <div>
+            <label for="pref-saving">自动保存原文</label>
+            <p class="settings-muted">普通笔记停止输入后保存到服务器。已分享的内容也会更新。</p>
+          </div>
+          <ASelect id="pref-saving" aria-label="自动保存原文" v-model:value="draft.autoSaveSeconds" :options="[0,5,15,30,60].map(value=>({value,label:value?value+' 秒':'关闭'}))" style="min-width: 110px" />
         </div>
         <div class="settings-row settings-row-switch">
           <div>
@@ -273,7 +285,7 @@ function reset() {
           </dd>
         </div>
       </dl>
-      <p class="settings-muted">笔记采用手动保存，离开前请留意保存状态。</p>
+      <p class="settings-muted">自动保存默认关闭，离开前请留意保存状态。</p>
       <template #footer="{ close }"
         ><AButton type="primary" @click="close"
           ><template #icon><Icon class="settings-button-icon" name="check" :size="15" /></template

@@ -1,5 +1,6 @@
 import {
   TO_DOO_COLLECTIONS,
+  toDooCompletedOnly,
   toDooFilterSchema,
   type ToDooFilterGroup,
   type ToDooFilterCondition,
@@ -52,6 +53,11 @@ function installQueryFunctions(db: Store['db']) {
     if (typeof json !== 'string' || typeof timeZone !== 'string') return null;
     const value = JSON.parse(json) as ToDooDateTime;
     return scheduleDisplayDate(value, timeZone);
+  });
+  db.function('to_doo_local_date', { deterministic: true }, (timestamp, timeZone) => {
+    if (typeof timestamp !== 'string' || typeof timeZone !== 'string') return null;
+    const value = new Date(timestamp);
+    return Number.isFinite(value.getTime()) ? localDate(value, timeZone) : null;
   });
   db.function(
     'to_doo_interval_overlap',
@@ -110,10 +116,17 @@ function recentAtSql(kind: ToDooEntityKind) {
     "),to_doo_timestamp_ms(json_extract(e.data,'$.createdAt')))"
   );
 }
+function completionAtSql(kind: ToDooEntityKind) {
+  const date = (alias: string) => `COALESCE(to_doo_timestamp_ms(json_extract(${alias}.data,'$.completedAt')),to_doo_timestamp_ms(json_extract(${alias}.data,'$.updatedAt'))) `;
+  if (kind === 'occurrence') return date('e');
+  if (kind === 'task')
+    return `COALESCE((SELECT MAX(${date('completed')}) FROM todo_entities completed WHERE completed.kind='occurrence' AND json_extract(completed.data,'$.taskId')=e.id AND json_extract(completed.data,'$.deletedAt') IS NULL AND json_extract(completed.data,'$.status')='done'),${recentAtSql(kind)})`;
+  return recentAtSql(kind);
+}
 function queryFingerprint(store: Store, query: ToDooQuery) {
   return toDooHash(
     canonical({
-      ...(query.sort === 'recent' ? { datasetId: store.datasetId } : {}),
+      ...(query.sort === 'recent' || toDooCompletedOnly(query.filter) ? { datasetId: store.datasetId } : {}),
       ...query,
       cursor: undefined,
     }),
@@ -269,9 +282,10 @@ function listIdentitySql(kind: ToDooEntityKind): string {
 function compileFilterGroup(
   kind: ToDooEntityKind,
   group: ToDooFilterGroup,
+  timeZone: string,
 ): { sql: string; params: unknown[] } {
   const pieces = group.conditions.map((condition) =>
-    'field' in condition ? compileFilterLeaf(kind, condition) : compileFilterGroup(kind, condition),
+    'field' in condition ? compileFilterLeaf(kind, condition, timeZone) : compileFilterGroup(kind, condition, timeZone),
   );
   return {
     sql: pieces.length
@@ -285,6 +299,7 @@ function compileFilterGroup(
 function compileFilterLeaf(
   kind: ToDooEntityKind,
   leaf: ToDooFilterCondition,
+  timeZone: string,
 ): { sql: string; params: unknown[] } {
   const op = leaf.operator,
     value = leaf.value,
@@ -297,6 +312,9 @@ function compileFilterLeaf(
       : kind === 'occurrence'
         ? "(SELECT t.data FROM todo_entities t WHERE t.kind='task' AND t.id=json_extract(e.data,'$.taskId'))"
         : "(SELECT t.data FROM todo_entities o JOIN todo_entities t ON t.kind='task' AND t.id=json_extract(o.data,'$.taskId') WHERE o.kind='occurrence' AND o.id=json_extract(e.data,'$.occurrenceId'))";
+  const occurrenceJson = kind === 'timeBlock'
+    ? "(SELECT o.data FROM todo_entities o WHERE o.kind='occurrence' AND o.id=json_extract(e.data,'$.occurrenceId'))"
+    : 'e.data';
   function compare(expression: string): string {
     if (op === 'is_empty') return expression + ' IS NULL';
     if (op === 'not_empty') return expression + ' IS NOT NULL';
@@ -338,7 +356,7 @@ function compileFilterLeaf(
         ? "EXISTS(SELECT 1 FROM todo_entities o WHERE o.kind='occurrence' AND json_extract(o.data,'$.taskId')=e.id AND json_extract(o.data,'$.deletedAt') IS NULL AND " +
           compare("json_extract(o.data,'$.status')") +
           ')'
-        : compare("json_extract(e.data,'$.status')");
+        : compare(`json_extract(${occurrenceJson},'$.status')`);
   else if (field === 'hasEvidence')
     sql =
       "EXISTS(SELECT 1 FROM todo_entities a WHERE a.kind='outcome' AND json_extract(a.data,'$.deletedAt') IS NULL AND json_array_length(json_extract(a.data,'$.evidenceRefs'))>0 AND " +
@@ -359,23 +377,20 @@ function compileFilterLeaf(
         : "json_extract(b.data,'$.occurrenceId')=e.id") +
       ')';
   else {
-    let expression =
+    const date = (json: string, key: string) =>
+      `${key === 'due' || key === 'start' ? 'to_doo_display_date' : 'to_doo_local_date'}(json_extract(${json},'$.${key}'),?)`;
+    const expression =
       field === 'dueDate'
-        ? "json_extract(e.data,'$.due.date')"
+        ? date(occurrenceJson, 'due')
         : field === 'plannedDate'
-          ? "json_extract(e.data,'$.start.date')"
-          : "substr(json_extract(e.data,'$." +
-            (field === 'createdDate' ? 'createdAt' : 'completedAt') +
-            "'),1,10)";
+          ? date('e.data', 'start')
+          : field === 'createdDate' ? date(taskJson, 'createdAt') : date(occurrenceJson, 'completedAt');
     let relation: string | null = null,
       relatedExpression = '';
     if (kind === 'task' && (field === 'dueDate' || field === 'completedDate')) {
       relation =
         "SELECT 1 FROM todo_entities o WHERE o.kind='occurrence' AND json_extract(o.data,'$.taskId')=e.id AND json_extract(o.data,'$.deletedAt') IS NULL AND ";
-      relatedExpression =
-        field === 'dueDate'
-          ? "json_extract(o.data,'$.due.date')"
-          : "substr(json_extract(o.data,'$.completedAt'),1,10)";
+      relatedExpression = date('o.data', field === 'dueDate' ? 'due' : 'completedAt');
     }
     if (field === 'plannedDate' && (kind === 'task' || kind === 'occurrence')) {
       relation =
@@ -384,8 +399,9 @@ function compileFilterLeaf(
           ? "json_extract(b.data,'$.occurrenceId') IN (SELECT o.id FROM todo_entities o WHERE o.kind='occurrence' AND json_extract(o.data,'$.taskId')=e.id)"
           : "json_extract(b.data,'$.occurrenceId')=e.id") +
         ' AND ';
-      relatedExpression = "json_extract(b.data,'$.start.date')";
+      relatedExpression = date('b.data', 'start');
     }
+    params.push(timeZone);
     if (relation) {
       sql =
         'EXISTS(' +
@@ -444,11 +460,20 @@ function occurrenceFilter(q: ToDooQuery, from: string, to: string, timeZone: str
     );
     params.push(...f.statuses);
   }
-  if (!q.all && !q.ids && !q.taskIds && (!f.taskScope || f.from || f.to || q.from || q.to)) {
+  if (!q.all && !q.ids && !q.taskIds && !toDooCompletedOnly(f) && !f.group && !f.from && !f.to &&
+      (!f.taskScope || q.from || q.to)) {
     clauses.push(
       "(json_extract(e.data,'$.scheduledDate') IS NULL OR json_extract(e.data,'$.scheduledDate') BETWEEN ? AND ? OR json_extract(e.data,'$.status') IN ('todo','doing','blocked'))",
     );
-    params.push(f.from ?? q.from ?? from, f.to ?? q.to ?? to);
+    params.push(from, to);
+  }
+  if (f.from || f.to) {
+    const start = f.from ?? '0001-01-01', end = f.to ?? '9999-12-31';
+    clauses.push(`(COALESCE(to_doo_display_date(json_extract(e.data,'$.due'),?),json_extract(e.data,'$.scheduledDate')) BETWEEN ? AND ?
+      OR EXISTS(SELECT 1 FROM todo_entities scoped_block WHERE scoped_block.kind='timeBlock'
+        AND json_extract(scoped_block.data,'$.occurrenceId')=e.id AND json_extract(scoped_block.data,'$.deletedAt') IS NULL
+        AND to_doo_display_date(json_extract(scoped_block.data,'$.start'),?) BETWEEN ? AND ?))`);
+    params.push(timeZone, start, end, timeZone, start, end);
   }
   if (f.overdue) {
     clauses.push(
@@ -470,7 +495,7 @@ function occurrenceFilter(q: ToDooQuery, from: string, to: string, timeZone: str
         "EXISTS(SELECT 1 FROM todo_entities a WHERE a.kind='outcome' AND json_extract(a.data,'$.occurrenceId')=e.id AND json_extract(a.data,'$.deletedAt') IS NULL AND json_array_length(json_extract(a.data,'$.evidenceRefs'))>0)",
     );
   if (f.group) {
-    const group = compileFilterGroup('occurrence', f.group);
+    const group = compileFilterGroup('occurrence', f.group, timeZone);
     clauses.push(group.sql);
     params.push(...group.params);
   }
@@ -523,8 +548,8 @@ function where(
     if (expression) inside(expression, q.taskIds);
   }
   const f = q.filter ?? {};
-  if (f.group) {
-    const group = compileFilterGroup(kind, f.group);
+  if (f.group && kind !== 'occurrence') {
+    const group = compileFilterGroup(kind, f.group, timeZone);
     clauses.push(group.sql);
     params.push(...group.params);
   }
@@ -604,11 +629,11 @@ function where(
   if (kind === 'reminderEvent' && q.reminderStates)
     inside("json_extract(e.data,'$.userState')", q.reminderStates);
   if (kind === 'task') {
-    if (f.overdue || f.hasEvidence !== undefined) {
+    if (f.overdue || f.hasEvidence !== undefined || f.from || f.to || f.statuses || f.dueBefore) {
       const instance = occurrenceFilter(q, from, to, timeZone);
       // One execution must satisfy the whole combination before COUNT and LIMIT.
       clauses.push(
-        "EXISTS(SELECT 1 FROM todo_entities combined_o WHERE combined_o.kind='occurrence' AND json_extract(combined_o.data,'$.taskId')=e.id AND " +
+        "e.id IN (SELECT json_extract(combined_o.data,'$.taskId') FROM todo_entities combined_o WHERE combined_o.kind='occurrence' AND " +
           instance.sql.replaceAll('e.', 'combined_o.') +
           ')',
       );
@@ -631,28 +656,24 @@ function where(
       clauses.push(
         "NOT EXISTS(SELECT 1 FROM todo_entities c WHERE c.kind='task' AND json_extract(c.data,'$.parentTaskId')=e.id AND json_extract(c.data,'$.deletedAt') IS NULL)",
       );
-    if (f.statuses && !f.overdue && f.hasEvidence === undefined) {
-      clauses.push(
-        "EXISTS(SELECT 1 FROM todo_entities o WHERE o.kind='occurrence' AND json_extract(o.data,'$.taskId')=e.id AND json_extract(o.data,'$.status') IN (" +
-          f.statuses.map(() => '?').join(',') +
-          '))',
-      );
-      params.push(...f.statuses);
-    }
   }
   if (kind === 'occurrence') {
     const instance = occurrenceFilter(q, from, to, timeZone);
     clauses.push(instance.sql);
     params.push(...instance.params);
   }
+  if (kind === 'timeBlock' && toDooCompletedOnly(f))
+    clauses.push("EXISTS(SELECT 1 FROM todo_entities done WHERE done.kind='occurrence' AND done.id=json_extract(e.data,'$.occurrenceId') AND json_extract(done.data,'$.status')='done' AND json_extract(done.data,'$.deletedAt') IS NULL)");
   if (!q.all && !q.ids && !q.taskIds && (kind === 'timeBlock' || kind === 'calendarEvent') &&
-      (kind !== 'timeBlock' || !f.taskScope || q.from || q.to || f.from || f.to)) {
+      (kind === 'calendarEvent' || q.from || q.to || f.from || f.to || (!f.taskScope && !f.group && !toDooCompletedOnly(f)))) {
+    const blockFrom = kind === 'timeBlock' && !q.from && f.from ? f.from : from;
+    const blockTo = kind === 'timeBlock' && !q.to && f.to ? f.to : to;
     clauses.push('to_doo_interval_overlap(e.data,?,?,?,?,?)=1');
     params.push(
-      from,
-      to,
-      dateTimeInstant({ date: from, time: '00:00', timeZone }).getTime(),
-      dateTimeInstant({ date: addDays(to, 1), time: '00:00', timeZone }).getTime(),
+      blockFrom,
+      blockTo,
+      dateTimeInstant({ date: blockFrom, time: '00:00', timeZone }).getTime(),
+      dateTimeInstant({ date: addDays(blockTo, 1), time: '00:00', timeZone }).getTime(),
       timeZone,
     );
   }
@@ -694,7 +715,53 @@ function where(
   }
   return { sql: clauses.join(' AND '), params };
 }
-export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnapshot {
+// Only narrow owner workspace reads. Signed cursors and explicitly requested
+// collection/detail queries must keep the same query identity as before.
+const taskKinds: ToDooEntityKind[] = [
+  'list', 'section', 'tag', 'task', 'occurrence', 'timeBlock', 'outcome', 'record',
+  'activity', 'view', 'template',
+];
+const workspaceKinds = new Map<string, ToDooEntityKind[]>([
+  ...['tasks', 'board', 'matrix', 'overview'].map(view => [view, taskKinds] as const),
+  ...['calendar', 'timeline'].map(view => [view, [
+    ...taskKinds, 'calendarEvent', 'calendarSource', 'habit', 'habitEntry', 'anniversary', 'plan',
+  ] as ToDooEntityKind[]] as const),
+  ['focus', ['list', 'task', 'occurrence']],
+  ['habits', ['list', 'habit', 'tag']],
+  ['anniversaries', ['list', 'anniversary']],
+  ['stats', ['list', 'review', 'outcome', 'record', 'focusSession', 'habitEntry', 'tag', 'section']],
+  ['notifications', ['reminderEvent']],
+  ['settings', ['list', 'section', 'tag', 'view', 'template', 'calendarSource']],
+]);
+
+function projectWorkspace(store: Store, result: ToDooSnapshot) {
+  const known = new Set(result.tasks.map(task => task.id));
+  const missing = [...new Set(result.occurrences.map(o => o.taskId).filter(id => !known.has(id)))];
+  // Keep the task page and its cursor intact. Executions can have a larger
+  // page (500 vs 200), so resolve their definitions inside this same read.
+  const relatedTasks = missing.length
+    ? (store.db.prepare(`SELECT data FROM todo_entities WHERE kind='task'
+        AND id IN (SELECT value FROM json_each(?))
+        AND json_extract(data,'$.deletedAt') IS NULL AND json_extract(data,'$.archivedAt') IS NULL`)
+        .all(JSON.stringify(missing)) as { data: string }[])
+        .map(row => parseEntity('task', JSON.parse(row.data)))
+    : [];
+  const parentTaskIds = known.size || relatedTasks.length
+    ? (store.db.prepare(`SELECT DISTINCT json_extract(data,'$.parentTaskId') AS parent
+        FROM todo_entities WHERE kind='task'
+        AND json_extract(data,'$.parentTaskId') IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify([...known, ...missing])) as { parent: string }[]).map(row => row.parent)
+    : [];
+  result.workspace = { parentTaskIds, relatedTasks };
+}
+
+export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}, workspace = false): ToDooSnapshot {
+  // A write refreshes all pages already displayed, but the next cursor must
+  // continue to use the original page size, including for keyset pagination.
+  const windowSizes = workspace && !q.cursor ? q.windowSizes : undefined;
+  if (q.windowSizes) { q = { ...q }; delete q.windowSizes; }
+  const projection = workspace && !q.kind && !q.kinds && !q.taskIds && !q.ids && !q.all
+    ? workspaceKinds.get(q.view ?? '') : undefined;
   installQueryFunctions(store.db);
   store.refresh();
   if (q.filter) {
@@ -733,6 +800,8 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
     to = q.to ?? addDays(today, 90);
   if (from > to) toDooError('日期区间无效', 400);
   const limit = q.all ? Number.MAX_SAFE_INTEGER : Math.min(500, Math.max(1, q.limit ?? 200));
+  const completionOrder = !q.sort && toDooCompletedOnly(q.filter);
+  const keyset = q.sort === 'recent' || completionOrder;
   const fingerprint = queryFingerprint(store, q);
   let offset = 0,
     after: { at: number; id: string } | undefined;
@@ -740,7 +809,7 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
     try {
       const cursor = JSON.parse(Buffer.from(q.cursor, 'base64url').toString());
       if (cursor.fingerprint !== fingerprint) throw Error();
-      if (q.sort === 'recent') {
+      if (keyset) {
         if (
           !Number.isSafeInteger(cursor.after?.at) ||
           typeof cursor.after?.id !== 'string' ||
@@ -777,6 +846,7 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
   for (const kind of Object.keys(TO_DOO_COLLECTIONS) as (keyof typeof TO_DOO_COLLECTIONS)[]) {
     const name = TO_DOO_COLLECTIONS[kind];
     const requested =
+      (!projection || projection.includes(kind)) &&
       (!q.kind || q.kind === kind) &&
       (!q.kinds || q.kinds.includes(kind)) &&
       (kind !== 'operation' || q.kind === 'operation' || q.all === true);
@@ -791,7 +861,18 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
       );
       continue;
     }
-    const w = where(kind, q, from, to, settings.timeZone);
+    // These views consume only actionable executions. Keep the settings,
+    // list statistics and cursor fingerprints scoped to the original query.
+    let selection = q;
+    if (workspace && (kind === 'task' || kind === 'occurrence') && !q.ids && !q.taskIds &&
+        (q.view === 'overview' || q.view === 'focus')) {
+      const filter: ToDooFilter = { ...q.filter, statuses: q.filter?.statuses ?? ['todo', 'doing', 'blocked'] };
+      if (q.view === 'overview' && !filter.from && !filter.to) filter.from = filter.to = today;
+      selection = { ...q, filter };
+    }
+    if (workspace && q.view === 'overview' && kind === 'timeBlock' && !q.filter?.from && !q.filter?.to)
+      selection = { ...q, filter: { ...q.filter, from: today, to: today } };
+    const w = where(kind, selection, from, to, settings.timeZone);
     const total = Number(
       (
         store.db
@@ -805,11 +886,12 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
       : kind === 'occurrence' && !q.kind
         ? Math.max(limit, 500)
         : limit;
+    const readLimit = Math.max(rowLimit, windowSizes?.[kind] ?? 0);
     const collectionOffset = q.kind || q.kinds || kind === 'task' ? offset : 0;
-    const sortAt = recentAtSql(kind);
+    const sortAt = completionOrder ? completionAtSql(kind) : recentAtSql(kind);
     const cursorForKind = q.kind || q.kinds || kind === 'task' ? after : undefined;
     const candidates =
-      q.sort === 'recent'
+      keyset
         ? store.db
             .prepare(
               'SELECT e.data,e.id sortId,' +
@@ -822,7 +904,7 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
             .all(
               ...w.params,
               ...(cursorForKind ? [cursorForKind.at, cursorForKind.at, cursorForKind.id] : []),
-              rowLimit + 1,
+              readLimit + 1,
             )
         : store.db
             .prepare(
@@ -830,15 +912,15 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
                 w.sql +
                 ' ORDER BY rowid LIMIT ? OFFSET ?',
             )
-            .all(...w.params, rowLimit, collectionOffset);
-    const rows = (q.sort === 'recent' ? candidates.slice(0, rowLimit) : candidates) as {
+            .all(...w.params, readLimit, collectionOffset);
+    const rows = (keyset ? candidates.slice(0, readLimit) : candidates) as {
       data: string;
       sortAt?: number;
       sortId?: string;
     }[];
     result[name] = rows.map((row) => parseEntity(kind, JSON.parse(row.data)));
     const collectionTruncated =
-      q.sort === 'recent' ? candidates.length > rowLimit : collectionOffset + rows.length < total;
+      keyset ? candidates.length > readLimit : collectionOffset + rows.length < total;
     const collectionQuery = { ...q, kind, kinds: undefined, limit: rowLimit, cursor: undefined };
     const collectionFingerprint = queryFingerprint(store, collectionQuery);
     const lastRow = rows.at(-1);
@@ -846,9 +928,9 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
       collectionTruncated
         ? Buffer.from(
             JSON.stringify(
-              q.sort === 'recent'
+              keyset
                 ? { fingerprint: key, after: { at: lastRow!.sortAt, id: lastRow!.sortId } }
-                : { offset: collectionOffset + rowLimit, fingerprint: key },
+                : { offset: collectionOffset + readLimit, fingerprint: key },
             ),
           ).toString('base64url')
         : null;
@@ -882,5 +964,7 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}): ToDooSnaps
     from,
     to,
   };
+  if (projection || (workspace && (q.kind === 'task' || q.kind === 'occurrence')))
+    projectWorkspace(store, result);
   return result as ToDooSnapshot;
 }

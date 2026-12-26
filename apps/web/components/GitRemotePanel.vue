@@ -844,7 +844,7 @@ async function previewCommit() {
       kind: 'command',
       id: 'git.preview',
       input: { message: explanation },
-    });
+    }, {timeoutMs:90000});
     if (active && generation === previewGeneration && explanation === message.value.trim()) {
       preview.value = next;
       previewMessage.value = explanation;
@@ -886,6 +886,7 @@ async function confirmCommit() {
         id: 'git.commit',
         input: { token: preview.value.token, requestId: commitRequest.value },
       },
+      {timeoutMs:90000},
     );
     if (!active) return;
     committedHead.value = result.commit;
@@ -1243,7 +1244,7 @@ onMounted(() => {
                 :disabled="
                   running ||
                   repositoryPending ||
-                  (!unresolved && mode === 'import' && !name.trim())
+                  (!unresolved && (!url.trim() || (mode === 'import' && !name.trim())))
                 "
                 @click="startJob(mode === 'import' ? 'clone' : 'connect')"
                 ><template #icon

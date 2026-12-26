@@ -440,14 +440,28 @@ const dialRemaining = computed(() => {
   if (!(minutes > 0)) return 0;
   return Math.max(0, Math.min(100, 100 * (1 - elapsed.value / (minutes * 60))));
 });
-const display = computed(() => {
-  const seconds = active.value
+const timerSeconds = computed(() => active.value
     ? active.value.targetMinutes === null
       ? elapsed.value
       : Math.max(0, active.value.targetMinutes * 60 - elapsed.value)
     : mode.value === 'stopwatch'
       ? 0
-      : Number(target.value || 0) * 60;
+      : Number(target.value || 0) * 60,
+);
+const estimatedFinish = computed(() => {
+  if (!history.value || !timerSeconds.value || (active.value?.mode ?? mode.value) === 'stopwatch' ||
+      (active.value && active.value.status !== 'running')) return;
+  // Countdown time excludes completed pauses. Use the same server-adjusted clock as the dial.
+  const end = new Date(now.value + timerSeconds.value * 1000);
+  const timeZone = history.value.timeZone ?? state.snapshot?.settings.timeZone;
+  const date = toDooLocalDate(end, timeZone);
+  const prefix = date === today.value ? '' :
+    date === shiftToDooDate(today.value, 1) ? '明天 ' : date + ' ';
+  const time = end.toLocaleTimeString('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return prefix + time;
+});
+const display = computed(() => {
+  const seconds = timerSeconds.value;
   return (
     Math.floor(seconds / 60)
       .toString()
@@ -755,7 +769,7 @@ watch(notes, () => (state.externalDirty.focus = Object.keys(notes).length > 0), 
   deep: true,
 });
 watch(
-  () => [state.snapshot?.datasetId, state.snapshot?.version] as const,
+  [() => state.snapshot?.datasetId, () => state.snapshot?.version] as const,
   (current, previous) => {
     if (current[0] !== previous?.[0]) {
       activityEpoch++;
@@ -1252,7 +1266,7 @@ async function discardRetainedNote(key: string) {
         </div>
         <div class="todo-focus-timer-context">
           <div class="todo-focus-current">
-            <strong>{{ active ? sessionName(active) : selected?.name || '自由专注' }}</strong>
+            <strong>{{ active ? sessionName(active) : selected?.name || (chosen ? '任务专注' : '自由专注') }}</strong>
             <div class="todo-focus-session-meta">
               <span class="todo-focus-state">{{
                 active
@@ -1262,6 +1276,9 @@ async function discardRetainedNote(key: string) {
                     : '准备开始'
               }}</span>
               <span>{{ timerSummary }}</span>
+              <span v-if="estimatedFinish" class="todo-focus-eta" :title="history?.timeZone">
+                预计 {{ estimatedFinish }} 结束
+              </span>
             </div>
             <small
               v-if="active && linkedAction && linkedAction !== sessionName(active)"
@@ -1864,7 +1881,10 @@ async function discardRetainedNote(key: string) {
       :get-container="timerContainer"
       :root-style="{
         position: 'fixed',
-        bottom: narrowTimer ? 'var(--workspace-bottom-inset, 0px)' : 0,
+        top: 'var(--todo-visible-top, 0px)',
+        bottom: narrowTimer
+          ? 'max(var(--workspace-bottom-inset, 0px), var(--todo-visible-bottom, 0px))'
+          : 'var(--todo-visible-bottom, 0px)',
       }"
       class="todo-focus-timer-drawer"
     >

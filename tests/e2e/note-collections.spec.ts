@@ -24,12 +24,18 @@ test('recent edits update from external writes and favorite controls stay in syn
   expect(response.status()).toBe(201);
   const n = await response.json();
   await page.reload();
-  await showMainMenu(page);
-  await page.locator('.sidebar-footer').getByRole('button', { name: '最近', exact: true }).click();
-  await showSidebar(page);
-  const list = page.getByRole('list', { name: '最近编辑的笔记' });
-  await expect(list.locator('.collection-open').first()).toHaveAttribute('title', n.relativePath);
-  await list.getByRole('button', { name, exact: true }).click();
+  async function recent() {
+    await showMainMenu(page);
+    await page.locator('.sidebar-footer').getByRole('button', { name: '最近', exact: true }).click();
+  }
+  const list = page.getByRole('list', { name: '最近笔记卡片' });
+  const first = list.locator('.collection-card-open').first();
+  const open = (file: string) => list.getByRole('button', { name: `打开 ${file}`, exact: true }).click();
+  await recent();
+  await expect(page.locator('#notebook-navigation .tree-level')).toBeAttached();
+  await expect(page.locator('#notebook-navigation .note-collection')).toHaveCount(0);
+  await expect(first).toHaveAttribute('aria-label', `打开 ${name}`);
+  await open(name);
   await expect(page.locator('.cm-content')).toBeVisible();
   await page.locator('.note-header').getByRole('button', { name: '收藏', exact: true }).click();
   await expect(
@@ -40,17 +46,12 @@ test('recent edits update from external writes and favorite controls stay in syn
     .getByRole('navigation', { name: '工作区', exact: true })
     .getByRole('button', { name: '收藏', exact: true })
     .click();
-  await showSidebar(page);
+  const favorites = page.getByRole('region', { name: '收藏笔记' });
   await expect(
-    page.getByRole('list', { name: '收藏的笔记' }).getByRole('button', { name, exact: true }),
+    favorites.getByRole('button', { name: `打开 ${name}`, exact: true }),
   ).toBeVisible();
-  await closeSidebar(page);
   await page.reload();
-  await expect(page.getByRole('region', { name: '收藏笔记' })).toBeVisible();
-  await page
-    .getByRole('region', { name: '收藏笔记' })
-    .getByRole('button', { name: `打开 ${name}`, exact: true })
-    .click();
+  await favorites.getByRole('button', { name: `打开 ${name}`, exact: true }).click();
   await expect(
     page.locator('.note-header').getByRole('button', { name: '取消收藏', exact: true }),
   ).toBeVisible();
@@ -70,33 +71,21 @@ test('recent edits update from external writes and favorite controls stay in syn
   await expect(
     page.locator('.note-header').getByRole('button', { name: '收藏', exact: true }),
   ).toHaveAttribute('aria-pressed', 'false');
-  await showMainMenu(page);
-  await page.locator('.sidebar-footer').getByRole('button', { name: '最近', exact: true }).click();
-  await showSidebar(page);
+  await recent();
   const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
   const external = `external-${crypto.randomUUID()}.md`;
   await writeFile(join(config.knowledgeRoot, '00-Inbox', external), '# External edit');
-  await expect(list.locator('.collection-open').first()).toHaveAttribute(
-    'title',
-    '00-Inbox/' + external,
-    { timeout: 20000 },
-  );
-  await list.getByRole('button', { name: external, exact: true }).click();
+  await expect(first).toHaveAttribute('aria-label', `打开 ${external}`, { timeout: 20000 });
+  await open(external);
   await expect(page.locator('.cm-content')).toContainText('External edit');
-  await showSidebar(page);
+  await recent();
   // Reading an older note must leave the newer external write at the top.
-  await expect(list.locator('.collection-open').first()).toHaveAttribute(
-    'title',
-    '00-Inbox/' + external,
-  );
-  await list.getByRole('button', { name, exact: true }).click();
-  await showSidebar(page);
-  await expect(list.locator('.collection-open').first()).toHaveAttribute(
-    'title',
-    '00-Inbox/' + external,
-  );
+  await expect(first).toHaveAttribute('aria-label', `打开 ${external}`);
+  await open(name);
+  await recent();
+  await expect(first).toHaveAttribute('aria-label', `打开 ${external}`);
   await writeFile(join(config.knowledgeRoot, n.relativePath), '# Updated existing note externally');
-  await expect(list.locator('.collection-open').first()).toHaveAttribute('title', n.relativePath, {
+  await expect(first).toHaveAttribute('aria-label', `打开 ${name}`, {
     timeout: 20000,
   });
 });

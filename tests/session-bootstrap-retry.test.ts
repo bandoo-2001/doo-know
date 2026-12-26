@@ -29,7 +29,9 @@ afterEach(() => { app?.unmount(); app = undefined; vi.unstubAllGlobals(); });
 async function mount(waitUntilReady = true) {
   const output: { exports: any } = { exports: {} };
   new Function('require', 'module', 'exports', source)((id: string) => {
-    if (id === 'vue') return Vue;
+    if (id === './offline-notes') return {clearOffline(){},confirmOfflineLogout:()=>true};
+      if (id === './components/OfflineNotes.vue') return {default:{}};
+      if (id === 'vue') return Vue;
     if (id === './api') return { api, ApiError, refreshCsrf: csrf, resetCsrf() {} };
     if (id === './preferences') return { resolvedTheme: Vue.ref('light'), initializeEditorPreferences() {}, discardEditorSettingsDraft() {}, hasUnsavedEditorSettings: () => false };
     if (id === './app-shortcuts') return AppShortcuts;
@@ -219,4 +221,20 @@ it('keeps a failed CSRF initialization recoverable without misreporting a logged
 it('retains a confirmed owner when the knowledge service is unavailable', async () => {
   api.mockImplementation(async (url: string) => { if (url === '/api/auth/get-session') return owner; throw new ApiError(503, { error: 'Unavailable' }); });
   await mount(); expect(state.loggedIn.value).toBe(true); expect(state.ownerId.value).toBe('retained-owner'); expect(state.sessionCheckError.value).toBe(''); expect(state.platformError.value).toBeTruthy();
+});
+
+it('keeps unsaved offline input mounted and starts a new session check only after local saving',async()=>{
+ api.mockRejectedValueOnce(new TypeError('offline'));
+ await mount();
+ const offline=vi.fn(()=>true);
+ state.offlineAtStartup.value={hasUnsavedChanges:offline};
+ api.mockImplementation(async(url:string)=>url==='/api/auth/get-session'?owner:platform);
+ await state.checkInitialSession();
+ expect(state.sessionCheckError.value).toContain('本机保存');
+ expect(state.loggedIn.value).toBe(false);
+ expect(checks()).toBe(1);
+ offline.mockReturnValue(false);
+ await state.checkInitialSession();
+ expect(checks()).toBe(2);
+ expect(state.loggedIn.value).toBe(true);
 });

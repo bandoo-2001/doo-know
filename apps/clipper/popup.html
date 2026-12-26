@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><title>DooKnow 剪藏</title>
+  <style>
+    body {
+      width: 310px;
+      font: 14px system-ui;
+      padding: 15px;
+      color: #20344b;
+    }
+    button,
+    input,
+    select {
+      display: block;
+      width: 100%;
+      box-sizing: border-box;
+      margin: 10px 0;
+      padding: 9px;
+      border: 1px solid #cad3dd;
+      border-radius: 8px;
+    }
+    button {
+      background: #26675d;
+      color: white;
+      cursor: pointer;
+    }
+  </style>
+  <h2>DooKnow 剪藏</h2>
+  <form>
+    <label
+      >你的 DooKnow 地址<input type="url" required placeholder="https://…" id="target"
+    /></label>
+    <label
+      >保存范围<select id="mode">
+        <option value="page">网页正文</option>
+        <option value="text">选中文字</option>
+        <option value="url">仅链接</option>
+        <option value="images">图片链接</option>
+      </select></label
+    >
+    <button>在知识库预览</button>
+    <p role="status">只保存站点地址。确认预览后才会写入收集箱。</p>
+  </form>
+  <script src="popup.js"></script>
+</html>

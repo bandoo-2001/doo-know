@@ -42,12 +42,15 @@ test('文档、阅读预览和访客分享显示授权图片且不改写原文',
   });
   await page.reload();
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
+  // Wait for the lazy editor separately from the image authorization and decode.
+  await expect(editor).toBeVisible({ timeout: 20000 });
   await decoded(editor.locator('img[alt="说明"]'));
   await page.getByRole('button', { name: '阅读', exact: true }).click();
   await decoded(page.locator('.preview-panel .markdown img'));
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
   await expect(page.locator('.cm-content')).toContainText(asset.markdownPath);
   await page.getByRole('button', { name: '文档编辑', exact: true }).click();
+  await expect(editor).toBeVisible({ timeout: 20000 });
   await decoded(editor.locator('img[alt="说明"]'));
   expect(writes).toBe(0);
   expect((await (await context.request.get('/api/notes/' + note.id)).json()).content).toBe(

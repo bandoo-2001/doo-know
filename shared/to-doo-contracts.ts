@@ -292,6 +292,21 @@ const timeBlockFields = {
   allDay: z.boolean().default(false),
   dateEndExclusive: toDooDate.nullable().default(null),
 };
+export const toDooCalendarPlanSchema = z.object({
+  start: timeBlockFields.start,
+  durationMinutes: timeBlockFields.durationMinutes,
+  allDay: timeBlockFields.allDay,
+  dateEndExclusive: timeBlockFields.dateEndExclusive,
+  title: timeBlockFields.title,
+}).strict();
+const calendarTodoTiming = z.object({
+  plan: toDooDateTimeSchema.nullable(),
+  due: toDooDateTimeSchema.nullable(),
+  completedAt: timestamp.nullable(),
+  durationMinutes: timeBlockFields.durationMinutes.removeDefault().optional(),
+  plans: z.array(toDooCalendarPlanSchema).optional(),
+}).strict();
+export type ToDooCalendarTodoTiming = z.infer<typeof calendarTodoTiming>;
 const settings = z
   .object({
     ...base,
@@ -313,6 +328,10 @@ const settings = z
   })
   .strict();
 export const TO_DOO_LIST_MAX_DEPTH = 8;
+export const TO_DOO_JSON_FILE_MAX_BYTES = 96 * 1024 * 1024;
+export const TO_DOO_JSON_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+export const TO_DOO_INLINE_JSON_MAX_BYTES = 64 * 1024 * 1024;
+export const TO_DOO_TEXT_IMPORT_MAX_BYTES = 10 * 1024 * 1024;
 const list = z
   .object({
     ...base,
@@ -738,6 +757,7 @@ const schemas = {
       rawRecurrence: text(2000).nullable().default(null),
       readOnly: z.boolean().default(false),
       component: z.enum(['VEVENT', 'VTODO']).default('VEVENT'),
+      todo: calendarTodoTiming.optional(),
       recurrenceTimeZone: zone.nullable().default(null),
       excludedDates: z.array(text(100)).default([]),
       additionalDates: z.array(text(100)).default([]),
@@ -904,7 +924,10 @@ export type ToDooFocusHistory = {
   trend?: ToDooFocusTrend;
   page: { total: number; limit: number; hasMore: boolean; nextCursor: string | null };
 };
+export type ToDooWindowSizes = Partial<Record<ToDooEntityKind, number>>;
 export type ToDooQuery = {
+  /** Owner workspace read-back only. Does not change a page's cursor identity. */
+  windowSizes?: ToDooWindowSizes;
   kind?: ToDooEntityKind;
   kinds?: ToDooEntityKind[];
   ids?: string[];
@@ -922,6 +945,9 @@ export type ToDooQuery = {
   filter?: ToDooFilter;
   /** Trusted export/checkpoint consumers only; public query parsing must omit this. */ all?: boolean;
 };
+export function toDooCompletedOnly(filter?: ToDooFilter) {
+  return filter?.statuses?.length === 1 && filter.statuses[0] === 'done';
+}
 export type ToDooPage = {
   kind: ToDooEntityKind | null;
   total: number;
@@ -932,7 +958,17 @@ export type ToDooPage = {
   from: string;
   to: string;
 };
+/** Only the owner web editor opts into projected pages. Other API consumers keep the original contract. */
+export type ToDooWorkspacePage = {
+  parentTaskIds: string[];
+  relatedTasks?: ToDooTask[];
+  // On writes these ordered IDs describe the current view, separate from changed
+  // rows that no longer match it (for example a completed task in Today).
+  window?: Partial<Record<keyof ToDooCollections, string[]>>;
+  baseVersion?: string;
+};
 export type ToDooSnapshot = ToDooCollections & {
+  workspace?: ToDooWorkspacePage;
   page: ToDooPage;
   collectionPages?: Partial<Record<ToDooEntityKind, ToDooPage>>;
   datasetId: string;
@@ -1420,13 +1456,16 @@ export type ToDooCheckpoint = {
   digest: string;
 };
 export type ToDooCommandContext = {
+  workspace?: { query: ToDooQuery; requireLeaf?: boolean };
   allowedTaskIds?: readonly string[];
   statisticsAuthorization?: ToDooStatisticsAuthorization;
 };
 export type ToDooService = {
-  snapshot(query?: ToDooQuery): ToDooSnapshot;
+  snapshot(query?: ToDooQuery, workspace?: boolean): ToDooSnapshot;
   /** Internal state identity for derived readers; optional for legacy service adapters. */
   getVersion?(): string;
+  /** Server maintenance for calendar-based task series. */
+  advanceRecurringOccurrences?(at: Date): void;
   statistics(query?: ToDooQuery, authorization?: ToDooStatisticsAuthorization): ToDooStatistics;
   focusHistory(
     query?: ToDooFocusQuery,

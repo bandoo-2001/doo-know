@@ -348,3 +348,16 @@ export async function recognizePdfPages(
   options.signal?.throwIfAborted();
   return result;
 }
+
+/** Accept a client-rasterised PNG using the same resource limits as a PDF page. */
+export async function recognizeImage(png:Buffer,config=pdfOcrConfiguration()){
+ if(png.length>maxRasterBytes||!validRaster(png))throw Error('INVALID_RASTER');
+ if(!config.enabled||!config.available||!config.tesseract)return;
+ const directory=await mkdtemp(join(tmpdir(),'dooknow-image-ocr-'));
+ try{
+  const output=await runTool(processRunner(),config.tesseract,[
+   'stdin','stdout',...languagePath(config.tessdata),'-l',config.languages,'--dpi','200',
+  ],directory,AbortSignal.timeout(maxRecognitionTime),maxPageTextBytes,png);
+  return output?.toString('utf8').trim();
+ }finally{await rm(directory,{recursive:true,force:true})}
+}

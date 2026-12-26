@@ -72,6 +72,7 @@ function action(kind: 'history' | 'upload' | 'delete' | 'move' | 'download' | 'p
         ref="trigger"
         aria-label="更多操作"
         title="更多操作"
+        aria-haspopup="dialog"
         :aria-expanded="open"
         @keydown.esc="close"
       >
@@ -83,9 +84,11 @@ function action(kind: 'history' | 'upload' | 'delete' | 'move' | 'download' | 'p
       ref="menu"
       role="dialog"
       aria-label="笔记操作"
+      :inert="!open"
+      :aria-hidden="!open"
       @keydown.esc.stop="close"
     >
-      <button @click="action('move')"><Icon name="folder" />移动或重命名</button>
+      <button @click="action('move')"><Icon name="folder" />重命名或移动</button>
       <button v-if="fullEditor" title="下载 Markdown 和实际引用的图片、附件及图形原件" @click="action('portable')">
         <Icon name="download" />下载完整文档
       </button>
@@ -104,7 +107,7 @@ function action(kind: 'history' | 'upload' | 'delete' | 'move' | 'download' | 'p
           @change="emit('update:lineNumbers', ($event.target as HTMLInputElement).checked)"
         />显示行号
       </label>
-      <button class="danger-action" @click="action('delete')"><Icon name="trash" />删除笔记</button>
+      <button class="danger-action" @click="action('delete')"><Icon name="trash" />移入回收站</button>
     </div>
   </NPopover>
 </template>
@@ -113,5 +116,21 @@ function action(kind: 'history' | 'upload' | 'delete' | 'move' | 'download' | 'p
 .note-action-menu { color: var(--text); max-width: calc(100vw - 48px); }
 .note-action-menu button,
 .note-action-menu .line-number-option { border-radius: var(--ui-radius, 8px); }
-.note-action-menu .danger-action { color: var(--ui-danger-text); }
+.note-extra-actions {
+  padding-top: 4px;
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.note-extra-actions :deep(.note-extra-paired) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.note-extra-actions :deep(.note-extra-paired button) {
+  padding-inline: 6px;
+  gap: 5px;
+}
+.note-action-menu .danger-action {
+  margin-top: 4px;
+  color: var(--ui-danger-text);
+}
 </style>

@@ -78,9 +78,9 @@ for (const [type, label] of [
     );
     const share = await (await page.request.get(`/api/notes/${id}/share`)).json();
     await sharing.getByRole('button', { name: '完成', exact: true }).click();
-    await expect(workspace.locator('.shared-status')).toContainText('已分享');
+    await expect(workspace.getByRole('button', { name: '分享', exact: true })).toContainText('已分享');
     await page.reload();
-    await expect(workspace.locator('.shared-status')).toContainText('已分享');
+    await expect(workspace.getByRole('button', { name: '分享', exact: true })).toContainText('已分享');
     expect(share.enabled).toBe(true);
     expect(share.editSupported).toBe(false);
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
@@ -119,7 +119,7 @@ for (const [type, label] of [
         origin + share.url,
       );
       await sharing.getByRole('button', { name: '取消分享', exact: true }).click();
-      await expect(workspace.locator('.shared-status')).toHaveCount(0);
+      await expect(shareButton).toHaveText('分享');
       await sharing.getByRole('button', { name: '完成', exact: true }).click();
       await reader.reload();
       await expect(

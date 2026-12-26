@@ -1,3 +1,9 @@
+import {registerStudioPlanning} from './to-doo/studio-planning.js';
+import {registerTranscription} from './ai/transcribe.js';
+import {registerDav} from './to-doo/caldav.js';
+import {registerPersonalSites} from './blog/personal-sites.js';
+import { registerAudit } from './knowledge/library-audit.js';
+import { registerStudio } from './knowledge/studio.js';
 import { portableResourceLimits } from '../../shared/portable-resource-limits.js';
 import { mediaMime } from '../../shared/media.js';
 import type { AssetDescriptor } from '../../packages/core/assets.js';
@@ -6,6 +12,9 @@ import { registerDiagramHistoryRoutes } from './knowledge/diagram-history-routes
 import { registerPortableDeliveryRoutes } from './knowledge/portable-delivery-routes.js';
 import { MAX_WHITEBOARD_BYTES } from '../../shared/whiteboard.js';
 import Fastify from 'fastify';
+import { readFile } from 'node:fs/promises';
+import type { SharePage } from '../../shared/share-contracts.js';
+import { renderSharePage } from './share-page.js';
 import { statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -66,6 +75,7 @@ import type { GitExec } from './git/transport.js';
 import { registerBlogRoutes } from './blog/routes.js';
 import { registerToDooRoutes } from './to-doo/routes.js';
 import { registerNoteTasks } from './to-doo/note-links.js';
+import { registerMeetingTasks } from './to-doo/meeting-tasks.js';
 import { registerWatchRoutes, watchDeviceRoutes } from './to-doo/watch-routes.js';
 import { registerToDooInteropRoutes } from './to-doo/interop-routes.js';
 import { registerToDooPushRoutes } from './to-doo/push-routes.js';
@@ -264,16 +274,20 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   app.get('/api/collections', async (req) =>
     platform.get().collections.page((req as any).ownerId, req.query as any));
   registerGraphRoutes(app, () => platform.get().graph);
-  const ai = registerAi(app, db, platform.get, models);
+  const ai = registerAi(app, db, platform.get, models, () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]));
   registerSemanticGraphRoutes(app, () => platform.get().knowledgeGraph, () => platform.get().graphModel);
   registerBlogRoutes(app, businessConfig, () => platform.get().blog);
   registerNoteTasks(app, db, () => platform.get().toDoo);
+  registerMeetingTasks(app, db, () => platform.get().toDoo,
+    () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]));
   registerToDooRoutes(app, () => platform.get().toDoo, () => {
     const runtime = platform.get();
     return createOutcomeNoteService(runtime.config, db, runtime.notes, runtime.toDoo);
   });
+  registerStudioPlanning(app,()=>platform.get().toDoo);
+  registerDav(app,db,()=>platform.get().toDoo,req=>checkOwnerSession(req),config.secret);
   registerToDooInteropRoutes(app, () => platform.get().toDooInterop);
-  registerWatchRoutes(app, db, () => platform.get());
+  registerWatchRoutes(app, db, () => platform.get(), new URL(config.origin).origin);
   registerToDooPushRoutes(app, () => platform.get().toDooNotifications, () => platform.get().toDoo, { db });
   registerToDooAssetRoutes(app, () => {
     const runtime = platform.get();
@@ -444,12 +458,20 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   });
   await registerDiagramDocumentRoutes(app,db,()=>platform.get());
   await registerDiagramHistoryRoutes(app,db,()=>platform.get());
-  registerLibraryFileRoutes(app, db, () => platform.get().config, checkOwnerSession, notes);
+  registerLibraryFileRoutes(app, db, () => platform.get().config, checkOwnerSession, notes,
+    () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]));
   registerNoteProperties(app, db, notes);
   registerResourcePublication(app, db, config, () => {
     const root = platform.get().config.knowledgeRoot;
     return { root, binding: JSON.stringify([root, platform.status().bindingVersion]) };
   }, checkOwnerSession);
+  registerPersonalSites(app, db, () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]), new URL(config.origin).origin);
+  registerTranscription(app);
+  registerStudio(app, db, () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]),new URL(config.origin).origin,{
+    note:(requestId,title,content)=>notes.createNote('00-Inbox',title,content,requestId),
+    task:(requestId,title)=>platform.get().toDoo.command({action:'create_task',requestId,payload:{title}}),
+  });
+  registerAudit(app, db, () => platform.get().config, notes);
   registerReferenceReview(app, db, () => platform.get().config, notes);
   registerPortableDeliveryRoutes(app,db,()=>platform.get(),checkOwnerSession);
   const diagramArtifacts = diagramArtifactService(db, notes, assets, webPrincipal);
@@ -592,7 +614,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   app.get<{ Params: { token: string } }>('/api/public/shares/:token/diagram', async (req) =>
     publicProjection.resource(req.params.token),
   );
-  await registerWebKnowledgeRoutes(
+  const { readSharePage } = await registerWebKnowledgeRoutes(
     app,
     businessConfig,
     db,
@@ -614,25 +636,29 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   app.delete<{ Params: { id: string } }>('/api/notes/:id/share', async (req) =>
     shares.revoke(req.params.id),
   );
-  app.get<{ Params: { token: string } }>('/api/public/shares/:token', async (req, reply) => {
-    const projected = publicProjection.project(req.params.token),
+  function publicDocument(token: string, deferImages = false) {
+    const projected = publicProjection.project(token),
       n = projected.note;
-    reply.header('X-Robots-Tag', 'noindex, nofollow');
     return {
       title: n.title,
       updatedAt: n.updatedAt,
-      ...shares.access(req.params.token),
+      ...shares.access(token),
       ...(projected.resource ? { documentType: projected.resource.documentType } : {}),
       ...renderMarkdown(projected.content, (url) =>
         projected.assets.has(localReference(n.relativePath, url) ?? '')
           ? assets.mapUrl(
               { ...n, content: projected.content },
               url,
-              `/api/public/shares/${req.params.token}/assets/`,
+              `/api/public/shares/${token}/assets/`,
             )
           : undefined,
+        { deferImages },
       ),
     };
+  }
+  app.get<{ Params: { token: string } }>('/api/public/shares/:token', async (req, reply) => {
+    reply.header('X-Robots-Tag', 'noindex, nofollow');
+    return publicDocument(req.params.token);
   });
   app.get<{ Params: { token: string; assetId: string }; Querystring: { download?: string } }>(
     '/api/public/shares/:token/assets/:assetId',
@@ -656,13 +682,46 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
       return sendAsset(reply,asset,req.query.download,req.headers.range);
     },
   );
+  async function sharePage(token: string): Promise<SharePage> {
+    const { n, p } = shares.principal(token);
+    const info = await knowledge.info(p, n.id);
+    if (info.editorMode === 'full') return { kind: 'ready', ...publicDocument(token, true) };
+
+    const result = await readSharePage(token);
+    const access = shares.access(token);
+    if (result.kind !== 'ready') return { kind: 'preparing' };
+    const page = result.data;
+    const { html } = renderMarkdown(page.content, (url) =>
+      url && !/^(?:[a-z][a-z0-9+.-]*:|[/#])/i.test(url) && !url.includes('\\')
+        ? `/api/public/shares/${encodeURIComponent(token)}/asset?source=${encodeURIComponent(url)}`
+        : undefined,
+      { deferImages: true },
+    );
+    return {
+      kind: 'ready', ...access, large: true, nextCursor: page.nextCursor,
+      title: info.readState === 'ready' ? info.title : page.content.match(/^#\s+(.+)$/m)?.[1] || info.title,
+      updatedAt: new Date(Number(BigInt(page.modifiedAt) / 1000000n)).toISOString(),
+      html, headings: [],
+    };
+  }
+  app.get<{ Params: { token: string } }>('/s/:token', async (req, reply) => {
+    reply.header('X-Robots-Tag', 'noindex, nofollow').type('text/html; charset=utf-8');
+    const template = await readFile(join(config.staticRoot || 'apps/web', 'index.html'), 'utf8');
+    let page: SharePage;
+    try {
+      page = await sharePage(req.params.token);
+    } catch (error) {
+      const missing = !platform.status().components.knowledge ||
+        (error instanceof HttpError && error.statusCode === 404);
+      reply.code(missing ? 404 : 503);
+      page = { kind: missing ? 'missing' : 'error' };
+    }
+    return renderSharePage(template, page, !config.staticRoot);
+  });
   if (config.staticRoot) {
     app.get('/', async (_req, reply) => reply.sendFile('index.html'));
     for (const path of ['/login', '/oauth/consent'])
       app.get(path, async (_req, reply) => reply.sendFile('index.html'));
-    app.get('/s/:token', async (_req, reply) =>
-      reply.header('X-Robots-Tag', 'noindex, nofollow').sendFile('index.html'),
-    );
     const staticRoot = config.staticRoot;
     await app.register(staticPlugin, {
       root: staticRoot,

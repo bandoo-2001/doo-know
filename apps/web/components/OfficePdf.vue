@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SelectionNotes from './SelectionNotes.vue';
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
   getDocument,
@@ -9,13 +10,20 @@ import {
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-const props = defineProps<{ bytes: ArrayBuffer }>();
+const props = defineProps<{ bytes: ArrayBuffer; id:string; title:string; sourceVersion?: string; initialPage?:number }>();
 const emit = defineEmits<{ ready: []; error: [message: string] }>();
 GlobalWorkerOptions.workerSrc = workerUrl;
+const selectionNotes = ref<InstanceType<typeof SelectionNotes>>();
+defineExpose({
+  hasUnsavedChanges: () => !!selectionNotes.value?.hasUnsavedChanges?.(),
+  requestLeave: () => selectionNotes.value?.requestLeave?.() ?? true,
+});
 const viewer = ref<HTMLElement>();
+const textMode=ref(false),textPage=ref<HTMLElement>(),plain=ref('');
 const paper = ref<HTMLElement>();
 const pdf = shallowRef<PDFDocumentProxy>();
 const page = ref(1);
+watch([pdf,()=>props.initialPage],([doc,number])=>{if(doc&&number)page.value=Math.min(doc.numPages,Math.max(1,number))});
 const zoom = ref(1);
 const width = ref(0);
 let observer: ResizeObserver | undefined;
@@ -31,10 +39,16 @@ async function render() {
   const current = ++generation;
   rendering?.cancel();
   const document = pdf.value;
-  if (!document || !paper.value || !width.value) return;
+  if (!document || !paper.value || (!width.value&&!textMode.value)) return;
   try {
     const pdfPage = await document.getPage(page.value);
     if (current !== generation) return;
+    if(textMode.value){
+      plain.value='';
+      const items=await pdfPage.getTextContent();
+      if(current===generation)plain.value=items.items.map(i=>'str' in i?i.str+(i.hasEOL?'\n':' '):'').join('').trim()||'本页没有文字层，可使用图片识别。';
+      return;
+    }
     const original = pdfPage.getViewport({ scale: 1 });
     const scale = (Math.max(100, width.value - 24) / original.width) * zoom.value;
     const viewport = pdfPage.getViewport({ scale });
@@ -58,7 +72,7 @@ async function render() {
     if (current === generation) fail(error);
   }
 }
-watch([pdf, page, zoom, width], render);
+watch([pdf, page, zoom, width,textMode], render);
 onMounted(async () => {
   observer = new ResizeObserver(([entry]) => {
     width.value = Math.round(entry.contentRect.width);
@@ -105,8 +119,11 @@ onBeforeUnmount(() => {
           <option :value="2">200%</option>
         </select></label
       >
+      <button type="button" @click="textMode=!textMode">{{textMode?'查看原件':'文字与批注'}}</button>
     </nav>
-    <div ref="viewer" class="pdf-scroll"><div ref="paper" class="pdf-paper"></div></div>
+    <SelectionNotes ref="selectionNotes" :source="id" :source-version="sourceVersion" :title="title" :page="page" :pages="pdf?.numPages" :target="textPage" @resume="p=>page=p" />
+    <article v-if="textMode" ref="textPage" style="white-space:pre-wrap;overflow:auto;padding:16px;line-height:1.9">{{plain}}</article>
+    <div v-show="!textMode" ref="viewer" class="pdf-scroll"><div ref="paper" class="pdf-paper"></div></div>
   </div>
 </template>
 

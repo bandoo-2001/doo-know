@@ -104,7 +104,7 @@ onMounted(() => void load());
       </summary>
       <ul class="settings-muted">
         <li>笔记采用手动保存，按 <kbd>Ctrl / ⌘ + S</kbd> 保存内容。</li>
-        <li>在左侧目录选择笔记，使用顶部搜索查找内容。</li>
+        <li>按 <kbd>Ctrl / ⌘ + Shift + F</kbd> 搜索知识库，按上下键选择结果，回车打开。</li>
         <li>新建按钮和目录菜单中可以导入资料。</li>
         <li>回收站可以找回归档的笔记；永久删除前请确认范围。</li>
         <li>设置中的「后台状态」显示检索、写入和后台任务进度。</li>

@@ -28,6 +28,30 @@ it('provides current navigation preferences without loading a full workbench sna
   expect((await f.app.inject({ url: '/api/to-doo/settings' })).statusCode).toBe(401);
 });
 
+it('previews an exported JSON file from the authenticated multipart upload route', async () => {
+  const exported = await f.app.inject({ url: '/api/to-doo/export?format=json', headers });
+  expect(exported.statusCode).toBe(200);
+  const content = Buffer.from(exported.json().content);
+  const endpoint = '/api/to-doo/import/json-upload/' + randomUUID();
+  const boundary = 'to-doo-json-fixture';
+  const part = Buffer.concat([
+    Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="to-doo.json"\r\nContent-Type: application/json\r\n\r\n`),
+    content,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const options = { method: 'POST' as const, url: `${endpoint}/chunk?total=${content.length}&offset=0`, payload: part };
+  const multipart = { 'content-type': `multipart/form-data; boundary=${boundary}` };
+  expect((await f.app.inject({ ...options, headers: multipart })).statusCode).toBe(401);
+  const staged = await f.app.inject({ ...options, headers: { ...headers, ...multipart } });
+  expect(staged.statusCode, staged.body).toBe(200);
+  expect(staged.json()).toEqual({ received: content.length });
+  const preview = await f.app.inject({ method: 'POST', url: endpoint + '/preview', headers,
+    payload: { name: 'to-doo.json', encoding: 'utf-8' } });
+  expect(preview.statusCode, preview.body).toBe(200);
+  expect(preview.json()).toMatchObject({ id: expect.any(String), items: expect.any(Array) });
+  expect(preview.json()).not.toHaveProperty('package');
+});
+
 it('requires CSRF for task mutations regardless of Origin', async () => {
   const payload = {
     requestId: randomUUID(),

@@ -162,6 +162,16 @@
   margin-right: 8px;
   font-size: 11px;
 }
+.note-save-group {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+}
+.note-header .note-save-group .save-state {
+  margin: 0;
+  white-space: nowrap;
+}
 .document-format-row {
   display: flex;
   align-items: center;
@@ -182,6 +192,11 @@
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+.editor-primary-toolbar {
+  flex-wrap: wrap;
+  gap: 4px;
+  overflow: visible;
 }
 .format-group {
   display: flex;
@@ -246,6 +261,14 @@
   min-height: 32px;
   flex-wrap: nowrap;
   gap: 8px;
+}
+.note-header .document-format-row.is-reading .mode-row {
+  flex: 1;
+  justify-content: flex-end;
+  border-bottom: 0;
+}
+.source-preview-short {
+  display: none;
 }
 .note-header .mode-tabs {
   flex-shrink: 0;
@@ -432,7 +455,7 @@
 .outline-popup .document-toc-scroll {
   padding-bottom: 4px;
 }
-@container document-area (max-width: 1040px) {
+@container document-area (max-width: 800px) {
   .document-format-row {
     flex-wrap: wrap;
     row-gap: 0;
@@ -507,8 +530,6 @@
     min-width: 28px;
   }
   .note-header .save-state {
-    width: 7px;
-    overflow: hidden;
     margin: 0 2px 0 0;
   }
   .outline-toggle-label {
@@ -522,6 +543,46 @@
   }
   .format-group {
     gap: 2px;
+  }
+}
+@container document-area (max-width: 420px) {
+  .note-header .document-format-row > .mode-row {
+    flex-wrap: nowrap;
+    gap: 5px;
+    padding-block: 3px;
+  }
+  .note-header .mode-tabs button {
+    padding-inline: 5px;
+  }
+  .note-header .outline-toggle .outline-toggle-label,
+  .source-preview-label,
+  .note-workspace .editor-panel > .panel-label > span {
+    display: none;
+  }
+  .source-preview-short {
+    display: inline;
+  }
+  .note-header .source-preview-toggle {
+    gap: 4px;
+    margin: 0;
+    white-space: nowrap;
+  }
+  .note-header .editor-primary-toolbar {
+    gap: 2px;
+    padding-block: 2px;
+  }
+  .note-header .editor-primary-toolbar button {
+    width: 30px;
+    height: 34px;
+  }
+  .note-header .editor-primary-toolbar .heading-picker-trigger {
+    width: 64px;
+    gap: 4px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  .note-header .editor-primary-toolbar :is(.text-color-trigger, .table-picker-trigger) > svg:last-child {
+    display: none;
   }
 }
 @media (min-width: 721px) {

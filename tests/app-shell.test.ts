@@ -204,3 +204,157 @@ it('keeps the previous shell on a broken release, then upgrades without reloadin
     await browser.close();
   }
 });
+
+it('opens an explicitly encrypted copy offline and preserves both versions on reconnect', async () => {
+  const isolated = await createFixture({ staticRoot: web });
+  const browser = await chromium.launch();
+  try {
+    const root = await isolated.app.listen({ host: '127.0.0.1', port: 0 });
+    const headers = await loginFixtureOwner(isolated);
+    const create = await isolated.app.inject({
+      url: '/api/notes',
+      method: 'POST',
+      headers,
+      payload: {
+        folderPath: '00-Inbox',
+        fileName: '本机记录.md',
+        content: '服务器已有文字',
+        requestId: crypto.randomUUID(),
+      },
+    });
+    expect(create.statusCode).toBe(201);
+    const note = create.json();
+    const page = await browser.newPage(),
+      context = page.context();
+    page.setDefaultTimeout(12000);
+    await context.addCookies(
+      headers.cookie.split('; ').map((pair) => {
+        const i = pair.indexOf('=');
+        return { name: pair.slice(0, i), value: pair.slice(i + 1), url: root };
+      }),
+    );
+    const unlock = async (label: string) => {
+      await page.getByPlaceholder(/独立离线口令/).fill('offline-test-example');
+      await page.getByRole('button', { name: label, exact: true }).click();
+    };
+    const open = async () => {
+      await page.goto(root + '/?view=apps');
+      await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
+      await page.getByRole('button', { name: '离线笔记', exact: true }).click();
+    };
+    await open();
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await unlock('创建离线笔记区');
+    await page.getByLabel('选取离线笔记').selectOption({ value: note.id });
+    await page.getByRole('button', { name: '下载所选笔记' }).click();
+    await page.getByText('已加密保存到本机', { exact: true }).waitFor();
+    await context.setOffline(true);
+    const response = await page.goto(root);
+    expect(response?.fromServiceWorker()).toBe(true);
+    await unlock('解锁离线笔记');
+    const pane = page.locator('.offline-notes');
+    await pane.locator('summary').first().click();
+    const editor = pane.getByRole('textbox');
+    expect(await editor.inputValue()).toBe('服务器已有文字');
+    await editor.fill('新写的离线文字');
+    await pane.getByRole('button', { name: '本机保存' }).click();
+    await pane.getByText('已加密保存到本机', { exact: true }).waitFor();
+    expect(await page.evaluate(() => localStorage.getItem('dooknow.offline.v1'))).not.toContain(
+      '新写的离线文字',
+    );
+    const update = await isolated.app.inject({
+      url: '/api/notes/' + note.id,
+      method: 'PUT',
+      headers,
+      payload: {
+        content: '异地更新',
+        requestId: crypto.randomUUID(),
+        expectedModifiedAt: note.modifiedAt,
+      },
+    });
+    expect(update.statusCode).toBe(200);
+    await context.setOffline(false);
+    await open();
+    await unlock('解锁离线笔记');
+    await pane.locator('summary').first().click();
+    page.once('dialog', (d) => d.accept());
+    const changed = page.waitForResponse(
+      (r) => r.request().method() === 'PUT' && r.url().endsWith('/api/notes/' + note.id),
+    );
+    await pane.getByRole('button', { name: '核对并同步' }).click();
+    expect((await changed).status()).toBe(409);
+    expect(await editor.inputValue()).toBe('新写的离线文字');
+    const latest = await isolated.app.inject({ url: '/api/notes/' + note.id, headers });
+    expect(latest.json().content).toBe('异地更新');
+  } finally {
+    await browser.close();
+    await isolated.close();
+  }
+}, 60000);
+
+it('receives the installed share target through a real form navigation and cancels without writing', async () => {
+  const isolated = await createFixture({ staticRoot: web });
+  const browser = await chromium.launch();
+  try {
+    const origin = await isolated.app.listen({ host: '127.0.0.1', port: 0 });
+    const headers = await loginFixtureOwner(isolated);
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12000);
+    await page.context().addCookies(
+      headers.cookie.split('; ').map((pair) => {
+        const i = pair.indexOf('=');
+        return { name: pair.slice(0, i), value: pair.slice(i + 1), url: origin };
+      }),
+    );
+    let writes = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/web-capture/save')) writes++;
+    });
+    await page.goto(origin);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.evaluate(async () => {
+      const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!;
+      const { share_target: target } = await (await fetch(link.href)).json();
+      const form = document.createElement('form');
+      form.action = target.action;
+      form.method = target.method;
+      form.enctype = target.enctype;
+      for (const [name, value] of Object.entries({
+        title: '来自系统的分享',
+        text: '分享内容待确认',
+        url: 'https://example.org/articles/1',
+      })) {
+        const input = document.createElement('input');
+        input.name = target.params[name];
+        input.value = value;
+        form.append(input);
+      }
+      document.body.append(form);
+      form.submit();
+    });
+    const modal = page.getByRole('dialog', { name: '保存网页' });
+    await modal.getByText('分享内容待确认').waitFor();
+    expect(new URL(page.url()).hash).toBe('');
+    await modal.getByRole('button', { name: '取消', exact: true }).click();
+    await modal.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.getByRole('button', { name: '统一搜索与快捷操作' }).waitFor({ state: 'attached' });
+    expect(await modal.count()).toBe(0);
+    expect(writes).toBe(0);
+    expect(
+      await page.evaluate(async () => {
+        for (const cache of await caches.keys())
+          if (
+            (await (await caches.open(cache)).keys()).some(
+              (r) => r.url.includes('receive-share') || r.url.includes('clip?'),
+            )
+          )
+            return true;
+        return false;
+      }),
+    ).toBe(false);
+  } finally {
+    await browser.close();
+    await isolated.close();
+  }
+});

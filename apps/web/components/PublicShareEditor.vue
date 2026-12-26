@@ -1,10 +1,17 @@
 <script setup lang="ts">
 import ShareDraftReview from './ShareDraftReview.vue';
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { NModal } from 'naive-ui';
 import { Alert as AAlert, Button as AButton, Spin as ASpin } from 'ant-design-vue';
 import type { PublicShareAccess, PublicShareSource } from '../../../shared/share-contracts';
-import type { EditorKind, EditorSnapshot } from '../editor/contracts';
+import { emptyToolbarState } from '../editor/toolbar-state';
+import { createEditorViewTransitions } from '../editor/view-transitions';
+import { renderShareMarkdown } from '../share-markdown';
+import { clearDiagrams, syncDiagrams } from '../whiteboards/diagrams';
+import EditorHistoryControls from './EditorHistoryControls.vue';
+import EditorModes from './EditorModes.vue';
+import NoteEditorTools from './NoteEditorTools.vue';
+import type { EditorKind } from '../editor/contracts';
 import { ApiError } from '../api';
 import {
   publicShareAsset,
@@ -26,22 +33,40 @@ const busy = ref(false),
   warning = ref(''),
   composing = ref(false);
 const confirmation = ref<'reload' | 'close'>(),
-  editor = ref<{ flush(): Promise<EditorSnapshot> }>();
+  editor = ref<InstanceType<typeof NoteEditorHost>>(),
+  tools = ref<InstanceType<typeof NoteEditorTools>>(),
+  editorState = ref(emptyToolbarState()),
+  split = ref(false),
+  previewRef = ref<HTMLElement>();
+const preview = computed(() =>
+  kind.value === 'source' && split.value ? renderShareMarkdown(draft.value, props.token) : '',
+);
+watch(
+  [preview, previewRef],
+  ([, element], _, onCleanup) => {
+    if (!element) return;
+    syncDiagrams(element, { shareToken: props.token, readOnly: true });
+    onCleanup(() => clearDiagrams(element));
+  },
+  { flush: 'post' },
+);
 const generation = ref(0),
   dirty = computed(() => draft.value !== baseline.value),
   now = ref(Date.now());
 const expired = computed(
   () => !!source.value?.expiresAt && new Date(source.value.expiresAt).getTime() <= now.value,
 );
-const saveDisabled = computed(
+const readOnly = computed(
   () =>
+    !props.access.canEdit ||
+    !source.value?.canEdit ||
     loading.value ||
     busy.value ||
-    composing.value ||
     blocked.value ||
-    expired.value ||
-    !dirty.value,
+    expired.value,
 );
+const toolsDisabled = computed(() => readOnly.value || composing.value);
+const saveDisabled = computed(() => toolsDisabled.value || !dirty.value);
 let disposed = false,
   timer: ReturnType<typeof setInterval> | undefined;
 let pending: { content: string; version: string; requestId: string } | undefined;
@@ -73,6 +98,8 @@ async function load() {
   try {
     const result = await readPublicShareSource(props.token);
     if (disposed) return;
+    views.cancel();
+    editorState.value = emptyToolbarState();
     source.value = result;
     draft.value = result.content;
     baseline.value = result.content;
@@ -88,6 +115,7 @@ async function load() {
 async function flush() {
   const snapshot = await editor.value?.flush();
   if (snapshot) draft.value = snapshot.markdown;
+  return snapshot;
 }
 async function save() {
   if (saveDisabled.value || !source.value) return;
@@ -117,14 +145,26 @@ async function save() {
     if (!disposed) busy.value = false;
   }
 }
-async function switchKind(value: EditorKind) {
-  if (kind.value === value || busy.value || loading.value || composing.value) return;
-  try {
-    await flush();
-    kind.value = value;
-  } catch (cause) {
+const views = createEditorViewTransitions({
+  current: () => ({ kind: kind.value, mode: split.value ? 'split' : 'edit' }),
+  context: () => generation.value,
+  flush,
+  apply(change) {
+    if ('kind' in change) {
+      kind.value = change.kind;
+      split.value = false;
+    } else split.value = change.mode === 'split';
+  },
+  afterRender: nextTick,
+  focus: (bookmark) => editor.value?.focus(bookmark),
+  cancelPendingFocus: () => editor.value?.cancelPendingFocus(),
+  error: (cause) => {
     error.value = explain(cause);
-  }
+  },
+});
+function switchKind(value: EditorKind, sourceOffset?: number) {
+  if (!busy.value && !loading.value && !composing.value)
+    return views.select({ kind: value, sourceOffset });
 }
 async function ask(action: 'reload' | 'close') {
   if (busy.value || loading.value) return;
@@ -169,44 +209,58 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   disposed = true;
+  views.cancel();
   clearInterval(timer);
   window.removeEventListener('beforeunload', protect);
 });
 </script>
 <template>
   <section class="public-share-editor" aria-label="编辑分享笔记" @keydown="keyboard">
-    <div class="public-editor-toolbar">
-      <div class="public-editor-modes" role="group" aria-label="编辑方式">
-        <AButton
-          :type="kind === 'document' ? 'primary' : 'default'"
-          :disabled="busy || loading || composing"
-          @click="switchKind('document')"
-          >文档编辑</AButton
-        >
-        <AButton
-          :type="kind === 'source' ? 'primary' : 'default'"
-          :disabled="busy || loading || composing"
-          @click="switchKind('source')"
-          >Markdown 源码</AButton
+    <header class="note-header">
+      <div class="public-editor-toolbar">
+        <strong v-if="source" class="public-editor-title">{{ source.title }}</strong>
+        <EditorHistoryControls
+          :state="editorState"
+          :disabled="toolsDisabled"
+          @history="editor?.editHistory($event)"
+        />
+        <span class="public-save-state" role="status">{{
+          loading
+            ? source
+              ? '正在重新载入…'
+              : '正在读取…'
+            : busy
+              ? '正在保存…'
+              : dirty
+                ? '未保存'
+                : '已保存'
+        }}</span>
+        <AButton type="primary" :loading="busy" :disabled="saveDisabled" @click="save"
+          >保存修改</AButton
         >
       </div>
-      <span class="public-save-state" role="status">{{
-        loading
-          ? source
-            ? '正在重新载入…'
-            : '正在读取…'
-          : busy
-            ? '正在保存…'
-            : dirty
-              ? '未保存'
-              : '已保存'
-      }}</span>
-      <AButton type="primary" :loading="busy" :disabled="saveDisabled" @click="save"
-        >保存修改</AButton
-      >
-      <AButton :disabled="busy || loading" @click="ask('close')">返回阅读</AButton>
-    </div>
-    <p class="public-editor-help">编辑这篇笔记后请手动保存。不支持上传附件；引用的白板仅供查看。</p>
+      <div class="document-format-row">
+        <NoteEditorTools
+          :key="generation"
+          ref="tools"
+          :editor="editor"
+          :state="editorState"
+          :disabled="toolsDisabled"
+          @warning="warning = $event"
+        />
+        <div class="mode-row">
+          <EditorModes
+            :kind="kind"
+            :split="split"
+            read-label="返回阅读"
+            :disabled="busy || loading || composing"
+            @edit="switchKind"
+            @read="ask('close')"
+            @split="views.select({ mode: $event ? 'split' : 'edit' })"
+          />
+        </div>
+      </div>
+    </header>
     <AAlert
       v-if="error || expired"
       type="error"
@@ -223,28 +277,38 @@ onBeforeUnmount(() => {
       <ASpin />
       <p>正在读取可编辑原文…</p>
     </div>
-    <NoteEditorHost
-      v-if="source"
-      :key="generation"
-      ref="editor"
-      v-model="draft"
-      note-id="public-share"
-      :share-token="token"
-      :generation="generation"
-      :kind="kind"
-      :read-only="busy || loading"
-      :resolve-image="(url) => publicShareAsset(token, url)"
-      @fallback="
-        kind = 'source';
-        warning = $event;
-      "
-      @source="switchKind('source')"
-      @upload-file="rejectUpload"
-      @upload-files="rejectUpload"
-      @replace-image="rejectUpload"
-      @open-link="openLink"
-      @composing="composing = $event"
-    />
+    <div v-if="source" class="editor-panels" :class="split && kind === 'source' ? 'split' : 'edit'">
+      <section class="editor-panel">
+        <NoteEditorHost
+          :key="generation"
+          ref="editor"
+          v-model="draft"
+          note-id="public-share"
+          :share-token="token"
+          :generation="generation"
+          :kind="kind"
+          :read-only="readOnly"
+          :resolve-image="(url) => publicShareAsset(token, url)"
+          @fallback="
+            kind = 'source';
+            warning = $event;
+          "
+          @source="switchKind('source', $event)"
+          @state-change="editorState = $event"
+          @insert-menu="tools?.openInsertMenu()"
+          @upload-file="rejectUpload"
+          @upload-files="rejectUpload"
+          @replace-image="rejectUpload"
+          @open-link="openLink"
+          @composing="composing = $event"
+        />
+      </section>
+      <section v-if="split && kind === 'source'" class="preview-panel" aria-label="预览">
+        <div class="panel-label">预览</div>
+        <div ref="previewRef" class="markdown" v-html="preview"></div>
+      </section>
+    </div>
+    <p class="public-editor-help">请手动保存修改。分享页不支持上传附件，引用的白板仅供查看。</p>
     <NModal
       :show="!!confirmation"
       @update:show="
@@ -284,7 +348,8 @@ onBeforeUnmount(() => {
   max-width: 1120px;
   margin: 0 auto;
   flex: 1;
-  padding: 24px 32px 40px;
+  padding: 18px 32px 24px;
+  container: document-area / inline-size;
   min-width: 0;
 }
 .public-editor-toolbar {
@@ -292,14 +357,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
 }
-.public-editor-modes {
+.public-editor-title {
+  flex: 1;
   min-width: 0;
-  flex-wrap: wrap;
-  display: flex;
-  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+}
+.public-share-editor .document-format-row {
+  padding-inline: 0;
 }
 .public-save-state {
   margin-left: auto;
@@ -320,40 +389,25 @@ onBeforeUnmount(() => {
   padding: 64px 0;
   color: var(--muted);
 }
+.public-share-editor .editor-panels {
+  height: max(350px, calc(100dvh - 265px));
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
 .public-share-editor :deep(.note-editor-host) {
   min-width: 0;
-  background: var(--panel);
-  color: var(--text);
-  display: flex;
-  flex-direction: column;
-  min-height: 55dvh;
-  margin-top: 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius);
   overflow: hidden;
-}
-.public-share-editor :deep(.cm-editor) {
-  min-height: 55dvh;
-}
-.public-share-editor :deep(.document-editor) {
-  flex: 1;
 }
 @media (max-width: 720px) {
   .public-share-editor {
-    padding: 18px 16px 28px;
-  }
-  .public-editor-modes {
-    width: 100%;
-  }
-  .public-editor-modes :deep(.ant-btn) {
-    flex: 1;
-  }
-  .public-save-state {
-    margin-right: auto;
-    margin-left: 0;
+    padding: 12px 16px 16px;
   }
   .public-editor-toolbar {
-    gap: 8px;
+    gap: 6px;
+    padding-bottom: 8px;
+  }
+  .public-share-editor .editor-panels.split {
+    height: max(540px, calc(100dvh - 240px));
   }
 }
 </style>

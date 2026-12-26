@@ -15,6 +15,7 @@ import * as draftValidation from '../apps/web/to-doo-draft-validation';
 import * as antDesign from '../apps/web/ant-design';
 import * as platformTheme from '../apps/web/platform-theme';
 import * as push from '../apps/web/to-doo-push';
+import * as reminders from '../apps/web/to-doo-reminders';
 import * as calendarLayout from '../apps/web/to-doo-calendar-layout';
 import * as clock from '../apps/web/to-doo-time';
 import * as taskGroups from '../apps/web/to-doo-task-groups';
@@ -143,6 +144,7 @@ function component(path: string): Vue.Component {
       if (id.endsWith('/to-doo-action-guard')) return actionGuards;
       if (id.endsWith('/to-doo-draft-validation')) return draftValidation;
       if (id.endsWith('/to-doo-push')) return push;
+      if (id.endsWith('/to-doo-reminders')) return reminders;
       if (id.endsWith('/to-doo-calendar-layout')) return calendarLayout;
       if (id.endsWith('/to-doo-time')) return clock;
       if (id.endsWith('/to-doo-task-groups')) return taskGroups;

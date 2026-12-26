@@ -1,3 +1,4 @@
+import {createBrowserBoard} from '../support/browser-primary-board';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
 test.setTimeout(90000);
@@ -34,11 +35,10 @@ test('renamed trash folder renders all archived and live native final snapshots 
       files: {},
     });
   }
-  const board = await note(folder, 'board.excalidraw', scene('../' + name + '/inside.md'));
-  const outside = await note(
-    '00-Inbox',
-    'outside-native-' + suffix + '.excalidraw',
-    scene(name + '/inside.md'),
+  const board = await createBrowserBoard(page,folder+'/board.md', scene('../../' + name + '/inside.md'));
+  const outside = await createBrowserBoard(page,
+    '00-Inbox/outside-native-' + suffix + '.md',
+    scene('../'+name + '/inside.md'),
   );
   const archivedResponse = await page.request.delete('/api/folders', {
     headers,
@@ -74,8 +74,8 @@ test('renamed trash folder renders all archived and live native final snapshots 
     liveNative = await (await page.request.get('/api/notes/' + outside.id + '/diagram')).json();
   expect(archivedNative.preview.state).toBe('ready');
   expect(liveNative.preview.state).toBe('ready');
-  expect(JSON.parse(archivedNative.source.content).elements[0].link).toBe('inside.md');
-  expect(JSON.parse(liveNative.source.content).elements[0].link).toBe(next + '/inside.md');
+  expect(JSON.parse(archivedNative.source.content).elements[0].link).toBe('../inside.md');
+  expect(JSON.parse(liveNative.source.content).elements[0].link).toBe('../'+next + '/inside.md');
   expect(preparedIds).toHaveLength(2);
   await page.screenshot({
     path: info.outputPath('renamed-folder-native-restored.png'),

@@ -1,13 +1,14 @@
 /* The modal body owns scrolling; its actions stay in the same form and viewport. */
 .todo-ant-modal .ant-modal {
-  top: 40px;
+  --todo-modal-gap: clamp(8px, calc((var(--todo-visible-height, 100dvh) - 400px) / 6), 40px);
+  top: var(--todo-modal-gap);
   max-width: calc(100vw - 32px);
   padding-bottom: 0;
 }
 .todo-ant-modal .ant-modal-content {
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 80px);
+  max-height: calc(var(--todo-visible-height, 100dvh) - 2 * var(--todo-modal-gap));
   padding: 24px;
   overflow: hidden;
 }
@@ -56,12 +57,11 @@
 }
 @media (max-width: 600px) {
   .todo-ant-modal .ant-modal {
-    top: 12px;
+    --todo-modal-gap: 12px;
     max-width: calc(100vw - 24px);
     margin-inline: auto;
   }
   .todo-ant-modal .ant-modal-content {
-    max-height: calc(100dvh - 24px);
     padding: 18px 16px 14px;
   }
   .todo-ant-modal .ant-modal-content .ant-modal-title {
@@ -73,7 +73,7 @@
   .todo-ant-modal .todo-form-footer > .ant-btn {
     flex: 1 1 auto;
     height: auto;
-    min-height: 36px;
+    min-height: var(--todo-control-height);
     white-space: normal;
   }
   .todo-ant-modal .todo-form-grid,
@@ -84,4 +84,69 @@
   .todo-ant-modal .todo-form-layout .todo-form-help {
     overflow-wrap: anywhere;
   }
+}
+
+/* A fieldset's intrinsic minimum and a long unbroken label must not widen the dialog. */
+.todo-ant-modal .todo-form-layout,
+.todo-ant-modal .todo-form-layout :is(fieldset, .todo-form-grid > *, .ant-select-selector),
+.to-doo-workspace .todo-detail-body :is(fieldset, .todo-form-grid > *) {
+  min-inline-size: 0;
+}
+:is(.todo-ant-modal, .to-doo-workspace) .todo-form .ant-checkbox-wrapper {
+  flex-direction: row;
+  align-items: center;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.todo-ant-modal, .to-doo-workspace) .todo-form .ant-checkbox {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .todo-ant-modal .todo-form-layout > .todo-form-footer .ant-btn,
+  :is(.todo-ant-modal, .to-doo-workspace) .todo-form .ant-checkbox-wrapper {
+    min-height: var(--todo-touch-target);
+  }
+  /* Editing a small field should not make the page zoom under the keyboard. */
+  :is(.todo-ant-modal, .todo-focus-timer-drawer, .to-doo-workspace, .todo-ant-popup)
+    :is(input.ant-input, textarea.ant-input, .ant-picker-input > input, .ant-input-number-input,
+      .ant-select-selection-search-input) {
+    font-size: 16px;
+  }
+}
+@media (max-height: 520px) {
+  .todo-ant-modal .ant-modal .ant-modal-content {
+    padding: var(--todo-space-12) var(--todo-space-16) var(--todo-space-8);
+  }
+  .todo-ant-modal .ant-modal .ant-modal-header { margin-bottom: var(--todo-space-4); }
+  .todo-ant-modal .ant-modal .ant-modal-title { padding-inline-end: var(--todo-space-32); }
+  .todo-ant-modal .ant-modal .ant-modal-close { top: var(--todo-space-4); }
+  .todo-ant-modal .ant-modal .todo-form-layout { padding-top: var(--todo-space-4); }
+  .todo-ant-modal .ant-modal .todo-form-layout > .todo-form-footer {
+    padding-block: var(--todo-space-8) 0;
+    margin-top: var(--todo-space-4);
+  }
+  .todo-list-modal .todo-list-modal-heading > span { display: none; }
+  .to-doo-workspace .todo-detail > header,
+  .to-doo-workspace .todo-detail .todo-detail-footer {
+    min-height: var(--todo-touch-target);
+    padding-block: var(--todo-space-4);
+  }
+  .to-doo-workspace .todo-detail .todo-detail-body {
+    padding-block: var(--todo-space-8) var(--todo-space-16);
+  }
+}
+
+.todo-ant-modal.ant-modal-wrap {
+  top: var(--todo-visible-top, 0px);
+  bottom: var(--todo-visible-bottom, 0px);
+}
+.to-doo-workspace:not(.todo-detail-docked) > .todo-detail-layer {
+  top: var(--todo-visible-top, 0px);
+  bottom: max(var(--workspace-bottom-inset, 0px), var(--todo-visible-bottom, 0px));
+}
+.todo-ant-popup.ant-select-dropdown {
+  max-height: calc(var(--todo-visible-height, 100dvh) - var(--todo-space-24));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }

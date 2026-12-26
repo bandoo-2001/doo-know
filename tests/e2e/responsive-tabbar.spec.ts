@@ -16,7 +16,7 @@ function tabs(page: Page, app = 'To Doo') {
 }
 
 async function expectBottomNavigation(page: Page, navigation: Locator) {
-  await expect(navigation).toBeVisible();
+  await expect(navigation).toBeVisible({ timeout: 20000 });
   const bar = await navigation.boundingBox();
   const viewport = page.viewportSize()!;
   expect(bar).not.toBeNull();
@@ -63,7 +63,8 @@ test('phone shortcuts reach stable destinations and the menu opens the same app 
   );
   await expectBottomNavigation(page, navigation);
 
-  const menuButton = navigation.getByRole('button', { name: '打开导航菜单', exact: true });
+  const menuButton = navigation.getByRole('button', { name: '功能导航', exact: true });
+  await expect(page.getByRole('button', { name: '功能导航', exact: true })).toHaveCount(1);
   await menuButton.click();
   const fullMenu = page.getByRole('dialog', { name: '功能导航', exact: true });
   await expect(fullMenu).toBeVisible();
@@ -169,7 +170,7 @@ test('tablet rotation keeps one navigation while changing its container', async 
   await expect(page.locator('.workspace-footer')).toHaveCount(0);
   const sideBox = await sidebar.boundingBox();
   expect(sideBox!.x).toBeCloseTo(0, 0);
-  expect(sideBox!.width).toBeGreaterThanOrEqual(200);
+  await expect(sidebar.getByRole('navigation', { name: 'To Doo 主菜单', exact: true })).toBeVisible();
   await goToToDooSection(page, 'habits');
   await expect(page).toHaveURL(/appSection=habits/);
   await capture(page, info, 'tablet-landscape-navigation');
@@ -287,7 +288,7 @@ test('short phone landscape keeps navigation controls reachable inside the viewp
   await expectBottomNavigation(page, navigation);
 });
 
-test('desktop keeps a single full-text sidebar with direct navigation', async ({ page }, info) => {
+test('desktop keeps one module rail and opens the directory in the task view', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/?view=apps&app=to-doo&appSection=calendar');
   await expect(tabs(page)).toBeHidden();
@@ -297,15 +298,14 @@ test('desktop keeps a single full-text sidebar with direct navigation', async ({
   await expect(sidebar).toBeVisible();
   const box = await sidebar.boundingBox();
   expect(box!.x).toBeCloseTo(0, 0);
-  expect(box!.width).toBeGreaterThanOrEqual(200);
-  const menu = await openToDooDirectory(page);
-  await expect(menu.getByRole('button', { name: '今天', exact: true })).toBeVisible();
-  await menu.getByRole('button', { name: '习惯', exact: true }).click();
+  const menu = sidebar.getByRole('navigation', { name: 'To Doo 主菜单', exact: true });
+  await expect(menu).toHaveCount(1);
+  await menu.getByRole('button', { name: '任务', exact: true }).click();
+  const directory = sidebar.getByRole('navigation', { name: 'To Doo 任务导航', exact: true });
+  await expect(directory.getByRole('button', { name: '今天', exact: true })).toBeVisible();
+  await goToToDooSection(page, 'habits');
   await expect(page).toHaveURL(/appSection=habits/);
-  await expect(menu.getByRole('button', { name: '习惯', exact: true })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  await expect(directory).toBeHidden();
   const content = await page.locator('.main-content').boundingBox();
   expect(content!.x).toBeCloseTo(0, 0);
   expect(content!.y + content!.height).toBeCloseTo(1000, 0);

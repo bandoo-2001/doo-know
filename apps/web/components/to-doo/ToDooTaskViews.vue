@@ -46,12 +46,13 @@ import {
   type ToDooItem,
   type ToDooWorkbench,
 } from '../../to-doo-workbench';
+import ToDooTodayFilters from './ToDooTodayFilters.vue';
 import ToDooTaskRow from './ToDooTaskRow.vue';
 import ToDooQuickAdd from './ToDooQuickAdd.vue';
 import ToDooIcon from './ToDooIcon.vue';
 import ToDooTaskMenu from './ToDooTaskMenu.vue';
 import ToDooTaskGroupMenu from './ToDooTaskGroupMenu.vue';
-import { groupTaskItems, taskSectionIds, boardTaskCards } from '../../to-doo-task-groups';
+import { groupTaskItems, taskSectionIds, boardTaskCards, useTaskWindow, useBlockWindow } from '../../to-doo-task-groups';
 import type { ToDooQuickFilter, ToDooTaskPlacement } from '../../to-doo-presentation';
 const confirmAction = useToDooConfirm();
 const props = withDefaults(
@@ -60,6 +61,7 @@ const props = withDefaults(
     section: ToDooAppSection;
     tree: TreeEntry[];
     quickView?: ToDooQuickFilter;
+    now?: number;
     scopeListId?: string;
     creating?: boolean;
     density?: 'comfortable' | 'compact';
@@ -76,6 +78,8 @@ const emit = defineEmits<{
   bulk: [];
   'quick-filter': [value: ToDooQuickFilter];
   'clear-filters': [];
+  'day-filter': [value: ToDooFilter];
+  focusTask: [occurrenceId: string];
   'search-all': [];
   'task-created': [value: ToDooTaskPlacement];
   habits: [listId: string];
@@ -187,21 +191,24 @@ function taskShortcut(event: KeyboardEvent) {
 onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('keydown', taskShortcut); });
 onBeforeUnmount(() => { if (typeof window !== 'undefined') window.removeEventListener('keydown', taskShortcut); });
 
-function moveRowFocus(event: KeyboardEvent) {
+async function moveRowFocus(event: KeyboardEvent) {
   if (!plainKey(event) || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
   const current = event.target;
   if (!(current instanceof HTMLButtonElement) || !current.matches('.todo-task-body') || hasOpenPopup()) return;
-  const list = event.currentTarget as HTMLElement;
-  const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button.todo-task-body'));
-  const index = buttons.indexOf(current);
+  const overview = props.section === 'overview';
+  const items = overview ? todayItems.value.slice(0, 12) : orderedListTasks.value;
+  const index = items.findIndex(item => item.key === current.dataset.taskKey);
   if (index < 0) return;
   let next = index;
   if (event.key === 'ArrowUp') next = Math.max(0, index - 1);
-  if (event.key === 'ArrowDown') next = Math.min(buttons.length - 1, index + 1);
+  if (event.key === 'ArrowDown') next = Math.min(items.length - 1, index + 1);
   if (event.key === 'Home') next = 0;
-  if (event.key === 'End') next = buttons.length - 1;
+  if (event.key === 'End') next = items.length - 1;
   event.preventDefault();
-  buttons[next].focus();
+  const button = overview
+    ? (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button.todo-task-body')[next]
+    : await revealTask(items[next].key);
+  button?.focus();
 }
 function reorderByKey(event: KeyboardEvent, item: ToDooItem) {
   if (!event.altKey || event.shiftKey || event.ctrlKey || event.metaKey || event.defaultPrevented ||
@@ -246,7 +253,9 @@ const state = props.model.state,
   bulkList = ref<string | null>(null),
   bulkDate = ref(''),
   bulkPriority = ref<'none' | 'low' | 'normal' | 'high'>('normal');
-const today = computed(() => toDooLocalDate(new Date(), state.snapshot?.settings.timeZone));
+const today = computed(() => toDooLocalDate(new Date(props.now ?? Date.now()), state.snapshot?.settings.timeZone));
+const partialDay = computed(() => !!(state.snapshot?.collectionPages?.task?.nextCursor ||
+  state.snapshot?.collectionPages?.occurrence?.nextCursor));
 const items = computed(() =>
   props.model
     .items()
@@ -257,6 +266,12 @@ const items = computed(() =>
         (builtin.value !== 'archived' || !!row.task.archivedAt),
     ),
 );
+const taskIndex = computed(() => {
+  const tasks = state.snapshot?.tasks ?? [];
+  const parents = new Set(tasks.filter(task => !task.deletedAt).map(task => task.parentTaskId));
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  return { parents, byId };
+});
 const visibleItems = computed(() =>
   items.value.filter((item) => {
     let parent = item.task.parentTaskId;
@@ -264,7 +279,7 @@ const visibleItems = computed(() =>
     while (parent && !seen.has(parent)) {
       if (collapsed.value.includes(parent)) return false;
       seen.add(parent);
-      parent = state.snapshot?.tasks.find((t) => t.id === parent)?.parentTaskId || null;
+      parent = taskIndex.value.byId.get(parent)?.parentTaskId || null;
     }
     return true;
   }),
@@ -377,6 +392,7 @@ const orderedListTasks = computed(() => props.section === 'tasks'
   ? outlineGroups.value.filter(group => !groupCollapsed(group.id)).flatMap(group => group.items)
   : []);
 const taskListPanel = ref<HTMLElement>();
+const { windowed, revealTask, vTaskBlock } = useTaskWindow(outlineGroups, taskListPanel);
 let outlineResize: ResizeObserver | undefined;
 function alignOutlineControls() {
   const panel = taskListPanel.value;
@@ -402,11 +418,11 @@ function observeOutlineControls() {
     outlineResize.observe(row);
   alignOutlineControls();
 }
-watch([taskListPanel, orderedListTasks, selecting, () => props.density], observeOutlineControls, { flush: 'post' });
+watch([taskListPanel, windowed, selecting, () => props.density], observeOutlineControls, { flush: 'post' });
 onActivated(() => { void nextTick(observeOutlineControls); });
 onDeactivated(() => outlineResize?.disconnect());
 onBeforeUnmount(() => outlineResize?.disconnect());
-defineExpose({ orderedListTasks });
+defineExpose({ orderedListTasks, revealTask });
 function toggleGroup(id: string) {
   state.collapsedTaskGroups = groupCollapsed(id)
     ? state.collapsedTaskGroups.filter((value) => value !== id)
@@ -478,6 +494,29 @@ function inColumn(item: ToDooItem, id: string) {
             : !item.task.tagIds.length
           : item.status === id;
 }
+// Compute grouping once per data change, not again for every scroll, header and badge.
+const boardGroups = computed(() => columns.value.map(column => {
+  const rows = items.value.filter(item => inColumn(item, column.id));
+  return { ...column, count: rows.length, items: boardTaskCards(rows) };
+}));
+const { windowed: boardWindows, vTaskBlock: vBoardBlock } = useBlockWindow(boardGroups, 92, 6);
+const boardChildren = computed(() => boardGroups.value.flatMap(column =>
+  column.items.filter(card => card.children.length).map(card => ({
+    id: JSON.stringify([column.id, card.item.key]),
+    items: expandedBoardCards.value.includes(card.item.key) ? card.children : card.children.slice(0, 3),
+  })),
+));
+const { windowed: childWindows, vTaskBlock: vChildBlock } = useBlockWindow(boardChildren, 48, 8);
+const childBlocks = computed(() => new Map(childWindows.value.map(group => [group.id, group.blocks])));
+const matrixGroups = computed(() => {
+  const groups = quadrants.map(zone => ({ ...zone, id: zone.tone, items: [] as ToDooItem[] }));
+  for (const item of matrixItems.value) {
+    const index = (item.task.importance === 'important' ? 0 : 2) + (urgent(item) ? 0 : 1);
+    groups[index].items.push(item);
+  }
+  return groups;
+});
+const { windowed: matrixWindows, vTaskBlock: vMatrixBlock } = useBlockWindow(matrixGroups, 56, 6);
 function select(id: string) {
   state.selectedIds = state.selectedIds.includes(id)
     ? state.selectedIds.filter((v) => v !== id)
@@ -494,19 +533,21 @@ async function changeStatus(
   status: NonNullable<ToDooItem['occurrence']>['status'],
 ) {
   if (!item.occurrence) return;
-  if (!(await guardToDooTaskAction(props.model, [item.task.id], confirmAction))) return;
-  item = items.value.find((entry) => entry.task.id === item.task.id && entry.occurrence?.id === item.occurrence?.id) || item;
-  const children = status === 'done' ? await props.model.statusChildCount(item.task.id) : 0;
-  if (children === null) return;
-  if (
-    status === 'done' &&
-    children &&
-    !(await confirmAction(`这个任务有 ${children} 个子任务，是否一并完成？`))
-  )
-    return;
-  if (item.occurrence) await props.model.setStatus(item.occurrence.id, status, status === 'done' && children > 0);
+  return props.model.queueToggle(item.occurrence, status === 'done', async () => {
+    if (!(await guardToDooTaskAction(props.model, [item.task.id], confirmAction))) return;
+    item = items.value.find((entry) => entry.task.id === item.task.id && entry.occurrence?.id === item.occurrence?.id) || item;
+    const children = status === 'done' ? await props.model.statusChildCount(item.task.id) : 0;
+    if (children === null) return;
+    if (
+      status === 'done' &&
+      children &&
+      !(await confirmAction(`这个任务有 ${children} 个子任务，是否一并完成？`))
+    )
+      return;
+    if (item.occurrence) await props.model.setStatus(item.occurrence.id, status, status === 'done' && children > 0);
+  });
 }
-async function complete(item: ToDooItem) {
+function complete(item: ToDooItem) {
   return changeStatus(item, item.status === 'done' ? 'todo' : 'done');
 }
 const createContext = computed<ToDooCreateSeed>(() => ({
@@ -592,9 +633,6 @@ function urgent(item: ToDooItem) {
   return (
     deadline <= Date.now() + (state.snapshot?.settings.urgentHours || 48) * 3600000
   );
-}
-function quadrant(item: ToDooItem, index: number) {
-  return (item.task.importance === 'important' ? 0 : 2) + (urgent(item) ? 0 : 1) === index;
 }
 async function dropQuadrant(event: DragEvent, index: number) {
   event.preventDefault();
@@ -826,7 +864,7 @@ function saveView() {
         /></AButton>
       </div>
       <div class="todo-overview-action-list" @keydown="moveRowFocus">
-        <ToDooTaskRow
+        <ToDooTaskRow :toggles="state.toggles"
           row-context-actions
           list-navigation
           :display-fields="displayFields"
@@ -843,6 +881,7 @@ function saveView() {
           @child="emit('create', $event)"
           ><template #actions
             ><ToDooTaskMenu
+              @focus-task="emit('focusTask', $event)"
               :model="model"
               :item="item"
               @open="emit('open', $event)"
@@ -1309,6 +1348,7 @@ function saveView() {
       <ToDooQuickAdd
         ref="quickAdd"
         :model="model"
+        :current-date="today"
         :list-id="state.filter.listIds?.[0]"
         :default-date="builtin === 'today' || builtin === 'upcoming' ? today : undefined"
         :seed="createContext"
@@ -1316,9 +1356,20 @@ function saveView() {
         @created="emit('task-created', $event)"
       />
     </div>
+    <ToDooTodayFilters
+      v-if="section === 'tasks' && builtin === 'today' && !scopeListId && !filterCount &&
+        !creating && !selecting && items.length"
+      :items="items"
+      :today="today"
+      :now="now ?? Date.now()"
+      :zone="state.snapshot?.settings.timeZone ?? 'UTC'"
+      :partial="partialDay"
+      :disabled="state.busy || state.loading || !!state.pendingMutation"
+      @filter="emit('day-filter', $event)"
+    />
     <div v-if="section === 'tasks'" ref="taskListPanel" class="todo-panel todo-tree todo-task-list-panel" role="region" :aria-label="taskListTitle" @keydown="moveRowFocus">
 
-      <section v-for="group in outlineGroups" :key="group.id" class="todo-task-group">
+      <section v-for="group in windowed" :key="group.id" class="todo-task-group">
         <header v-if="group.showHeader" class="todo-task-group-heading">
           <AButton
             type="text"
@@ -1348,64 +1399,68 @@ function saveView() {
           </div>
         </header>
         <div v-if="!groupCollapsed(group.id)">
-          <ToDooTaskMenu
-            v-for="item in group.items"
-            :key="item.key"
-            :model="model"
-            :item="item"
-            context-menu
-            @open="emit('open', $event)"
-            @child="emit('create', $event)"
-            @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-          >
-            <div
-              class="todo-tree-row"
-              draggable="true"
-              @dragstart="drag($event, item)"
-              @dragover.prevent
-              @drop="reorderBefore($event, item)"
-              @keydown="reorderByKey($event, item)"
+          <div v-for="block in group.blocks" :key="block.key" v-task-block="block.key"
+            :style="block.show ? undefined : { height: block.height + 'px' }">
+            <ToDooTaskMenu
+              @focus-task="emit('focusTask', $event)"
+              v-for="item in block.show ? block.items : []"
+              :key="item.key"
+              :model="model"
+              :item="item"
+              context-menu
+              @open="emit('open', $event)"
+              @child="emit('create', $event)"
+              @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
             >
-              <AButton
-                v-if="
-                  state.snapshot?.tasks.some((t) => t.parentTaskId === item.task.id && !t.deletedAt)
-                "
-                html-type="button"
-                class="todo-collapse"
-                :aria-label="(collapsed.includes(item.task.id) ? '展开 ' : '折叠 ') + item.title"
-                :aria-expanded="!collapsed.includes(item.task.id)"
-                @click="toggleTree(item.task.id)"
-                type="text"
-                ><ToDooIcon name="chevron" :size="14" class="todo-outline-chevron" /></AButton
+              <div
+                class="todo-tree-row"
+                draggable="true"
+                @dragstart="drag($event, item)"
+                @dragover.prevent
+                @drop="reorderBefore($event, item)"
+                @keydown="reorderByKey($event, item)"
               >
-              <ToDooTaskRow
-                list-navigation
-                :display-fields="displayFields"
-                :item="item"
-                :hide-list="!!state.filter.listIds?.length"
-                :style="{ '--task-list-color': item.list?.color || 'var(--todo-accent)' }"
-                :today="today"
-                :time-zone="state.snapshot?.settings.timeZone"
-                :active="active(item)"
-                :selecting="selecting"
-                :read-only="builtin === 'trash' || builtin === 'archived'"
-                :selected="state.selectedIds.includes(item.task.id)"
-                @open="emit('open', $event)"
-                @complete="complete"
-                @select="select"
-                @child="emit('create', $event)"
-              >
-                <template #actions
-                  ><ToDooTaskMenu
-                    :model="model"
-                    :item="item"
-                    @open="emit('open', $event)"
-                    @child="emit('create', $event)"
-                    @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                /></template>
-              </ToDooTaskRow>
-            </div>
-          </ToDooTaskMenu>
+                <AButton
+                  v-if="taskIndex.parents.has(item.task.id)"
+                  html-type="button"
+                  class="todo-collapse"
+                  :aria-label="(collapsed.includes(item.task.id) ? '展开 ' : '折叠 ') + item.title"
+                  :aria-expanded="!collapsed.includes(item.task.id)"
+                  @click="toggleTree(item.task.id)"
+                  type="text"
+                  ><ToDooIcon name="chevron" :size="14" class="todo-outline-chevron" /></AButton
+                >
+                <ToDooTaskRow :toggles="state.toggles"
+                  list-navigation
+                  :now="now"
+                  :display-fields="displayFields"
+                  :item="item"
+                  :hide-list="!!state.filter.listIds?.length"
+                  :style="{ '--task-list-color': item.list?.color || 'var(--todo-accent)' }"
+                  :today="today"
+                  :time-zone="state.snapshot?.settings.timeZone"
+                  :active="active(item)"
+                  :selecting="selecting"
+                  :read-only="builtin === 'trash' || builtin === 'archived'"
+                  :selected="state.selectedIds.includes(item.task.id)"
+                  @open="emit('open', $event)"
+                  @complete="complete"
+                  @select="select"
+                  @child="emit('create', $event)"
+                >
+                  <template #actions
+                    ><ToDooTaskMenu
+                      @focus-task="emit('focusTask', $event)"
+                      :model="model"
+                      :item="item"
+                      @open="emit('open', $event)"
+                      @child="emit('create', $event)"
+                      @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
+                  /></template>
+                </ToDooTaskRow>
+              </div>
+            </ToDooTaskMenu>
+          </div>
           <AButton
             v-if="!group.items.length && group.showHeader"
             type="link"
@@ -1420,6 +1475,11 @@ function saveView() {
           ><ToDooIcon :name="filterCount ? 'search' : toDooTaskScopeIcon(builtin, scopeListId)" :size="24"
         /></span>
         <h2>{{ emptyTitle }}</h2>
+        <AButton
+          v-if="!filterCount && builtin === 'today' && !partialDay"
+          type="link"
+          @click="emit('quick-filter', 'upcoming')"
+        >查看近七天<ToDooIcon name="chevron" :size="15" /></AButton>
         <AButton v-if="canSearchAll && !toolsOpen" type="default" @click="emit('search-all')"
           >在所有任务中搜索</AButton
         >
@@ -1438,16 +1498,16 @@ function saveView() {
     <template v-else-if="section === 'board'">
       <nav class="todo-task-jumps" aria-label="看板列概览">
         <AButton
-          v-for="column in columns"
+          v-for="column in boardWindows"
           :key="column.id"
           type="text"
           @click="jumpTo('todo-board-' + boardBy + '-' + column.id)"
-          ><ToDooTaskValueLabel v-if="boardBy === 'status' || boardBy === 'priority'" :kind="boardBy" :value="column.id" /><template v-else><ToDooListIcon v-if="boardBy === 'list' && listById.has(column.id)" :list="listById.get(column.id)!" :size="16" />{{ column.name }}</template> {{ items.filter((i) => inColumn(i, column.id)).length }}</AButton
+          ><ToDooTaskValueLabel v-if="boardBy === 'status' || boardBy === 'priority'" :kind="boardBy" :value="column.id" /><template v-else><ToDooListIcon v-if="boardBy === 'list' && listById.has(column.id)" :list="listById.get(column.id)!" :size="16" />{{ column.name }}</template> {{ column.count }}</AButton
         >
       </nav>
       <div class="todo-board">
         <section
-          v-for="column in columns"
+          v-for="column in boardWindows"
           :key="column.id"
           class="todo-board-column"
           :id="'todo-board-' + boardBy + '-' + column.id"
@@ -1457,7 +1517,7 @@ function saveView() {
         >
           <div class="todo-board-column-heading">
             <h2><ToDooTaskValueLabel v-if="boardBy === 'status' || boardBy === 'priority'" :kind="boardBy" :value="column.id" /><ToDooListIcon v-else-if="boardBy === 'list' && listById.has(column.id)" :list="listById.get(column.id)!" :size="18" /><ToDooIcon v-else-if="boardBy === 'list'" name="inbox" :size="18" /><template v-if="boardBy !== 'status' && boardBy !== 'priority'">{{ column.name }}</template></h2>
-            <small>{{ items.filter((i) => inColumn(i, column.id)).length }}</small>
+            <small>{{ column.count }}</small>
             <ToDooTaskGroupMenu
               v-if="boardBy === 'section' && columnSection(column.id)"
               :model="model"
@@ -1465,109 +1525,118 @@ function saveView() {
               @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
             />
           </div>
-          <ToDooTaskMenu
-            v-for="card in boardTaskCards(items.filter((i) => inColumn(i, column.id)))"
-            :key="card.item.key"
-            :model="model"
-            :item="card.item"
-            context-menu
-            @open="emit('open', $event)"
-            @child="emit('create', $event)"
-            @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-          >
-            <article
-              class="todo-board-card"
-              :class="'todo-priority-' + card.item.task.priority"
-              :aria-label="'任务 ' + card.item.title"
-              draggable="true"
-              @dragstart="drag($event, card.item)"
+          <div v-for="block in column.blocks" :key="block.key" v-board-block="block.key"
+            class="todo-board-block" :style="block.show ? undefined : { height: block.height + 'px' }">
+            <ToDooTaskMenu
+              @focus-task="emit('focusTask', $event)"
+              v-for="card in block.show ? block.items : []"
+              :key="card.item.key"
+              :model="model"
+              :item="card.item"
+              context-menu
+              @open="emit('open', $event)"
+              @child="emit('create', $event)"
+              @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
             >
-              <ToDooTaskRow
-                :display-fields="displayFields"
-                :item="card.item"
-                :active="active(card.item)"
-                :hide-list="!!activeListId || boardBy === 'list'"
-                :today="today"
-                :time-zone="state.snapshot?.settings.timeZone"
-                :selecting="selecting"
-                :selected="state.selectedIds.includes(card.item.task.id)"
-                @open="emit('open', $event)"
-                @complete="complete"
-                @select="select"
-                @child="emit('create', $event)"
+              <article
+                class="todo-board-card"
+                :class="'todo-priority-' + card.item.task.priority"
+                :aria-label="'任务 ' + card.item.title"
+                draggable="true"
+                @dragstart="drag($event, card.item)"
               >
-                <template #actions
-                  ><ToDooTaskMenu
-                    :model="model"
-                    :item="card.item"
-                    @open="emit('open', $event)"
-                    @child="emit('create', $event)"
-                    @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                /></template>
-              </ToDooTaskRow>
-              <p v-if="card.item.task.description" class="todo-board-description">
-                {{ card.item.task.description.slice(0, 80) }}
-              </p>
-              <div v-if="card.children.length" class="todo-board-children">
-                <ToDooTaskMenu
-                  v-for="child in expandedBoardCards.includes(card.item.key)
-                    ? card.children
-                    : card.children.slice(0, 3)"
-                  :key="child.key"
-                  :model="model"
-                  :item="child"
-                  context-menu
+                <ToDooTaskRow :toggles="state.toggles"
+                  :display-fields="displayFields"
+                  :item="card.item"
+                  :active="active(card.item)"
+                  :hide-list="!!activeListId || boardBy === 'list'"
+                  :today="today"
+                  :time-zone="state.snapshot?.settings.timeZone"
+                  :selecting="selecting"
+                  :selected="state.selectedIds.includes(card.item.task.id)"
                   @open="emit('open', $event)"
+                  @complete="complete"
+                  @select="select"
                   @child="emit('create', $event)"
-                  @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                  ><div
-                    class="todo-board-subtask"
-                    @contextmenu.stop
-                    draggable="true"
-                    @dragstart.stop="drag($event, child)"
-                  >
-                    <ToDooTaskRow
-                      :display-fields="displayFields"
-                      :item="child"
-                      :active="active(child)"
-                      hide-list
-                      :today="today"
-                      :time-zone="state.snapshot?.settings.timeZone"
-                      :selecting="selecting"
-                      :selected="state.selectedIds.includes(child.task.id)"
-                      @open="emit('open', $event)"
-                      @complete="complete"
-                      @select="select"
-                      @child="emit('create', $event)"
-                    >
-                      <template #actions
-                        ><ToDooTaskMenu
-                          :model="model"
-                          :item="child"
-                          @open="emit('open', $event)"
-                          @child="emit('create', $event)"
-                          @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                      /></template>
-                    </ToDooTaskRow></div
-                ></ToDooTaskMenu>
-                <AButton
-                  v-if="card.children.length > 3"
-                  type="link"
-                  class="todo-link"
-                  @click="
-                    expandedBoardCards = expandedBoardCards.includes(card.item.key)
-                      ? expandedBoardCards.filter((key) => key !== card.item.key)
-                      : [...expandedBoardCards, card.item.key]
-                  "
-                  >{{
-                    expandedBoardCards.includes(card.item.key)
-                      ? '收起子任务'
-                      : '查看全部 ' + card.children.length + ' 个子任务'
-                  }}</AButton
                 >
-              </div>
-            </article>
-          </ToDooTaskMenu>
+                  <template #actions
+                    ><ToDooTaskMenu
+                      @focus-task="emit('focusTask', $event)"
+                      :model="model"
+                      :item="card.item"
+                      @open="emit('open', $event)"
+                      @child="emit('create', $event)"
+                      @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
+                  /></template>
+                </ToDooTaskRow>
+                <p v-if="card.item.task.description" class="todo-board-description">
+                  {{ card.item.task.description.slice(0, 80) }}
+                </p>
+                <div v-if="card.children.length" class="todo-board-children">
+                  <div v-for="part in childBlocks.get(JSON.stringify([column.id, card.item.key]))"
+                    :key="part.key" class="todo-child-block" v-child-block="part.key"
+                    :style="part.show ? undefined : { height: part.height + 'px' }">
+                    <ToDooTaskMenu
+                      @focus-task="emit('focusTask', $event)"
+                      v-for="child in part.show ? part.items : []"
+                      :key="child.key"
+                      :model="model"
+                      :item="child"
+                      context-menu
+                      @open="emit('open', $event)"
+                      @child="emit('create', $event)"
+                      @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
+                      ><div
+                        class="todo-board-subtask"
+                        @contextmenu.stop
+                        draggable="true"
+                        @dragstart.stop="drag($event, child)"
+                      >
+                        <ToDooTaskRow :toggles="state.toggles"
+                          :display-fields="displayFields"
+                          :item="child"
+                          :active="active(child)"
+                          hide-list
+                          :today="today"
+                          :time-zone="state.snapshot?.settings.timeZone"
+                          :selecting="selecting"
+                          :selected="state.selectedIds.includes(child.task.id)"
+                          @open="emit('open', $event)"
+                          @complete="complete"
+                          @select="select"
+                          @child="emit('create', $event)"
+                        >
+                          <template #actions
+                            ><ToDooTaskMenu
+                              @focus-task="emit('focusTask', $event)"
+                              :model="model"
+                              :item="child"
+                              @open="emit('open', $event)"
+                              @child="emit('create', $event)"
+                              @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
+                          /></template>
+                        </ToDooTaskRow></div
+                    ></ToDooTaskMenu>
+                  </div>
+                  <AButton
+                    v-if="card.children.length > 3"
+                    type="link"
+                    class="todo-link"
+                    @click="
+                      expandedBoardCards = expandedBoardCards.includes(card.item.key)
+                        ? expandedBoardCards.filter((key) => key !== card.item.key)
+                        : [...expandedBoardCards, card.item.key]
+                    "
+                    >{{
+                      expandedBoardCards.includes(card.item.key)
+                        ? '收起子任务'
+                        : '查看全部 ' + card.children.length + ' 个子任务'
+                    }}</AButton
+                  >
+                </div>
+              </article>
+            </ToDooTaskMenu>
+          </div>
           <AButton
             class="todo-link"
             html-type="button"
@@ -1581,16 +1650,16 @@ function saveView() {
     <template v-else-if="section === 'matrix'">
       <nav class="todo-task-jumps" aria-label="象限概览">
         <AButton
-          v-for="(zone, index) in quadrants"
+          v-for="(zone, index) in matrixWindows"
           :key="zone.tone"
           type="text"
           @click="jumpTo('todo-quadrant-' + zone.tone)"
-          >{{ zone.name }} {{ matrixItems.filter((i) => quadrant(i, index)).length }}</AButton
+          >{{ zone.name }} {{ zone.items.length }}</AButton
         >
       </nav>
       <div class="todo-quadrants">
         <section
-          v-for="(zone, index) in quadrants"
+          v-for="(zone, index) in matrixWindows"
           :key="index"
           class="todo-panel todo-quadrant"
           :id="'todo-quadrant-' + zone.tone"
@@ -1604,47 +1673,51 @@ function saveView() {
               <span class="todo-quadrant-action">{{ zone.action }}</span>
             </div>
             <span class="todo-badge">{{
-              matrixItems.filter((i) => quadrant(i, index)).length
+              zone.items.length
             }}</span>
           </div>
           <div class="todo-quadrant-items">
-            <div
-              v-for="item in matrixItems.filter((i) => quadrant(i, index))"
-              :key="item.key"
-              class="todo-quadrant-item"
-              draggable="true"
-              @dragstart="drag($event, item)"
-            >
-              <ToDooTaskRow
-                row-context-actions
-                :display-fields="displayFields"
-                :item="item"
-                :active="active(item)"
-                :today="today"
-                :time-zone="state.snapshot?.settings.timeZone"
-                :selecting="selecting"
-                :selected="state.selectedIds.includes(item.task.id)"
-                @open="emit('open', $event)"
-                @complete="complete"
-                @select="select"
-                @child="emit('create', $event)"
-                ><template #actions
-                  ><ToDooTaskMenu
-                    :model="model"
-                    :item="item"
-                    @open="emit('open', $event)"
-                    @child="emit('create', $event)"
-                    @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                    ><template #additional>
-                      <ASubMenu key="quadrant" title="归类象限" :disabled="state.busy || !!state.pendingMutation">
-                        <AMenuItem v-for="(target, targetIndex) in quadrants" :key="'quadrant-' + targetIndex" @click="setQuadrant(item, targetIndex)">{{ target.name }}{{ index === targetIndex ? ' ✓' : '' }}</AMenuItem>
-                        <AMenuItem v-if="item.task.urgentOverride !== null" key="automatic-quadrant" :aria-label="'恢复自动紧急判断 ' + item.title" @click="resetQuadrant(item)">恢复自动判断</AMenuItem>
-                      </ASubMenu>
-                    </template></ToDooTaskMenu></template
-              ></ToDooTaskRow>
+            <div v-for="block in zone.blocks" :key="block.key" v-matrix-block="block.key"
+              :style="block.show ? undefined : { height: block.height + 'px' }">
+              <div
+                v-for="item in block.show ? block.items : []"
+                :key="item.key"
+                class="todo-quadrant-item"
+                draggable="true"
+                @dragstart="drag($event, item)"
+              >
+                <ToDooTaskRow :toggles="state.toggles"
+                  row-context-actions
+                  :display-fields="displayFields"
+                  :item="item"
+                  :active="active(item)"
+                  :today="today"
+                  :time-zone="state.snapshot?.settings.timeZone"
+                  :selecting="selecting"
+                  :selected="state.selectedIds.includes(item.task.id)"
+                  @open="emit('open', $event)"
+                  @complete="complete"
+                  @select="select"
+                  @child="emit('create', $event)"
+                  ><template #actions
+                    ><ToDooTaskMenu
+                      @focus-task="emit('focusTask', $event)"
+                      :model="model"
+                      :item="item"
+                      @open="emit('open', $event)"
+                      @child="emit('create', $event)"
+                      @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
+                      ><template #additional>
+                        <ASubMenu key="quadrant" title="归类象限" :disabled="state.busy || !!state.pendingMutation">
+                          <AMenuItem v-for="(target, targetIndex) in quadrants" :key="'quadrant-' + targetIndex" @click="setQuadrant(item, targetIndex)">{{ target.name }}{{ index === targetIndex ? ' ✓' : '' }}</AMenuItem>
+                          <AMenuItem v-if="item.task.urgentOverride !== null" key="automatic-quadrant" :aria-label="'恢复自动紧急判断 ' + item.title" @click="resetQuadrant(item)">恢复自动判断</AMenuItem>
+                        </ASubMenu>
+                      </template></ToDooTaskMenu></template
+                ></ToDooTaskRow>
 
+              </div>
             </div>
-            <div v-if="!matrixItems.some((i) => quadrant(i, index))" class="todo-empty">
+            <div v-if="!zone.items.length" class="todo-empty">
               <p>{{ zone.empty }}</p>
             </div>
           </div>
@@ -2001,6 +2074,8 @@ function saveView() {
   overflow-wrap: anywhere;
 }
 .todo-overview-list > .todo-saved-row > small { flex: 0 0 auto; }
+.todo-board-block { display: flow-root; }
+.todo-child-block { display: grid; gap: 10px; }
 .todo-board-column-heading h2 { display: flex; align-items: center; gap: 8px; }
 .todo-board-card {
   --todo-board-row-gap: var(--todo-space-8);

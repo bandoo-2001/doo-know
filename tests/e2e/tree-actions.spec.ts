@@ -1,6 +1,6 @@
 import { test, expect } from '../support/browser-test';
 import type { Response } from '@playwright/test';
-import { readFile, writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, rm, mkdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expandFolderPath } from '../support/notebook-tree';
 import { showMainMenu, showSidebar } from '../support/settings-navigation';
@@ -22,6 +22,33 @@ test.beforeEach(async ({ page, context }) => {
   await page.goto('/');
 });
 
+test('folder sorting keeps directories first and offers modified time without an empty placeholder', async ({ page }) => {
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const folder = join(config.knowledgeRoot, '00-Inbox/folder-sort-fixture');
+  const older = join(folder, 'Alpha.txt');
+  const newer = join(folder, 'Zulu.txt');
+  await mkdir(join(folder, 'Child'), { recursive: true });
+  try {
+    await writeFile(older, 'older file');
+    await writeFile(newer, 'newer file');
+    await utimes(older, 1_700_000_000, 1_700_000_000);
+    await utimes(newer, 1_800_000_000, 1_800_000_000);
+    await page.goto('/?folder=00-Inbox%2Ffolder-sort-fixture');
+    const rows = page.locator('.folder-table .folder-entry-open');
+    await expect(rows).toHaveText(['Child', 'Alpha.txt', 'Zulu.txt']);
+    const sort = page.getByRole('combobox', { name: '文件夹排序', exact: true });
+    await sort.selectOption('modified-desc');
+    await expect(rows).toHaveText(['Child', 'Zulu.txt', 'Alpha.txt']);
+    await sort.selectOption('modified-asc');
+    await expect(rows).toHaveText(['Child', 'Alpha.txt', 'Zulu.txt']);
+    await sort.selectOption('name-desc');
+    await expect(rows).toHaveText(['Child', 'Zulu.txt', 'Alpha.txt']);
+    await expect(page.locator('.folder-empty')).toHaveCount(0);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
 test('downloads a complete folder from its directory menu', async ({ page }) => {
   const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
   const root = join(config.knowledgeRoot, '00-Inbox');
@@ -34,6 +61,8 @@ test('downloads a complete folder from its directory menu', async ({ page }) => 
   await writeFile(external, 'outside bytes');
   try {
     await page.goto('/?folder=00-Inbox%2Ffolder-export-fixture');
+    await expect(page.getByRole('heading', { name: 'folder-export-fixture', exact: true })).toBeVisible();
+    await showSidebar(page);
     const sidebar = page.locator('#notebook-navigation');
     await sidebar.getByRole('button', { name: 'folder-export-fixture 的更多操作', exact: true }).click();
     const pending = page.waitForEvent('download');
@@ -67,6 +96,8 @@ test('renames a folder from the tree and rewrites a reference to a nested file',
   await writeFile(referrer, '# Folder referrer\n\n[Attachment](folder-move-fixture/nested/attachment.txt)\n');
   try {
     await page.goto('/?folder=00-Inbox%2Ffolder-move-fixture');
+    await expect(page.getByRole('heading', { name: 'folder-move-fixture', exact: true })).toBeVisible();
+    await showSidebar(page);
     const sidebar = page.locator('#notebook-navigation');
     await sidebar.getByRole('button', { name: 'folder-move-fixture 的更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
@@ -94,6 +125,8 @@ test('chooses a full archive from the tree and shows saved references before mov
   await writeFile(source, '# 引用示例\n\n[表格](引用文件.xlsx)\n');
   try {
     await page.goto('/?folder=00-Inbox');
+    await expect(page.getByRole('heading', { name: '00-Inbox', exact: true })).toBeVisible();
+    await showSidebar(page);
     await expandFolderPath(page, '00-Inbox');
     await page.getByRole('button', { name: '引用示例.md 的更多操作', exact: true }).first().click();
     const menu = page.getByRole('menu', { name: '引用示例.md 的操作' });
@@ -120,6 +153,9 @@ test('chooses a full archive from the tree and shows saved references before mov
 test('opens the selected path, remembers expanded folders and pages through ordinary filenames', async ({ page }) => {
   const folder = '30-Knowledge/个人知识管理/方法';
   await page.goto('/?folder=' + encodeURIComponent(folder));
+  const heading = page.getByRole('heading', { name: '方法', exact: true });
+  await expect(heading).toBeVisible();
+  await showSidebar(page);
   const sidebar = page.locator('#notebook-navigation');
   const top = sidebar.getByRole('button', { name: '收起 30-Knowledge', exact: true });
   const middle = sidebar.getByRole('button', { name: '收起 个人知识管理', exact: true });
@@ -130,6 +166,8 @@ test('opens the selected path, remembers expanded folders and pages through ordi
   await expect(middle).toBeVisible();
   await sidebar.getByRole('button', { name: '展开 方法', exact: true }).click();
   await page.reload();
+  await expect(heading).toBeVisible();
+  await showSidebar(page);
   await expect(sidebar.getByRole('button', { name: '入门指南.md', exact: true })).toBeVisible();
 
   const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
@@ -278,7 +316,7 @@ test('note menus preserve drafts and rename or delete the target only after conf
   await more.click();
   await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
   await page.getByRole('button', { name: '放弃修改', exact: true }).click();
-  await expect(page.getByText('移动或重命名笔记', { exact: true })).toBeVisible();
+  await expect(page.getByText('重命名或移动笔记', { exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: '文件名', exact: true }).fill('menu-renamed.md');
   const moveResponse = page.waitForResponse((response) =>
     isFinalMove(response, `/api/notes/${target.id}/move`),
@@ -323,12 +361,21 @@ test('menu works with keyboard and fits a small touch viewport', async ({ page }
   const menu = page.getByRole('menu', { name: '00-Inbox 的操作' });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  const newNote = menu.getByRole('menuitem', { name: '新建笔记', exact: true });
+  const newFolder = menu.getByRole('menuitem', { name: '新建子文件夹', exact: true });
   await page.keyboard.press('ArrowDown');
-  await expect(menu.getByRole('menuitem').nth(1)).toBeFocused();
+  await expect(newNote).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(newFolder).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(newNote).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(menu.getByRole('menuitem', { name: '移入回收站', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(more).toBeFocused();
   await page.setViewportSize({ width: 390, height: 480 });
+  await showSidebar(page);
   await more.click();
   await expect(menu).toBeVisible();
   const box = (await menu.boundingBox())!;
@@ -337,7 +384,7 @@ test('menu works with keyboard and fits a small touch viewport', async ({ page }
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   expect(box.y + box.height).toBeLessThanOrEqual(480);
   await page.screenshot({ path: info.outputPath('tree-menu.png'), animations: 'disabled' });
-  await page.locator('.brand strong').click();
+  await page.getByRole('button', {name:'返回知识库首页',exact:true}).click({position:{x:8,y:8}});
   await expect(menu).toBeHidden();
 });
 
@@ -383,7 +430,7 @@ for (const action of ['delete', 'move', 'open'] as const) {
     await page.getByRole('menuitem', { name: label, exact: true }).click();
     if (action !== 'open')
       await expect(
-        page.getByText(action === 'delete' ? '移入回收站？' : '移动或重命名笔记', { exact: true }),
+        page.getByText(action === 'delete' ? '移入回收站？' : '重命名或移动笔记', { exact: true }),
       ).toBeVisible();
     const loaded = page.waitForResponse((response) =>
       response.url().endsWith(`/api/notes/${notes[1].id}/assets`),
@@ -409,7 +456,7 @@ for (const action of ['delete', 'move', 'open'] as const) {
       const response = await moved;
       expect(response.url()).toBe(new URL(`/api/notes/${notes[0].id}/move`, page.url()).href);
       expect(response.ok()).toBe(true);
-      await expect(page.getByText('移动或重命名笔记', { exact: true })).toBeHidden();
+      await expect(page.getByText('重命名或移动笔记', { exact: true })).toBeHidden();
     } else {
       await expect(page).toHaveURL(new RegExp('note=' + notes[0].id));
       await expect(page.locator('.cm-content')).toContainText('race-open-a.md');
@@ -512,7 +559,7 @@ test('a committed move keeps waiting for its delayed receipt beyond the default 
   await expandFolderPath(page, '00-Inbox');
   await page.getByRole('button', { name: `${originalName} 的更多操作`, exact: true }).click();
   await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
-  const dialog = page.locator('.dialog-card').filter({ hasText: '移动或重命名笔记' });
+  const dialog = page.locator('.dialog-card').filter({ hasText: '重命名或移动笔记' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('textbox', { name: '文件名', exact: true }).fill(movedName);
   const confirm = dialog.getByRole('button', { name: '确认移动', exact: true });

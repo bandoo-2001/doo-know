@@ -100,7 +100,7 @@ function goalRemaining(id: string) {
 }
 const ATabPane = ATabs.TabPane,
   AMenuItem = AMenu.Item;
-const reminderController = createToDooReminderController(props.model.request);
+const reminderController = createToDooReminderController(props.model.request, { history: true });
 const actingReminder = computed(() => reminderController.state.busy);
 onUnmounted(() => {
   ++sourceRequest;

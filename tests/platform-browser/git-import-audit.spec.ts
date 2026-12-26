@@ -57,7 +57,7 @@ test('Git import refuses empty and unsafe remote inputs without starting an exte
   await expect(clone).toBeDisabled();
   await page.getByLabel('仓库克隆地址', { exact: true }).fill('file:///etc/passwd');
   await testConnection.click();
-  await expect(page.getByRole('alert')).toContainText('请填写 GitHub 或 Gitee');
+  await expect(page.getByRole('alert')).toContainText('请输入 GitHub 或 Gitee 的 HTTPS 或 SSH 克隆地址');
   await page
     .getByLabel('仓库克隆地址', { exact: true })
     .fill('https://github.com/fixture/onboarding.git');

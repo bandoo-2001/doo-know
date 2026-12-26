@@ -38,7 +38,7 @@ test('date and time panels fit narrow dialogs and preserve native selection and 
   await page.goto('/?view=apps&app=to-doo&appSection=tasks');
   await expect(page.locator('.to-doo-workspace')).toBeVisible();
   await page.evaluate(async () => {
-    const runtimePath = '/plugin-runtime.ts',
+    const runtimePath = '/e2e-vue.ts',
       dialogPath = '/components/to-doo/ToDooCaptureDialog.vue',
       formPath = '/components/to-doo/ToDooFormLayout.vue',
       datePath = '/components/to-doo/ToDooDateField.vue';

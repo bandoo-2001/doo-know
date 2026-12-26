@@ -1,14 +1,18 @@
 <script setup lang="ts">
+import { nextTick, ref, useId, watch } from 'vue';
+import { NPopover } from 'naive-ui';
 import type { MarkdownAction, MarkdownToolbarState } from '../markdown-format';
 import HeadingPicker from './HeadingPicker.vue';
 import Icon from './Icon.vue';
 import TablePicker from './TablePicker.vue';
 import TextColorPicker from './TextColorPicker.vue';
+
 const props = defineProps<{
   state: MarkdownToolbarState;
   disabled: boolean;
   label?: string;
   uploading?: boolean;
+  allowPrivateResources?: boolean;
 }>();
 const emit = defineEmits<{
   format: [action: MarkdownAction];
@@ -17,28 +21,52 @@ const emit = defineEmits<{
   whiteboard: [];
   search: [];
   'insert-menu': [];
-  properties: [];
   'paste-markdown': [];
-  backlinks: [];
-  'export-html': [];
-  print: [];
 }>();
+
+const open = ref(false);
+const moreButton = ref<HTMLButtonElement>();
+const morePanel = ref<HTMLElement>();
+const moreId = useId();
+watch(open, async (shown) => {
+  if (!shown) return;
+  await nextTick();
+  morePanel.value
+    ?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+    ?.focus({ preventScroll: true });
+});
+watch(
+  () => props.disabled,
+  (disabled) => {
+    if (disabled) open.value = false;
+  },
+);
+
 function actionDisabled(action: MarkdownAction) {
   return props.disabled || !!props.state.disabledActions?.includes(action);
 }
 function format(action: MarkdownAction) {
   if (!actionDisabled(action)) emit('format', action);
 }
+function closeMore(restoreFocus = false) {
+  open.value = false;
+  if (restoreFocus) moreButton.value?.focus({ preventScroll: true });
+}
+function moreFormat(action: MarkdownAction) {
+  closeMore();
+  format(action);
+}
+function moreInsert(event: 'whiteboard' | 'paste-markdown') {
+  closeMore(true);
+  if (event === 'whiteboard') emit('whiteboard');
+  else emit('paste-markdown');
+}
+
 const alignments = [
   { action: 'alignLeft', label: '左对齐', icon: 'align-left', value: 'left' },
   { action: 'alignCenter', label: '居中对齐', icon: 'align-center', value: 'center' },
   { action: 'alignRight', label: '右对齐', icon: 'align-right', value: 'right' },
 ] as const;
-function color(value: string | null) {
-  if (props.state.styleDisabled || actionDisabled('colorDefault')) return;
-  format(value ? `color:${value as `#${string}`}` : 'colorDefault');
-}
-
 const blocks = [
   { action: 'quote', label: '引用', icon: 'quote', state: 'quote' },
   { action: 'bulletList', label: '无序列表', icon: 'list', state: 'bullet' },
@@ -50,9 +78,13 @@ const blocks = [
 const inserts = [
   { action: 'link', label: '插入链接', icon: 'link' },
   { action: 'codeBlock', label: '代码块', icon: 'code' },
-  { action: 'table', label: '插入表格', icon: 'table' },
   { action: 'rule', label: '分隔线', icon: 'rule' },
 ] as const;
+
+function color(value: string | null) {
+  if (props.state.styleDisabled || actionDisabled('colorDefault')) return;
+  format(value ? `color:${value as `#${string}`}` : 'colorDefault');
+}
 function heading(level: number) {
   if (!props.state.headingDisabled)
     format(level ? (`heading${level}` as MarkdownAction) : 'paragraph');
@@ -61,17 +93,13 @@ function insertTable(rows: number, columns: number) {
   if (!actionDisabled('table')) emit('insert-table', rows, columns);
 }
 function keydown(event: KeyboardEvent) {
-  if (
-    ['SELECT', 'INPUT'].includes((event.target as HTMLElement).tagName) ||
-    !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)
-  )
-    return;
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const controls = Array.from(
-    (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
-      'button:not(:disabled), select:not(:disabled), input:not(:disabled)',
+    (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(
+      'button:not(:disabled)',
     ),
   );
-  const index = controls.indexOf(event.target as HTMLElement);
+  const index = controls.indexOf(event.target as HTMLButtonElement);
   if (index < 0) return;
   event.preventDefault();
   const next =
@@ -86,228 +114,209 @@ function preserveSelection(event: MouseEvent) {
   if ((event.target as HTMLElement).closest('button')) event.preventDefault();
 }
 </script>
+
 <template>
   <div
-    class="format-toolbar"
+    class="format-toolbar editor-primary-toolbar"
     role="toolbar"
     :aria-label="label || 'Markdown 格式'"
     @keydown="keydown"
     @mousedown="preserveSelection"
   >
-    <div class="format-group">
-      <HeadingPicker
-        :value="state.heading"
-        :disabled="disabled || !!state.headingDisabled"
-        @select="heading"
-      />
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group">
-      <button
-        type="button"
-        aria-label="加粗"
-        title="加粗 · Ctrl/Cmd+B"
-        :aria-pressed="state.bold"
-        :disabled="actionDisabled('bold') || state.code"
-        @click="format('bold')"
-      >
-        <b>B</b>
-      </button>
-      <button
-        type="button"
-        aria-label="斜体"
-        title="斜体 · Ctrl/Cmd+I"
-        :aria-pressed="state.italic"
-        :disabled="actionDisabled('italic') || state.code"
-        @click="format('italic')"
-      >
-        <i>I</i>
-      </button>
-      <button
-        type="button"
-        aria-label="删除线"
-        title="删除线"
-        :aria-pressed="state.strike"
-        :disabled="actionDisabled('strike') || state.code"
-        @click="format('strike')"
-      >
-        <s>S</s>
-      </button>
-      <button
-        type="button"
-        aria-label="行内代码"
-        title="行内代码"
-        :aria-pressed="state.code"
-        :disabled="actionDisabled('inlineCode')"
-        @click="format('inlineCode')"
-      >
-        <Icon name="inline-code" :size="18" />
-      </button>
-      <button
-        type="button"
-        aria-label="清除格式"
-        title="清除选中文字样式"
-        :disabled="actionDisabled('clearFormatting') || state.styleDisabled"
-        @click="format('clearFormatting')"
-      >
-        T×
-      </button>
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group text-color-controls">
-      <TextColorPicker
-        :value="state.color"
-        :disabled="actionDisabled('colorDefault') || state.styleDisabled"
-        @select="color"
-      />
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group">
-      <button
-        v-for="item in alignments"
-        :key="item.action"
-        type="button"
-        :aria-label="item.label"
-        :title="item.label"
-        :aria-pressed="state.alignment === item.value"
-        :disabled="actionDisabled(item.action) || state.styleDisabled"
-        @click="format(item.action)"
-      >
-        <Icon :name="item.icon" :size="18" />
-      </button>
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group">
-      <button
-        v-for="item in blocks"
-        :key="item.action"
-        type="button"
-        :aria-label="item.label"
-        :title="item.label"
-        :aria-pressed="'state' in item ? props.state[item.state] : undefined"
-        :disabled="actionDisabled(item.action)"
-        @click="format(item.action)"
-      >
-        <Icon :name="item.icon" :size="18" />
-      </button>
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group">
-      <template v-for="item in inserts" :key="item.action">
-        <TablePicker
-          v-if="item.action === 'table'"
-          :disabled="actionDisabled('table')"
-          @select="insertTable"
-        />
+    <HeadingPicker
+      :value="state.heading"
+      :disabled="disabled || !!state.headingDisabled"
+      @select="heading"
+    />
+    <button
+      type="button"
+      aria-label="加粗"
+      title="加粗 · Ctrl/Cmd+B"
+      :aria-pressed="state.bold"
+      :disabled="actionDisabled('bold') || state.code"
+      @click="format('bold')"
+    >
+      <b>B</b>
+    </button>
+    <TextColorPicker
+      :value="state.color"
+      :disabled="actionDisabled('colorDefault') || state.styleDisabled"
+      @select="color"
+    />
+    <TablePicker :disabled="actionDisabled('table')" @select="insertTable" />
+    <button
+      type="button"
+      aria-label="快捷插入"
+      title="快捷插入"
+      :disabled="disabled"
+      @click="emit('insert-menu')"
+    >
+      <Icon name="plus" :size="18" />
+    </button>
+    <button
+      v-if="allowPrivateResources"
+      type="button"
+      aria-label="上传附件"
+      :title="uploading ? '正在上传附件，请稍候' : '上传附件'"
+      :aria-busy="uploading || undefined"
+      :disabled="disabled || uploading"
+      @click="emit('upload')"
+    >
+      <Icon :name="uploading ? 'clock' : 'image'" :size="18" />
+    </button>
+    <button
+      type="button"
+      aria-label="查找替换"
+      title="查找替换 · Ctrl/Cmd+F"
+      @click="emit('search')"
+    >
+      <Icon name="search" :size="18" />
+    </button>
+    <NPopover v-model:show="open" trigger="click" placement="bottom-end" :show-arrow="false">
+      <template #trigger>
         <button
-          v-else
+          ref="moreButton"
           type="button"
-          :aria-label="item.label"
-          :title="item.label"
-          :disabled="actionDisabled(item.action) || (item.action === 'link' && state.code)"
-          @click="format(item.action)"
+          aria-label="更多编辑工具"
+          title="更多编辑工具"
+          aria-haspopup="dialog"
+          :aria-controls="open ? moreId : undefined"
+          :aria-expanded="open"
+          :disabled="disabled"
+          @keydown.esc.stop="closeMore(true)"
         >
-          <Icon :name="item.icon" :size="18" />
+          <Icon name="more" :size="18" />
         </button>
       </template>
-      <button
-        type="button"
-        aria-label="上传附件"
-        :title="uploading ? '正在上传附件，请稍候' : '插入图片或 PDF'"
-        :aria-busy="uploading || undefined"
-        :disabled="disabled || uploading"
-        @click="emit('upload')"
+      <div
+        :id="moreId"
+        ref="morePanel"
+        class="editor-more-tools"
+        role="dialog"
+        aria-label="更多编辑工具"
+        @keydown="keydown"
+        @keydown.esc.stop.prevent="closeMore(true)"
+        @mousedown="preserveSelection"
       >
-        <Icon :name="uploading ? 'clock' : 'image'" :size="18" />
-      </button>
-      <span v-if="uploading" class="toolbar-upload-status" role="status">正在上传附件</span>
-    </div>
-    <div class="format-group">
-      <button
-        type="button"
-        aria-label="插入白板"
-        title="插入白板"
-        :disabled="disabled"
-        @click="emit('whiteboard')"
-      >
-        <Icon name="whiteboard" :size="17" />
-      </button>
-    </div>
-    <span class="format-divider" aria-hidden="true"></span>
-    <div class="format-group">
-      <button
-        type="button"
-        aria-label="查找替换"
-        title="查找替换 · Ctrl/Cmd+F"
-        @click="emit('search')"
-      >
-        <Icon name="search" :size="18" />
-      </button>
-      <button
-        type="button"
-        aria-label="快捷插入"
-        title="快捷插入"
-        :disabled="disabled"
-        @click="emit('insert-menu')"
-      >
-        ＋
-      </button>
-      <button
-        type="button"
-        aria-label="笔记属性"
-        title="笔记属性"
-        :disabled="disabled"
-        @click="emit('properties')"
-      >
-        <Icon name="settings" :size="18" />
-      </button>
-      <button type="button" aria-label="按 Markdown 粘贴" title="按 Markdown 粘贴" :disabled="disabled" @click="emit('paste-markdown')">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 12h8M8 16h5" /></svg>
-      </button>
-      <button type="button" aria-label="反向引用" title="查看提及此笔记的链接" @click="emit('backlinks')">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5-5 5 5 5M3 10h10a7 7 0 0 1 7 7v2M12 5h8" /></svg>
-      </button>
-      <button type="button" aria-label="导出 HTML" title="导出 HTML" @click="emit('export-html')">
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M12 3v13m-5-5 5 5 5-5M4 15v6h16v-6" />
-        </svg>
-      </button>
-      <button type="button" aria-label="打印笔记" title="打印笔记" @click="emit('print')">
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6ZM17 11h1" />
-        </svg>
-      </button>
-    </div>
+        <div class="editor-more-group" role="group" aria-label="文字格式">
+          <button
+            type="button"
+            :aria-pressed="state.italic"
+            :disabled="actionDisabled('italic') || state.code"
+            @click="moreFormat('italic')"
+          >
+            <i aria-hidden="true">I</i>斜体
+          </button>
+          <button
+            type="button"
+            :aria-pressed="state.strike"
+            :disabled="actionDisabled('strike') || state.code"
+            @click="moreFormat('strike')"
+          >
+            <s aria-hidden="true">S</s>删除线
+          </button>
+          <button
+            type="button"
+            :aria-pressed="state.code"
+            :disabled="actionDisabled('inlineCode')"
+            @click="moreFormat('inlineCode')"
+          >
+            <Icon name="inline-code" :size="16" />行内代码
+          </button>
+          <button
+            type="button"
+            :disabled="actionDisabled('clearFormatting') || state.styleDisabled"
+            @click="moreFormat('clearFormatting')"
+          >
+            <span aria-hidden="true">T×</span>清除格式
+          </button>
+        </div>
+        <div class="editor-more-group" role="group" aria-label="段落与列表">
+          <button
+            v-for="item in alignments"
+            :key="item.action"
+            type="button"
+            :aria-pressed="state.alignment === item.value"
+            :disabled="actionDisabled(item.action) || state.styleDisabled"
+            @click="moreFormat(item.action)"
+          >
+            <Icon :name="item.icon" :size="16" />{{ item.label }}
+          </button>
+          <button
+            v-for="item in blocks"
+            :key="item.action"
+            type="button"
+            :aria-pressed="'state' in item ? state[item.state] : undefined"
+            :disabled="actionDisabled(item.action)"
+            @click="moreFormat(item.action)"
+          >
+            <Icon :name="item.icon" :size="16" />{{ item.label }}
+          </button>
+        </div>
+        <div class="editor-more-group" role="group" aria-label="插入内容">
+          <button
+            v-for="item in inserts"
+            :key="item.action"
+            type="button"
+            :disabled="actionDisabled(item.action) || (item.action === 'link' && state.code)"
+            @click="moreFormat(item.action)"
+          >
+            <Icon :name="item.icon" :size="16" />{{ item.label }}
+          </button>
+          <button v-if="allowPrivateResources" type="button" :disabled="disabled" @click="moreInsert('whiteboard')">
+            <Icon name="whiteboard" :size="16" />插入白板
+          </button>
+          <button type="button" :disabled="disabled" @click="moreInsert('paste-markdown')">
+            <Icon name="file" :size="16" />按 Markdown 粘贴
+          </button>
+        </div>
+      </div>
+    </NPopover>
   </div>
 </template>
+
 <style scoped>
-.toolbar-upload-status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.editor-more-tools {
+  width: min(292px, calc(100vw - 48px));
+  max-height: min(420px, 56dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+}
+.editor-more-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+.editor-more-group + .editor-more-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.editor-more-group button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font-size: 13px;
+}
+.editor-more-group button > :first-child {
+  flex: 0 0 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.editor-more-group button[aria-pressed='true'],
+.editor-more-group button:not(:disabled):hover {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.editor-more-group button:disabled {
+  opacity: 0.55;
 }
 </style>

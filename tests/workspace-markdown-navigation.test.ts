@@ -1,3 +1,4 @@
+import * as taskChecks from '../apps/web/task-checks';
 import { readFileSync } from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
@@ -30,6 +31,8 @@ import * as blogDiagrams from '../apps/web/blog-diagrams';
 import * as toDooCapture from '../apps/web/to-doo-capture';
 import * as appShortcuts from '../apps/web/app-shortcuts';
 import * as workspaceMainMenu from '../apps/web/workspace-main-menu';
+import * as toDooReminders from '../apps/web/to-doo-reminders';
+import * as toDooContracts from '../shared/to-doo-contracts';
 import * as workspaceLayout from '../apps/web/workspace-layout';
 import { markdownStyles } from '../shared/markdown-styles';
 import { markdownTasks } from '../shared/markdown-tasks';
@@ -94,6 +97,10 @@ async function mount(waitForNote = true) {
   const output: { exports: any } = { exports: {} };
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
+      if (id === '../studio/sync') return { stopSync() {} };
+      if (id === '../task-checks') return taskChecks;
+      if (id === '../offline-notes') return {confirmOfflineLogout:()=>true};
+      if (id === '../incoming-clip') return { takeClip: () => undefined };
       if (id === 'vue') return Vue;
       if (id === '../diagrams/primary-creation') return primaryCreation;
       if (id === '../diagrams/history-restore') return historyRestore;
@@ -139,6 +146,8 @@ async function mount(waitForNote = true) {
       if (id === '../navigation') return navigation;
       if (id === '../app-shortcuts') return appShortcuts;
       if (id === '../workspace-main-menu') return workspaceMainMenu;
+      if (id === '../to-doo-reminders') return toDooReminders;
+      if (id === '../../../shared/to-doo-contracts') return toDooContracts;
       if (id === '../workspace-layout') return workspaceLayout;
       if (id === '../markdown-links') return markdownLinks;
       if (id === '../image-requests') return imageRequests;

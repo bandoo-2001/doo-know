@@ -55,7 +55,7 @@ for (const action of ['check', 'save']) {
       '# Submitted before disconnect',
     );
     await expect(editor).toContainText('# Later unsaved typing');
-    await expect(page.locator('.save-state')).toContainText('未保存');
+    await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
     await page.locator('.toolbar').getByRole('button', { name: '保存', exact: true }).click();
     await expect(page.locator('.save-state')).toContainText('已保存');
     expect((await (await page.request.get(`/api/notes/${note.id}`)).json()).content).toBe(
@@ -94,5 +94,5 @@ test('ordinary note confirms a committed save whose response was lost without re
     '# Committed but response lost',
   );
   await expect(editor).toContainText('# Later unsaved typing');
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
 });

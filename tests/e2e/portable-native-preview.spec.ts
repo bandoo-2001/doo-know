@@ -1,3 +1,4 @@
+import {createBrowserBoard} from '../support/browser-primary-board';
 import { test, expect } from '../support/browser-test';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, mkdtemp, rm } from 'node:fs/promises';
@@ -75,12 +76,7 @@ test('owner resumes a persisted native portable preview, reads it offline withou
       },
     ],
   });
-  const renderBoard = await post('/api/notes', {
-    folderPath: '00-Inbox',
-    fileName: name + '-render.excalidraw',
-    content: source,
-    requestId: randomUUID(),
-  });
+  const renderBoard = await createBrowserBoard(page,'00-Inbox/'+name+'-render.md',source);
   const pngBase64 = (await exportOwnerWhiteboardPng(page, renderBoard.id)).toString('base64');
   const removed = await page.request.delete('/api/notes/' + renderBoard.id, {
     headers,

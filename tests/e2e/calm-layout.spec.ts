@@ -40,13 +40,13 @@ test('opens in focused editing and keeps a long document path and actions usable
     expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   }
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
-  for (const name of ['历史版本', '插入图片或 PDF', '删除笔记']) {
+  for (const name of ['历史版本', '插入图片或 PDF', '移入回收站']) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
   const content = '# 本地草稿\n\n只有显式保存才写入原文。';
   await page.locator('.cm-content').fill(content);
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toBe(original);
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.locator('.save-state')).toContainText('已保存');

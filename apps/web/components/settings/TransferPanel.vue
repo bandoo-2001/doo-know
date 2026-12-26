@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Icon from '../Icon.vue';
-import { computed, defineComponent, h, ref, watch } from 'vue';
+import { computed, defineComponent, h, nextTick, ref, watch } from 'vue';
 import {
   Alert as AAlert,
   Button as AButton,
@@ -153,6 +153,13 @@ const importOpen = ref(false),
   foldersLoading = ref(false),
   foldersError = ref('');
 const tasks = ref<InstanceType<typeof TransferTasks>>();
+const pickDestination = ref(false);
+const destinationTrigger = ref<InstanceType<typeof AButton>>();
+function chooseFolder(value: string) {
+  folder.value = value;
+  pickDestination.value = false;
+  void nextTick(() => (destinationTrigger.value?.$el as HTMLElement | undefined)?.focus());
+}
 const importDirty = computed(
   () => entries.value.length > 0 || folder.value !== props.folderPath || collision.value !== 'skip',
 );
@@ -203,6 +210,7 @@ function clearSelection() {
 }
 function resetImport() {
   clearSelection();
+  pickDestination.value = false;
   folder.value = props.folderPath;
   collision.value = 'skip';
   importNotice.value = '';
@@ -547,13 +555,22 @@ const ImportContainer = defineComponent({
                 />
               </div>
               <div class="settings-field">
-                <label>选择已有目录（可选）</label>
+                <div class="import-destination-heading">
+                  <label :for="pickDestination ? 'import-destination-picker' : 'import-destination'">导入到知识库目录</label>
+                  <AButton ref="destinationTrigger" type="link" size="small" :disabled="busy"
+                    :aria-expanded="pickDestination" aria-controls="import-destination-options"
+                    @click="pickDestination = !pickDestination"
+                  >{{ pickDestination ? '手动输入路径' : '选择已有目录' }}</AButton>
+                </div>
+                <div v-if="pickDestination" id="import-destination-options">
                 <DirectoryTreeSelect
-                  v-model:value="folder"
+                  id="import-destination-picker"
+                  :value="folder"
                   :folders="availableFolders"
-                  label="选择已有目录（可选）"
+                  label="导入到知识库目录"
                   root-label="保留完整分类路径"
                   :disabled="busy || foldersLoading"
+                  @update:value="chooseFolder"
                 />
                 <span v-if="foldersLoading" class="settings-muted">正在读取目录…</span>
                 <AAlert v-if="foldersError" type="error" :message="foldersError" show-icon>
@@ -563,10 +580,9 @@ const ImportContainer = defineComponent({
                     >
                   </template>
                 </AAlert>
-              </div>
-              <div class="settings-field">
-                <label for="import-destination">导入到知识库目录</label>
+                </div>
                 <AInput
+                  v-else
                   id="import-destination"
                   v-model:value="folder"
                   placeholder="例如 00-Inbox；留空保留完整分类路径"
@@ -845,6 +861,13 @@ const ImportContainer = defineComponent({
 }
 .transfer-form {
   max-width: none;
+}
+.import-destination-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .transfer-selection ul {
   max-height: 180px;

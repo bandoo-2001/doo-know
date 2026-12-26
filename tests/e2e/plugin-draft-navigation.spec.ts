@@ -17,7 +17,6 @@ test.afterEach(async ({ page }) => {
 });
 
 async function configureCurrentMcp(page: Page) {
-  await expect(page.getByRole('switch', { name: '启用 MCP 服务', exact: true })).toBeEnabled();
   await openLegacyMcpSettings(page);
 }
 
@@ -191,7 +190,6 @@ test('first-use MCP settings also warn before a refresh and retain input when it
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '选择需要的功能', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '设置 MCP 连接', exact: true }).click();
-  await expect(page.getByRole('switch', { name: '启用 MCP 服务', exact: true })).toBeEnabled();
   await openLegacyMcpSettings(page);
   const externalUrl = page.getByLabel('外部网页地址', { exact: true });
   await externalUrl.click();

@@ -157,6 +157,14 @@ async function discardRecovery() {
   }
 }
 const previewOpen = ref(false);
+const chapterDisclosure = ref<HTMLDetailsElement>();
+function selectChapter(line: number) {
+  if (chapterDisclosure.value) {
+    chapterDisclosure.value.open = false;
+    chapterDisclosure.value.querySelector('summary')?.focus();
+  }
+  void navigate(() => load({ range: { startLine: line } }));
+}
 const previewAllowed = computed(() => new TextEncoder().encode(draft.value).length <= 128 * 1024);
 const previewHtml = computed(() => {
   if (!previewOpen.value || !previewAllowed.value) return '';
@@ -486,8 +494,7 @@ defineExpose({ save, discard, reload, flushLocalDraft });
 </script>
 <template>
   <section class="large-workspace">
-    <NAlert type="info">大文件模式</NAlert>
-    <p>仅编辑已加载片段。正文上限 20 MiB，每次加载最多 128 KiB。</p>
+    <p class="large-mode-info" title="正文上限 20 MiB，每次加载最多 128 KiB"><strong>大文件模式</strong><span>按片段编辑和保存</span></p>
     <DraftRecovery
       v-if="recovery"
       :draft="recovery"
@@ -505,15 +512,31 @@ defineExpose({ save, discard, reload, flushLocalDraft });
     <p v-if="notice" role="status">{{ notice }}</p>
     <OperationStatus :operation="operation" @cancel="cancel" @check="check" />
     <p v-if="note.editorMode === 'metadata'">文件超过 20 MiB，当前仅显示元数据。</p>
-    <template v-else
-      ><NoteOutline
-        :outline="outline"
-        @select="(line) => navigate(() => load({ range: { startLine: line } }))"
-        @next="loadOutline" />
+    <template v-else>
+      <details v-if="outline?.items.length" ref="chapterDisclosure" class="large-chapters">
+        <summary>章节目录</summary>
+        <NoteOutline :outline="outline" @select="selectChapter" @next="loadOutline" />
+      </details>
       <p v-if="page" class="large-range">
         第 {{ page.startLine }}–{{ page.endLine }} 行 · {{ page.startByte }}–{{ page.endByte }} 字节
         · {{ dirty ? '未保存' : '已保存' }}
       </p>
+      <div class="large-actions">
+        <NButton
+          type="primary"
+          :loading="busy"
+          :disabled="!page || !!recovery || !!props.serviceUnavailable"
+          @click="save"
+          >保存片段</NButton
+        ><NButton :disabled="!page || !previewAllowed" @click="previewOpen = !previewOpen">{{
+          previewOpen ? '关闭片段预览' : '预览当前片段'
+        }}</NButton><NButton
+          :disabled="!page?.hasMore || busy || !!recovery"
+          @click="navigate(() => load({ cursor: page!.nextCursor }))"
+          >下一片段</NButton
+        >
+      </div>
+      <div v-if="previewOpen" class="markdown large-preview" v-html="previewHtml"></div>
       <div v-if="page" class="large-editor">
         <MarkdownEditor
           :model-value="editorContent"
@@ -526,20 +549,7 @@ defineExpose({ save, discard, reload, flushLocalDraft });
         />
       </div>
       <div class="large-actions">
-        <NButton :disabled="!page || !previewAllowed" @click="previewOpen = !previewOpen">{{
-          previewOpen ? '关闭片段预览' : '预览当前片段'
-        }}</NButton>
         <NButton
-          type="primary"
-          :loading="busy"
-          :disabled="!page || !!recovery || !!props.serviceUnavailable"
-          @click="save"
-          >保存片段</NButton
-        ><NButton
-          :disabled="!page?.hasMore || busy || !!recovery"
-          @click="navigate(() => load({ cursor: page!.nextCursor }))"
-          >下一片段</NButton
-        ><NButton
           :disabled="busy || (!!page && !!recovery)"
           @click="page ? navigate(() => load()) : loadInitial()"
           >重新读取</NButton
@@ -549,7 +559,7 @@ defineExpose({ save, discard, reload, flushLocalDraft });
           >下载完整文件</a
         >
       </div>
-      <div v-if="previewOpen" class="markdown large-preview" v-html="previewHtml"></div></template
+    </template
     ><NModal v-model:show="leaveOpen" preset="card" title="片段尚未保存" class="dialog-card"
       ><p>保存或放弃当前修改后再切换。</p>
       <NButton @click="leave('save')">保存</NButton><NButton @click="leave('discard')">放弃</NButton
@@ -573,20 +583,43 @@ defineExpose({ save, discard, reload, flushLocalDraft });
   font-size: 12px;
   line-height: 1.8;
 }
+.large-mode-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 9px;
+}
+.large-mode-info strong {
+  color: var(--text);
+}
+.large-chapters summary {
+  width: fit-content;
+  padding-block: 6px;
+  color: var(--blue);
+  cursor: pointer;
+  font-size: 13px;
+}
+.large-chapters > :deep(.note-outline) {
+  max-height: min(30dvh, 240px);
+  overflow-y: auto;
+}
+.large-range {
+  margin: 5px 0;
+}
 .large-editor {
   height: 50vh;
   min-height: 220px;
   border: 1px solid var(--border, #e3e6ec);
   border-radius: 8px;
   overflow: hidden;
-  margin-top: 15px;
+  margin-top: 9px;
 }
 .large-actions {
   display: flex;
   gap: 9px;
   align-items: center;
   flex-wrap: wrap;
-  margin-top: 16px;
+  margin-top: 8px;
 }
 .large-actions a {
   font-size: 12px;
@@ -594,6 +627,7 @@ defineExpose({ save, discard, reload, flushLocalDraft });
 }
 .large-preview {
   margin-top: 20px;
+  max-height: 45dvh;
   overflow: auto;
   background: var(--panel);
   border: 1px solid var(--border, #e3e6ec);

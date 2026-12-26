@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { provideToDooConfirm } from '../to-doo-controls';
+import { provideToDooConfirm, toDooWeekStart } from '../to-doo-controls';
 import '../to-doo-ant.css';
 import { useToDooClock } from '../to-doo-time';
+import { toDooReminderSelection } from '../to-doo-reminders';
 import { resolveToDooContext, toDooContextEntries } from '../to-doo-context-navigation';
 
 import {
@@ -12,6 +13,7 @@ import {
   inject,
   nextTick,
   onBeforeUnmount,
+  provide,
   reactive,
   ref,
   watch,
@@ -32,6 +34,7 @@ import {
 import type { TreeEntry } from '../../../shared/contracts';
 import type {
   ToDooEntityKind,
+  ToDooFilter,
   ToDooEntityMap,
   ToDooSnapshot,
   ToDooQuery,
@@ -136,6 +139,7 @@ const ownerId = inject<Ref<string> | undefined>('dooknow.owner-id', undefined);
 const detailOpen = ref(false);
 const focusContextPending = ref(false);
 const model = createToDooWorkbench(api, {
+  workspace: true,
   recoveryScope: ownerId?.value,
   taskContextVisible: () => detailOpen.value || !!props.selection.task ||
     props.section === 'focus' && focusContextPending.value,
@@ -278,6 +282,7 @@ watch([() => props.section, () => props.selection.list, () => props.selection.ta
   taskDestination.value = undefined;
   taskDraftsOpen.value = false;
 });
+provide(toDooWeekStart, computed(() => state.snapshot?.settings.weekStartsOn ?? 1));
 const confirmation = provideToDooConfirm();
 const confirmRequest = confirmation.current;
 const navigationOpen = ref(false);
@@ -286,6 +291,11 @@ const { now: calendarNow } = useToDooClock();
 const calendarToday = computed(() =>
   toDooLocalDate(new Date(calendarNow.value), state.snapshot?.settings.timeZone),
 );
+const todayLabel = computed(() => {
+  const date = new Date(calendarToday.value + 'T12:00:00Z');
+  return date.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', timeZone: 'UTC' }) +
+    ' ' + date.toLocaleDateString('zh-CN', { weekday: 'short', timeZone: 'UTC' });
+});
 const calendarDate = computed(() => props.selection.date || calendarToday.value);
 const pageContext = computed(() =>
   props.selection.appPage ? resolveToDooContext(props.section, props.selection.appPage) : undefined,
@@ -339,8 +349,11 @@ function resizeDetail() {
   const prior = lastSidebarControl;
   if (prior) void nextTick(() => {
     if (prior.getClientRects().length || (document.activeElement !== document.body && document.activeElement !== prior)) return;
-    const selector = compactNavigation ? '.todo-topbar .todo-navigation-trigger' : '.todo-sidebar button[aria-label="展开清单导航"]';
-    const opener = workspaceRef.value?.querySelector<HTMLElement>(selector);
+    const selector = compactNavigation
+      ? '.todo-topbar .todo-navigation-trigger, .todo-bottom-menu'
+      : '.todo-sidebar button[aria-label="展开清单导航"]';
+    const opener = [...(workspaceRef.value?.querySelectorAll<HTMLElement>(selector) ?? [])]
+      .find(control => control.getClientRects().length);
     lastSidebarControl = undefined;
     if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
   });
@@ -540,41 +553,14 @@ function trapNavigationFocus(event: KeyboardEvent) {
   }
 }
 const quickView = computed<ToDooQuickFilter>(() => props.selection.taskFilter || 'all');
-const listCatalog = ref<ToDooEntityMap['list'][]>([]),
-  listCursor = ref<string>(),
-  listLoading = ref(false),
-  listError = ref(false);
-const lists = computed(() =>
-  [
-    ...new Map(
-      [...listCatalog.value, ...(state.snapshot?.lists || [])].map((l) => [l.id, l]),
-    ).values(),
-  ].filter((l) => !l.deletedAt && !l.archivedAt),
-);
-let listReloadQueued = false;
-async function loadLists(append = false) {
-  if (listLoading.value) {
-    if (!append) listReloadQueued = true;
-    return;
-  }
+const listLoading = ref(false);
+const lists = computed(() => model.taskLists().filter(list => !list.archivedAt));
+async function loadLists() {
   listLoading.value = true;
-  listError.value = false;
   try {
-    const query = new URLSearchParams({ kind: 'list', limit: '200' });
-    if (append && listCursor.value) query.set('cursor', listCursor.value);
-    const catalog = (await model.request('/api/to-doo/state?' + query.toString())) as NonNullable<
-      typeof state.snapshot
-    >;
-    listCatalog.value = append ? [...listCatalog.value, ...catalog.lists] : catalog.lists;
-    listCursor.value = catalog.page.nextCursor || undefined;
-  } catch {
-    listError.value = true;
+    await model.ensureListCatalog();
   } finally {
     listLoading.value = false;
-    if (listReloadQueued) {
-      listReloadQueued = false;
-      void loadLists();
-    }
   }
 }
 const leaving = ref(false);
@@ -779,6 +765,27 @@ const unread = computed(
     0,
 );
 const taskSections = ['overview', 'tasks', 'board', 'matrix'];
+let quickDate = calendarToday.value;
+watch([calendarToday, () => state.busy, () => state.loading], ([date, busy, loading]) => {
+  if (busy || loading || date === quickDate) return;
+  const previous = quickDate;
+  quickDate = date;
+  const view = quickView.value;
+  if (props.section === 'overview' && state.query.view === 'overview') {
+    void model.load();
+    return;
+  }
+  if (!taskSections.includes(props.section) || state.query.view !== props.section ||
+      (view !== 'today' && view !== 'upcoming')) return;
+  const baseline = toDooQuickFilter({}, view, previous);
+  const updated = toDooQuickFilter({}, view, date);
+  const filter = { ...state.filter };
+  if (filter.from !== baseline.from || filter.to !== baseline.to) return;
+  filter.from = updated.from;
+  filter.to = updated.to;
+  state.filter = filter;
+  void model.load({ ...state.query, filter, cursor: undefined });
+});
 const showTaskScope = computed(() =>
   ['tasks', 'board', 'matrix', 'timeline'].includes(props.section),
 );
@@ -796,17 +803,33 @@ const scopeTitle = computed(() =>
       }[quickView.value as 'overdue' | 'unscheduled' | 'blocked' | 'done' | 'archived' | 'trash'] ||
       '所有任务',
 );
-const scopeFilters = computed(() =>
-  toDooFilterSummary(
-    toDooAdditionalFilters(
-      state.filter,
-      quickView.value,
-      toDooLocalDate(new Date(), state.snapshot?.settings.timeZone),
-      props.selection.list,
-    ),
-    { lists: lists.value, tags: state.snapshot?.tags },
-  ),
+const extraFilters = computed(() =>
+  toDooAdditionalFilters(state.filter, quickView.value, calendarToday.value, props.selection.list),
 );
+const filterCatalog = computed(() => ({ lists: lists.value, tags: state.snapshot?.tags }));
+const scopeFilters = computed(() => toDooFilterSummary(extraFilters.value, filterCatalog.value));
+const filterChips = computed(() => {
+  const keys = ['query', 'overdue', 'priorities', 'statuses', 'tagIds'] as const;
+  return keys.flatMap(key => {
+    const value = extraFilters.value[key];
+    if (!value) return [];
+    const [label] = toDooFilterSummary({ [key]: value }, filterCatalog.value);
+    return label ? [{ key, label: key === 'overdue' ? '已逾期' : label }] : [];
+  });
+});
+async function changeScopeFilter(patch: ToDooFilter) {
+  if (!allowDetailTransition() || state.busy || state.pendingMutation) return;
+  const filter = { ...state.filter, ...patch };
+  state.filter = filter;
+  await model.load({ ...state.query, filter, cursor: undefined });
+}
+async function removeScopeFilter(key: keyof ToDooFilter) {
+  const preset = toDooQuickFilter({}, quickView.value, calendarToday.value);
+  const trigger = document.activeElement;
+  await changeScopeFilter({ [key]: preset[key] });
+  if (trigger && !trigger.isConnected && document.activeElement === document.body)
+    workspaceRef.value?.querySelector<HTMLElement>('.todo-active-filter, .todo-filter-toggle')?.focus();
+}
 async function clearScopeFilters() {
   if (!allowDetailTransition()) return;
   if (props.selection.list && quickView.value !== 'all') {
@@ -934,9 +957,7 @@ async function stepDetail(direction: 'previous' | 'next') {
   await nextTick();
   if (!detailOpen.value || state.selectedTaskId !== target.task.id ||
       state.selectedOccurrenceId !== (target.occurrence?.id || '')) return;
-  const button = workspaceRef.value?.querySelector<HTMLElement>(
-    '.todo-task-list-panel .todo-task-body[data-task-key="' + CSS.escape(target.key) + '"]',
-  );
+  const button = await taskViewsRef.value?.revealTask(target.key);
   if (button) {
     detailOpener = button;
     button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1004,11 +1025,7 @@ function consumeFocusTaskContext() {
   if (!state.loading) focusContextPending.value = false;
 }
 function openReminderSource(source: ToDooReminderSource) {
-  navigate(source.section, {
-    task: source.taskId,
-    occurrence: source.occurrenceId,
-    date: source.date,
-  });
+  navigate(source.section, toDooReminderSelection(source));
 }
 let reviewViewBeforeEditor: ToDooSnapshot | undefined;
 function editDirectoryList(list: ToDooEntityMap['list']) {
@@ -1150,7 +1167,7 @@ function created(id: string) {
 }
 function hasUnsavedChanges() {
   return (
-    state.busy ||
+    state.busy || state.toggles.size > 0 ||
     !!outcomeRef.value?.hasUnsavedChanges() ||
     bulkOpen.value ||
     model.hasUnsavedChanges() ||
@@ -1161,7 +1178,7 @@ function hasUnsavedChanges() {
   );
 }
 async function requestLeave(): Promise<boolean> {
-  if (state.busy) {
+  if (state.busy || state.toggles.size) {
     state.notice = '正在保存，请等待完成后离开';
     return false;
   }
@@ -1276,7 +1293,7 @@ async function back() {
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   const retained = model.flushRecovery();
-  if (hasUnsavedChanges() && (hasNonRecoverableChanges() || !retained)) {
+  if (state.toggles.size || (hasUnsavedChanges() && (hasNonRecoverableChanges() || !retained))) {
     event.preventDefault();
     event.returnValue = '';
   }
@@ -1288,6 +1305,7 @@ function reminderChanged(event?: Event) {
 }
 window.addEventListener('dooknow-to-doo-changed', reminderChanged);
 onBeforeUnmount(() => {
+  model.cancelView();
   window.removeEventListener('beforeunload', beforeUnload);
   window.removeEventListener('dooknow-to-doo-changed', reminderChanged);
   leaveResolver?.(false);
@@ -1335,9 +1353,9 @@ watch(
       ...initialRange,
       ...(props.section === 'notifications' ? { sort: 'recent' as const, raisedOnly: true } : {}),
       limit: 200,
-      filter: [...taskSections, 'calendar', 'timeline'].includes(props.section)
-        ? state.filter
-        : undefined,
+      filter: props.section === 'calendar'
+        ? { ...state.filter, ...initialRange }
+        : [...taskSections, 'timeline'].includes(props.section) ? state.filter : undefined,
     });
     if (!live) return;
     if (props.section === 'focus') focusContextPending.value = false;
@@ -1348,10 +1366,12 @@ watch(
       state.query.to === initialRange.to &&
       (resolvedRange.from !== initialRange.from || resolvedRange.to !== initialRange.to)
     ) {
-      await model.load({ ...state.query, ...resolvedRange, cursor: undefined });
+      await model.load({ ...state.query, ...resolvedRange, cursor: undefined,
+        ...(props.section === 'calendar' ? { filter: { ...state.filter, ...resolvedRange } } : {}),
+      });
       if (!live) return;
     }
-    void loadLists();
+    if (hasTaskDirectory.value) void loadLists();
     // A deep link can load before the dataset's timezone is known.
     if (state.snapshot && ['today', 'upcoming', 'overdue'].includes(quickView.value)) {
       const corrected = toDooQuickFilter(
@@ -1418,6 +1438,17 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         ><ToDooIcon name="menu" :size="18" /><span>菜单</span
         ><small v-if="unread">{{ unread }}</small></AButton
       >
+      <button
+        v-if="section === 'tasks' && !selection.list && quickView === 'today'"
+        class="todo-today-date"
+        type="button"
+        title="查看今日日历"
+        aria-label="查看今日日历"
+        @click="chooseDestination('calendar')"
+      >
+        <ToDooIcon name="calendar" :size="16" />
+        <time :datetime="calendarToday">{{ todayLabel }}</time>
+      </button>
       <span class="todo-spacer"></span>
       <AButton type="text" class="todo-return" aria-label="返回 DooKnow" @click="back">
         <ToDooIcon name="back" :size="17" /><span>返回笔记</span>
@@ -1447,8 +1478,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         :lists="lists"
         :items="nav"
         :list-loading="listLoading"
-        :list-error="listError"
-        :has-more-lists="!!listCursor"
+        :list-error="state.catalogError"
+        :has-more-lists="false"
         :unread="unread"
         @navigate="chooseDestination"
         @quick="chooseQuickView"
@@ -1460,7 +1491,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
           navigationOpen = false;
           edit('list', undefined, { kind: 'list' });
         "
-        @load-lists="loadLists(!!listCursor && !listError)"
+        @load-lists="loadLists"
         @toggle-directory="toggleDirectory"
         @back="
           navigationOpen = false;
@@ -1505,8 +1536,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
           :lists="lists"
           :items="nav"
           :list-loading="listLoading"
-          :list-error="listError"
-          :has-more-lists="!!listCursor"
+          :list-error="state.catalogError"
+          :has-more-lists="false"
           :unread="unread"
           @navigate="chooseDestination"
           @quick="chooseQuickView"
@@ -1518,7 +1549,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
             navigationOpen = false;
             edit('list', undefined, { kind: 'list' });
           "
-          @load-lists="loadLists(!!listCursor && !listError)"
+          @load-lists="loadLists"
           @back="
             navigationOpen = false;
             back();
@@ -1526,9 +1557,9 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         />
       </div>
     </ADrawer>
-    <main class="todo-main" :aria-busy="state.loading" @keydown.esc="closeFromTaskRow">
+    <main class="todo-main" :aria-busy="state.loading || state.waitingForWrite" @keydown.esc="closeFromTaskRow">
       <div
-        v-if="state.loading && state.snapshot"
+        v-if="(state.loading || state.waitingForWrite) && state.snapshot"
         class="todo-refresh-progress"
         role="status"
         aria-label="正在刷新 To Doo…"
@@ -1607,7 +1638,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
                 :class="{ 'todo-primary': section !== 'tasks' }"
                 aria-label="新建任务"
                 @click="createPageTask()"
-                >＋ 新建任务</AButton
+                ><span>＋ 新建<span class="todo-create-task-suffix">任务</span></span></AButton
               >
               <ADropdown
                 v-if="showTaskScope && (retainedTaskDrafts.length || retainedEdits.length || state.legacyRecoveryAvailable) && !creating"
@@ -1701,7 +1732,19 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
           </template>
         </ToDooPageHeader>
         <div v-if="showTaskScope && scopeFilters.length" class="todo-task-scope">
-          <details v-if="scopeFilters.length" class="todo-scope-filters">
+          <button
+            v-for="chip in filterChips"
+            :key="chip.key"
+            class="todo-active-filter"
+            type="button"
+            :disabled="state.busy || !!state.pendingMutation"
+            :aria-label="'移除筛选 ' + chip.label"
+            :title="chip.label"
+            @click="removeScopeFilter(chip.key)"
+          >
+            <span>{{ chip.label }}</span><ToDooIcon name="close" :size="14" />
+          </button>
+          <details class="todo-scope-filters">
             <summary>筛选 {{ scopeFilters.length }} 项</summary>
             <ul>
               <li v-for="part in scopeFilters" :key="part">{{ part }}</li>
@@ -1776,7 +1819,10 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :tree="tree"
               :section="section"
               :quick-view="quickView"
+              :now="calendarNow"
               :scope-list-id="selection.list"
+              @day-filter="changeScopeFilter"
+              @focus-task="startTaskFocus"
               :creating="creating"
               v-model:density="density"
               @quick-filter="chooseQuickView"
@@ -1808,6 +1854,9 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :section="section"
               :occurrence-id="focusOccurrence"
               :list-id="selection.list"
+              :habit-id="selection.habit"
+              :anniversary-id="selection.anniversary"
+              :reminder-date="selection.date"
               :history-request="section === 'focus' ? focusHistoryRequest : habitHistoryRequest"
               :history-date="habitHistoryDate"
               :history-range="focusHistoryRange"
@@ -1856,7 +1905,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :key="kind"
               html-type="button"
               class="todo-button"
-              :disabled="state.loading || state.collectionLoading"
+              :disabled="state.loading || state.collectionLoading || state.busy || state.toggles.size > 0"
               @click="model.nextCollectionPage(kind)"
               type="default"
             >
@@ -1906,12 +1955,15 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
       </AButton>
       <AButton
         type="text"
-        aria-label="打开导航菜单"
+        class="todo-bottom-menu"
+        aria-label="功能导航"
         aria-haspopup="dialog"
         :aria-expanded="navigationOpen"
+        :aria-describedby="unread ? 'todo-bottom-unread' : undefined"
         @click="openNavigation"
       >
         <ToDooIcon name="menu" :size="21" /><span>菜单</span>
+        <small v-if="unread" id="todo-bottom-unread" class="todo-bottom-unread" :aria-label="`${unread} 条未读`">{{ unread > 99 ? '99+' : unread }}</small>
       </AButton>
     </nav>
     <div

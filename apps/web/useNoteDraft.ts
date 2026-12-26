@@ -1,4 +1,4 @@
-import { ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
 import {
   createDraftStore,
   clearOwnerDrafts,
@@ -27,7 +27,17 @@ export function useNoteDraft(
   const loading = ref(false),
     busy = ref(false),
     error = ref(''),
-    savedAt = ref<number>();
+    lastSaved = shallowRef<DraftRecord>();
+  const savedAt = computed(() => {
+    const current = context();
+    const saved = lastSaved.value;
+    if (
+      current.enabled && current.dirty && saved &&
+      saved.noteId === current.noteId &&
+      saved.baseRevision === current.baseRevision &&
+      saved.content === current.content
+    ) return saved.updatedAt;
+  });
   const versions = new Map<string, DraftRecord>();
   let store: DraftStore | undefined, timer: ReturnType<typeof setTimeout> | undefined;
   let queue: Promise<void> = Promise.resolve(),
@@ -39,7 +49,7 @@ export function useNoteDraft(
     stopped = false;
     recovered.value = undefined;
     versions.clear();
-    savedAt.value = undefined;
+    lastSaved.value = undefined;
     scope.value = value;
     store = createDraftStore({ scope: value });
   }
@@ -47,7 +57,7 @@ export function useNoteDraft(
     clearTimeout(timer);
     epoch++;
     recovered.value = undefined;
-    savedAt.value = undefined;
+    lastSaved.value = undefined;
     loading.value = !!store;
   }
   function report(cause: unknown) {
@@ -93,7 +103,7 @@ export function useNoteDraft(
           if (target === store && versions.get(input.noteId)?.version === previous.version)
             versions.delete(input.noteId);
           if (target === store && current === epoch && context().noteId === input.noteId) {
-            savedAt.value = undefined;
+            lastSaved.value = undefined;
             error.value = '';
           }
           return undefined;
@@ -101,14 +111,14 @@ export function useNoteDraft(
         const saved = await target.put(input);
         if (target === store) versions.set(input.noteId, saved);
         if (target === store && current === epoch && context().noteId === input.noteId) {
-          savedAt.value = saved.updatedAt;
+          lastSaved.value = saved;
           error.value = '';
         }
         return saved;
       })
       .catch((cause) => {
         if (target === store && current === epoch) {
-          savedAt.value = undefined;
+          lastSaved.value = undefined;
           report(cause);
         }
         return undefined;
@@ -173,7 +183,7 @@ export function useNoteDraft(
       const removed = await target.remove(noteId, version);
       if (target === store && removed && versions.get(noteId)?.version === version) {
         versions.delete(noteId);
-        if (context().noteId === noteId) savedAt.value = undefined;
+        if (context().noteId === noteId) lastSaved.value = undefined;
       }
     } catch (cause) {
       report(cause);
@@ -197,7 +207,7 @@ export function useNoteDraft(
       }
       if (current === epoch) {
         recovered.value = undefined;
-        savedAt.value = undefined;
+        lastSaved.value = undefined;
         error.value = '';
       }
     } catch (cause) {

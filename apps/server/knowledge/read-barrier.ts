@@ -14,7 +14,7 @@ export function registerKnowledgeReadBarrier(
     const path = request.url.split('?')[0];
     const readsKnowledge =
       request.method === 'GET' || request.method === 'HEAD'
-        ? resourceServer || /^\/api\/(?:tree|notes|assets|library-files|search|collections|graph|index|trash|public)(?:\/|$)/.test(
+        ? resourceServer || request.routeOptions.url === '/s/:token' || /^\/api\/(?:tree|notes|assets|library-files|search|collections|graph|index|trash|public)(?:\/|$)/.test(
             path,
           ) || /^\/api\/agent\/v1\/(?:notes|index|search)(?:\/|$)/.test(path)
         : request.method === 'POST' &&

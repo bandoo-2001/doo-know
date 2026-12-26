@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { authorizedImage } from './extensions/authorized-image';
+import { DocumentOrderedList } from './extensions/ordered-list';
 import { DocumentParagraph } from './extensions/paragraph';
 import { DocumentHardBreak } from './extensions/hard-break';
 import { DocumentCodeBlock } from './extensions/code-block';
@@ -49,12 +50,14 @@ export function richExtensions(
       undoRedo: false,
       trailingNode: false,
       paragraph: false,
+      orderedList: false,
       codeBlock: false,
       hardBreak: false,
       underline: false,
       link: { openOnClick: false, autolink: false },
     }),
     DocumentParagraph,
+    DocumentOrderedList,
     DocumentHardBreak,
     DocumentCodeBlock.configure({ shareToken }),
     TableKit.configure({ table: { resizable: false } }),

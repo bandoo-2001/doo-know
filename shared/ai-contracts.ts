@@ -144,8 +144,26 @@ export interface AiState {
   timeZone: string;
 }
 export type AiScope = 'library' | 'folder' | 'note' | 'picked' | 'selection' | 'none';
-export type AiLaunch = { job: AiJob; question: string; noteIds: string[]; history?: boolean };
+export type ProjectFocus = {
+  id: string;
+  period: 'all' | 'day' | 'week' | 'month';
+  date: string;
+  journal: boolean;
+  timeZone?: string;
+};
+export type AiLaunch = {
+  project?: ProjectFocus;
+  includeTasks?: boolean;
+  meeting?: boolean;
+  threadId?: string;
+  job: AiJob;
+  question: string;
+  noteIds: string[];
+  history?: boolean;
+};
 export interface AiInput {
+  meeting?: boolean;
+  project?: ProjectFocus;
   question: string;
   job: AiJob;
   model: string;
@@ -164,7 +182,11 @@ export interface AiInput {
 }
 export type AiSource = {
   index: number;
-  kind: 'note' | 'selection' | 'tasks' | 'memory' | 'history';
+  kind: 'note' | 'selection' | 'tasks' | 'memory' | 'history' | 'office' | 'project';
+  officeId?: string;
+  location?: string;
+  cell?: string;
+  segment?: number;
   title: string;
   text: string;
   noteId?: string;
@@ -198,6 +220,8 @@ export interface AiOrganization {
   related: number[];
 }
 export interface AiTurn {
+  meeting?: boolean;
+  project?: ProjectFocus;
   id: string;
   created: string;
   model: string;
@@ -224,3 +248,31 @@ export type AiPacket =
   | { delta: string }
   | { done: AiTurn; conversation?: string }
   | { error: string };
+export type KnowledgeTopic = { key: string; line: number; count: number };
+export type KnowledgeFact = { id: string; line: number; quote: string; key: string; value: string };
+export interface KnowledgeReview {
+  duplicates?: { left: string; right: string }[];
+  docs: { id: string; topics: KnowledgeTopic[]; partial: boolean }[];
+  issues: {
+    id: string;
+    line: number;
+    quote: string;
+    kind: '长期未更新' | '待补充' | '已过标注日期' | '同名字段取值不同';
+    other?: KnowledgeFact;
+  }[];
+  skipped: string[];
+}
+
+// Calendar-date arithmetic is independent of DST. Instants are first projected into the selected zone.
+export function projectPeriod(focus: Pick<ProjectFocus, 'period' | 'date'>) {
+  if (focus.period === 'all') return undefined;
+  const start = new Date(focus.date + 'T00:00:00Z');
+  if (!Number.isFinite(start.valueOf()) || start.toISOString().slice(0, 10) !== focus.date)
+    return undefined;
+  if (focus.period === 'week') start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
+  if (focus.period === 'month') start.setUTCDate(1);
+  const end = new Date(start);
+  if (focus.period === 'week') end.setUTCDate(start.getUTCDate() + 6);
+  if (focus.period === 'month') end.setUTCMonth(start.getUTCMonth() + 1, 0);
+  return { first: start.toISOString().slice(0, 10), last: end.toISOString().slice(0, 10) };
+}

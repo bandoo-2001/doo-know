@@ -1,3 +1,4 @@
+import {openLegacyMcpSettings} from '../support/settings-navigation';
 import { test, expect, type Page } from '@playwright/test';
 import { testPassword } from '../support/credentials.js';
 
@@ -93,12 +94,13 @@ test('preserves an MCP settings draft through onboarding and enables the configu
   await open.click();
   const enabled = page.getByRole('switch', { name: '启用 MCP 服务', exact: true });
   await expect(enabled).toHaveAttribute('aria-checked', 'false');
-  await page.getByRole('tab', { name: '权限设置', exact: true }).click();
+  await openLegacyMcpSettings(page);
   const oauth = page.getByRole('switch', { name: '启用 OAuth 连接', exact: true });
   await oauth.click();
   await expect(oauth).not.toBeChecked();
   await page.getByRole('button', { name: '设置内容搜索', exact: true }).click();
   await open.click();
+  await openLegacyMcpSettings(page);
   await expect(oauth).not.toBeChecked();
   await page.getByRole('button', { name: '保存 MCP 配置', exact: true }).click();
   await expect(page.getByText('MCP 配置已保存。', { exact: true })).toBeVisible();

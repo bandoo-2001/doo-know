@@ -386,6 +386,7 @@ export function registerPortableDeliveryRoutes(
     const input = requestSchema.parse(jobs.input(p.id, job.id));
     const result = await jobs.run(p.id, job.requestId, 'export', input, async (signal, checkJob) =>
       service().create(p, input, {
+        format: 'zip',
         signal,
         check: () => {
           checkJob();

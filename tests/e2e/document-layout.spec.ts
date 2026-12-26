@@ -6,7 +6,7 @@ test.use({ sourceEditorPreference: true });
 const content =
   '# 总览\n\n介绍。\n\n## 第一章\n\n正文。\n\n### 第一节\n\n细节。\n\n#### 子主题\n\n更多细节。\n\n##### 要点\n\n内容。\n\n###### 六级标题\n\n```md\n## 代码里的假标题\n```\n\n## 第二章\n\n' +
   '阅读段落。\n\n'.repeat(80) +
-  '### 末尾章节\n\n最后的内容。';
+  '### 倒数第二节\n\n这一节与最后一节都在滚动区底部。\n\n### 末尾章节\n\n最后的内容。';
 
 test('wide document outline stays beside edit and preview, and narrow layouts use a popup', async ({
   page,
@@ -49,7 +49,7 @@ test('wide document outline stays beside edit and preview, and narrow layouts us
     );
   }
   await expectDockedOutline();
-  await expect(nav.locator('.outline-link')).toHaveCount(8);
+  await expect(nav.locator('.outline-link')).toHaveCount(9);
   await page.screenshot({
     path: info.outputPath('document-edit.png'),
     animations: 'disabled',
@@ -70,6 +70,13 @@ test('wide document outline stays beside edit and preview, and narrow layouts us
   );
   await page.getByRole('button', { name: '阅读', exact: true }).click();
   await expectDockedOutline();
+  const nearEnd = nav.getByRole('button', { name: '倒数第二节', exact: true });
+  await nearEnd.click();
+  const readingPane = page.locator('.preview-panel .markdown');
+  await expect.poll(() => readingPane.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await expect(nearEnd).toHaveAttribute('aria-current', 'location');
+  await readingPane.evaluate((el) => { el.scrollTop = 0; });
+  await expect(nav.getByRole('button', { name: '总览', exact: true })).toHaveAttribute('aria-current', 'location');
   await nav.getByRole('button', { name: '末尾章节', exact: true }).click();
   await expect(page.locator('.preview-panel')).toBeVisible();
   await expect

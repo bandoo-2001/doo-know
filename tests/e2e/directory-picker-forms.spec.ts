@@ -31,11 +31,14 @@ test('batch import keeps a custom path while directories load and a blank destin
   releaseTree();
   await loaded;
   await expect(destination).toHaveValue(customPath);
-  const picker = dialog.getByRole('combobox', { name: '选择已有目录（可选）', exact: true });
+  const openPicker = () => dialog.getByRole('button', { name: '选择已有目录', exact: true }).click();
+  await openPicker();
+  const picker = dialog.getByRole('combobox', { name: '导入到知识库目录', exact: true });
   await expect(picker).toBeEnabled();
   await expect(dialog.locator('.directory-select .ant-select-selection-item')).toHaveText(
     customPath,
   );
+  await dialog.getByRole('button', { name: '手动输入路径', exact: true }).click();
   const name = '30-Knowledge/classification-' + crypto.randomUUID() + '.md';
   await dialog.getByLabel('选择文件', { exact: true }).setInputFiles({
     name,
@@ -53,11 +56,13 @@ test('batch import keeps a custom path while directories load and a blank destin
     customPath + '/' + name,
   );
   await dialog.getByRole('button', { name: '返回修改', exact: true }).click();
+  await openPicker();
   await picker.focus();
   await picker.press('ArrowDown');
   await picker.fill('30-Knowledge/个人知识管理/方法');
   await page.locator('.directory-tree-popup:visible').getByTitle('方法', { exact: true }).click();
   await expect(destination).toHaveValue('30-Knowledge/个人知识管理/方法');
+  await openPicker();
   await picker.focus();
   await picker.press('ArrowDown');
   await page
@@ -95,8 +100,10 @@ test('outcome-note destinations keep the default implicit and send an explicitly
     await page.goto('/?view=apps&app=to-doo&appSection=tasks&task=' + task.ids[0]);
     const detail = page.getByRole('complementary', { name: '任务详情', exact: true });
     await expect(detail).toBeVisible();
-    await expandToDooGroup(detail, '完成标准与成果');
-    await detail.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
+    await detail.getByRole('button', { name: '更多任务属性', exact: true }).click();
+    await page.getByRole('menuitem', { name: '完成标准与成果', exact: true }).click();
+    await page.getByRole('dialog', { name: '完成标准与成果' })
+      .getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '创建成果笔记', exact: true });
     await expandToDooGroup(dialog, '更多保存选项');
     const picker = dialog.getByRole('combobox', { name: '保存目录', exact: true });

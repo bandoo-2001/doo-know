@@ -63,6 +63,11 @@
   justify-content: center;
   color: var(--todo-muted);
 }
+.todo-list-menu-popup .ant-dropdown-menu {
+  max-height: max(80px, calc(50dvh - 40px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 @media (hover: hover) and (pointer: fine) {
   .todo-nav-list-row:not(:hover):not(:focus-within) .todo-nav-list-more:not([aria-expanded='true']) {
     opacity: 0;

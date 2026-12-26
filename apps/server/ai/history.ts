@@ -10,6 +10,7 @@ import {
 import { workspaceReadSync, workspaceWriteSync } from '../../../packages/core/workspace/gate.js';
 import { aiJobs, type AiThread, type AiTurn } from '../../../shared/ai-contracts.js';
 import { toDooDate, toDooId } from '../../../shared/to-doo-contracts.js';
+import { projectSchema } from './projects.js';
 import { folderPath } from './models.js';
 
 export const proposal = z
@@ -26,7 +27,14 @@ const source = z
   .object({
     index: z.int().min(1).max(32),
     title: z.string().max(1024),
-    kind: z.enum(['note', 'selection', 'tasks', 'memory', 'history']),
+    kind: z.enum(['note', 'selection', 'tasks', 'memory', 'history', 'office', 'project']),
+    officeId: toDooId.optional(),
+    segment: z.int().nonnegative().optional(),
+    cell: z
+      .string()
+      .regex(/^[A-Z]{1,3}[1-9][0-9]{0,6}$/)
+      .optional(),
+    location: z.string().max(256).optional(),
     noteId: toDooId.optional(),
     path: z.string().max(2048).optional(),
     line: z.int().positive().optional(),
@@ -35,6 +43,8 @@ const source = z
   .strict();
 const turn = z
   .object({
+    project: projectSchema.optional(),
+    meeting: z.boolean().optional(),
     id: z.uuid(),
     created: z.iso.datetime(),
     model: z.string().max(340),

@@ -32,8 +32,9 @@ function literalParagraph(text: string) {
   }
   return out
     .replace(/^( {0,3})(#{1,6})(?=\s|$)/gm, '$1\\$2')
-    .replace(/^( {0,3})([-+])(?=\s)/gm, '$1\\$2')
-    .replace(/^( {0,3})(\d+)([.)])(?=\s)/gm, '$1$2\\$3')
+    // A marker alone is already a Markdown list, even before the next keystroke.
+    .replace(/^( {0,3})([-+])(?=\s|$)/gm, '$1\\$2')
+    .replace(/^([ \u3000]*\d+)([.)])(?=\s|$)/gm, '$1\\$2')
     .replace(/^( {0,3})(-{3,}|_{3,})(?=\s*$)/gm, '$1\\$2');
 }
 export const DocumentParagraph = Paragraph.extend({

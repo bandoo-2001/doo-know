@@ -103,6 +103,15 @@ test('a failed refresh retains the task DOM, search focus and content position',
   await expect(page.getByRole('button', { name: '刷新内容', exact: true })).toBeVisible();
   await openToDooTaskTools(page);
   await search.focus();
+  // Measure the refresh after the search popover's own entrance animation.
+  await search.evaluate(async (input) => {
+    await new Promise(requestAnimationFrame);
+    const popup = input.closest('.todo-task-search-popup');
+    const animations = popup?.getAnimations({ subtree: true }) ?? [];
+    await Promise.allSettled(animations
+      .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+      .map((animation) => animation.finished));
+  });
   const originalSearch = await search.elementHandle(),
     originalTree = await tree.elementHandle(),
     before = await search.boundingBox();

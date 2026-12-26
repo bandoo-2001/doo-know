@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto';
+import { readOfficeDocument, officeIdPattern } from '../../../packages/core/office/documents.js';
+import { extractIndexedOfficeText } from '../../../packages/core/office/extract.js';
 import { statSync } from 'node:fs';
 import type { AppDatabase } from '../../../packages/core/db.js';
 import { webPrincipal } from '../../../packages/core/knowledge/core.js';
 import { fail } from '../../../packages/core/knowledge/errors.js';
 import type { AiInput, AiSource, AiPreferences, AiCitation } from '../../../shared/ai-contracts.js';
 import type { platformRuntime } from '../platform/runtime.js';
+import { cells } from './citations.js';
 import { calendarDay } from './models.js';
 
 export type Runtime = ReturnType<ReturnType<typeof platformRuntime>['get']>;
@@ -36,6 +39,26 @@ export function checkSources(
   for (const item of sources) {
     if (item.kind === 'tasks' && hash(runtime.toDoo.getVersion!()) !== item.hash)
       fail(409, 'AI_STALE', '任务或日程已变化，请重新预览');
+    if (item.kind === 'office') {
+      const id = item.officeId;
+      if (!id || !id.startsWith('file-') || !officeIdPattern.test(id))
+        fail(409, 'AI_STALE', '来源文件无效');
+      let current = seen.get(id);
+      if (!current) {
+        const file = readOfficeDocument(runtime.config.knowledgeRoot, id);
+        current = { path: file.metadata.relativePath || '', hash: file.digest };
+        seen.set(id, current);
+      }
+      if (
+        !current.path ||
+        current.path !== item.path ||
+        current.hash !== item.hash ||
+        !currentScope(current.path, id, input) ||
+        !allowed(current.path, p, local)
+      )
+        fail(409, 'AI_STALE', '来源文档或权限已变化，请重新预览');
+      continue;
+    }
     if (!item.noteId) continue;
     let now = seen.get(item.noteId);
     if (!now) {
@@ -173,10 +196,49 @@ export async function collectNotes(
     path: string;
     hash: string;
     weight: number;
-    parts: ReturnType<typeof sections>;
+    parts: (ReturnType<typeof sections>[number] & {
+      location?: string;
+      segment?: number;
+      spreadsheet?: boolean;
+    })[];
+    office?: boolean;
   }[] = [];
   for (const [id, weight] of entries) {
     try {
+      if ((picked || (!single && !broad)) && id.startsWith('file-') && officeIdPattern.test(id)) {
+        const file = readOfficeDocument(runtime.config.knowledgeRoot, id);
+        const path = file.metadata.relativePath;
+        if (!path || !currentScope(path, id, input) || !allowed(path, p, local))
+          fail(403, 'AI_PRIVATE', '文档位于私人目录，请换用本地模型或移除该文件');
+        if (bytes + file.bytes.length > 5 * 1024 * 1024)
+          fail(413, 'AI_LARGE', '所选文档原件合计超过 5 MiB，请缩小范围');
+        bytes += file.bytes.length;
+        const parsed = await extractIndexedOfficeText(file.bytes, file.metadata.fileType, {
+          signal: AbortSignal.timeout(20000),
+        });
+        const parts = parsed.segments
+          .flatMap((seg, segment) =>
+            sections(seg.text, keys).map((part) => ({
+              ...part,
+              location: seg.heading?.slice(0, 256),
+              segment,
+              spreadsheet: file.metadata.fileType === 'xlsx',
+            })),
+          )
+          .sort((a, b) => b.score - a.score);
+        if (!parts.length) fail(400, 'AI_FORMAT', '未能提取可引用文字，请检查文档和 OCR 设置');
+        if (parsed.ocrIncomplete || parsed.ocrPending) warnings.add('部分扫描页尚未识别');
+        docs.push({
+          id,
+          office: true,
+          path,
+          title: file.metadata.name.slice(0, 512),
+          hash: file.digest,
+          weight: weight + parts[0].score,
+          parts,
+        });
+        continue;
+      }
       const row = runtime.notes.row(id);
       if (!currentScope(row.path, id, input)) continue;
       if (!allowed(row.path, p, local)) {
@@ -260,12 +322,23 @@ export async function collectNotes(
           }
         }
       }
+      const cell = part.spreadsheet
+        ? cells(part.text.split('\n')[bestLine - part.line] || '')
+            .map((cell) => ({
+              ...cell,
+              score: score(cell.text, keys) + (keys.includes(cell.name.toLowerCase()) ? 30 : 0),
+            }))
+            .filter((c) => c.score > 0)
+            .sort((a, b) => b.score - a.score)[0]?.name
+        : undefined;
       sources.push({
-        kind: input.scope === 'selection' ? 'selection' : 'note',
+        kind: d.office ? 'office' : input.scope === 'selection' ? 'selection' : 'note',
         index: sources.length + 1,
-        noteId: d.id,
+        ...(d.office
+          ? { officeId: d.id, location: part.location, segment: part.segment, cell }
+          : { noteId: d.id }),
         path: d.path,
-        title: d.title,
+        title: d.office && part.location ? d.title + ' · ' + part.location : d.title,
         text: part.text,
         line: bestLine,
         hash: d.hash,

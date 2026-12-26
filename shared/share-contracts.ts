@@ -45,3 +45,18 @@ export interface ShareSaveReply {
   modifiedAt: string;
   updatedAt: string;
 }
+
+export type SharePageState =
+  | { kind: 'missing' | 'error' | 'preparing' }
+  | (PublicShareAccess & {
+      kind: 'ready';
+      title: string;
+      updatedAt: string;
+      headings: { id: string; text: string }[];
+      large?: boolean;
+      nextCursor?: string;
+    });
+
+export type SharePage =
+  | Exclude<SharePageState, { kind: 'ready' }>
+  | (Extract<SharePageState, { kind: 'ready' }> & { html: string });

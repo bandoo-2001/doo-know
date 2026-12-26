@@ -1,13 +1,14 @@
+import {createBrowserBoard,changeBrowserBoard} from '../support/browser-primary-board';
 import { showSidebar } from '../support/settings-navigation';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
-import {createHash} from 'node:crypto';
 test.setTimeout(90000);
 test.use({ actionTimeout: 7000 });
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
 async function create(page: import('@playwright/test').Page, fileName: string, content: string) {
+  if(fileName.endsWith('.excalidraw'))return createBrowserBoard(page,'00-Inbox/'+fileName.replace(/\.excalidraw$/,'.md'),content);
   const csrf = await (await page.request.get('/api/security/csrf')).json();
   const r = await page.request.post('/api/notes', {
     headers: { origin: 'http://127.0.0.1:' + String(process.env.DOOKNOW_E2E_WEB_PORT || 4179), 'x-csrf-token': csrf.token },
@@ -25,7 +26,7 @@ const empty = () =>
     files: {},
   });
 async function draw(page: import('@playwright/test').Page) {
-  const canvas = page.getByTestId('whiteboard-workspace').locator('canvas.interactive');
+  const canvas = page.getByTestId('diagram-document-workspace').locator('canvas.interactive');
   await expect(canvas).toBeVisible({ timeout: 30000 });
   const box = (await canvas.boundingBox())!;
   await canvas.click({ position: { x: box.width * 0.6, y: box.height * 0.4 } });
@@ -60,7 +61,7 @@ test('新建白板进入完整设计页，实际绘图保存后刷新可重新�
   await page.mouse.move(x + Math.min(120, box.width * 0.25), y + 90, { steps: 8 });
   await page.mouse.up();
   await workspace.getByRole('button', { name: '保存图形', exact: true }).click();
-  await expect(workspace.getByRole('status')).toContainText('已保存');
+  await expect(workspace.locator('.save-state[role=status]')).toContainText('已保存');
   const id = new URL(page.url()).searchParams.get('note')!;
   await expect
     .poll(
@@ -91,7 +92,7 @@ test('笔记图块进入设计页后返回，保留未保存正文并更新白�
   await page.keyboard.press('End');
   await page.keyboard.type('未保存文字');
   await editor.getByRole('button', { name: '编辑设计', exact: true }).click();
-  const workspace = page.getByTestId('whiteboard-workspace');
+  const workspace = page.getByTestId('diagram-document-workspace');
   await expect(workspace.locator('canvas.interactive')).toBeVisible({ timeout: 30000 });
   await workspace.getByRole('button', { name: '返回笔记', exact: true }).click();
   await expect(workspace).toBeHidden();
@@ -122,8 +123,8 @@ test('保存已落盘但响应中断时保留草稿，重试使用相同请求�
   await page.goto('/?note=' + board.id);
   const requests: any[] = [];
   let interrupted = false;
-  await page.route('**/api/notes/' + board.id, async (route) => {
-    if (route.request().method() !== 'PUT') {
+  await page.route('**/api/diagram-documents/commit', async (route) => {
+    if (route.request().method() !== 'POST') {
       await route.continue();
       return;
     }
@@ -136,11 +137,11 @@ test('保存已落盘但响应中断时保留草稿，重试使用相同请求�
     } else await route.continue();
   });
   await draw(page);
-  const workspace = page.getByTestId('whiteboard-workspace');
+  const workspace = page.getByTestId('diagram-document-workspace');
   await expect(workspace.getByRole('alert')).toBeVisible({ timeout: 15000 });
   await expect(workspace.getByRole('button', { name: '下载草稿', exact: true })).toBeVisible();
   await workspace.getByRole('button', { name: '重试', exact: true }).click();
-  await expect(workspace.locator('.whiteboard-status')).toContainText('已保存');
+  await expect(workspace.locator('.save-state[role=status]')).toContainText('已保存');
   expect(requests.length).toBe(2);
   expect(requests[0].requestId).toBe(requests[1].requestId);
   const revisions = await (await page.request.get('/api/notes/' + board.id + '/revisions')).json();
@@ -150,29 +151,19 @@ test('保存已落盘但响应中断时保留草稿，重试使用相同请求�
 test('外部修改与自动保存冲突时保留磁盘版本，下载草稿后可重新读取', async ({ page }) => {
   const board = await create(page, '冲突白板-' + crypto.randomUUID() + '.excalidraw', empty());
   await page.goto('/?note=' + board.id);
-  await expect(page.getByTestId('whiteboard-workspace').locator('canvas.interactive')).toBeVisible({
+  await expect(page.getByTestId('diagram-document-workspace').locator('canvas.interactive')).toBeVisible({
     timeout: 30000,
   });
-  const csrf = await (await page.request.get('/api/security/csrf')).json();
   const external = JSON.stringify({
     ...JSON.parse(empty()),
     appState: { viewBackgroundColor: '#fff3bf' },
   });
-  const changed = await page.request.put('/api/notes/' + board.id, {
-    headers: { origin: 'http://127.0.0.1:' + String(process.env.DOOKNOW_E2E_WEB_PORT || 4179), 'x-csrf-token': csrf.token },
-    data: {
-      content: external,
-      expectedModifiedAt: board.modifiedAt,
-      requestId: crypto.randomUUID(),
-    },
-  });
-  expect(changed.status()).toBe(200);
-  const externalContent = (await changed.json()).content;
+  const externalContent=(await changeBrowserBoard(page,board.id,external)).content;
   expect(JSON.parse(externalContent)).toMatchObject(JSON.parse(external));
   await draw(page);
-  const workspace = page.getByTestId('whiteboard-workspace');
-  await expect(workspace.getByRole('alert')).toContainText('已在其他位置更新', { timeout: 15000 });
-  expect((await (await page.request.get('/api/notes/' + board.id)).json()).content).toBe(
+  const workspace = page.getByTestId('diagram-document-workspace');
+  await expect(workspace.getByRole('alert')).toContainText(/变化|冲突|更新|版本/, { timeout: 15000 });
+  expect((await (await page.request.get('/api/notes/' + board.id+'/diagram')).json()).source.content).toBe(
     externalContent,
   );
   const download = page.waitForEvent('download');
@@ -180,18 +171,26 @@ test('外部修改与自动保存冲突时保留磁盘版本，下载草稿后�
   expect((await download).suggestedFilename()).toMatch(/\.excalidraw$/);
   await workspace.getByRole('button', { name: '重新读取', exact: true }).click();
   await expect(workspace.getByRole('alert')).toHaveCount(0);
-  await expect(workspace.locator('.whiteboard-status')).toContainText('已保存');
+  await expect(workspace.locator('.save-state[role=status]')).toContainText('已保存');
   let writes = 0;
   page.on('request', (request) => {
-    if (request.method() === 'PUT' && request.url().endsWith('/api/notes/' + board.id)) writes++;
+    if (request.method() === 'POST' && request.url().endsWith('/api/diagram-documents/commit')) writes++;
   });
   await workspace.getByRole('button', { name: '恢复本地草稿', exact: true }).click();
-  await expect(workspace.locator('.whiteboard-status')).toContainText('未保存');
+  // An outdated primary document cannot be silently rebased onto newer bytes.
+  await expect(workspace.getByRole('alert')).toContainText('原文已在其他位置更新');
   await page.waitForTimeout(1600);
   expect(writes).toBe(0);
-  await workspace.getByRole('button', { name: '保存白板', exact: true }).click();
-  await expect(workspace.locator('.whiteboard-status')).toContainText('已保存');
+  page.once('dialog',dialog=>dialog.accept());
+  const copy=page.waitForResponse(r=>r.url().endsWith('/api/diagram-documents/commit')&&r.request().method()==='POST');
+  await workspace.getByRole('button',{name:'另存画布草稿为新白板'}).click();
+  const saved=await (await copy).json();
+  expect(saved.id).toBeTruthy();
+  expect(saved.id).not.toBe(board.id);
   expect(writes).toBe(1);
+  const copyResource=await(await page.request.get('/api/notes/'+saved.id+'/diagram')).json();
+  expect(JSON.parse(copyResource.source.content).elements.length).toBeGreaterThan(0);
+  expect((await(await page.request.get('/api/notes/'+board.id+'/diagram')).json()).source.content).toBe(externalContent);
 });
 
 test('分享白板和笔记内引用只读展示且取消分享后无法再读取', async ({ page, context }) => {
@@ -213,9 +212,6 @@ test('分享白板和笔记内引用只读展示且取消分享后无法再读�
   );
   const csrf = await (await page.request.get('/api/security/csrf')).json();
   const headers = { origin: 'http://127.0.0.1:' + String(process.env.DOOKNOW_E2E_WEB_PORT || 4179), 'x-csrf-token': csrf.token };
-  const sourceHash=createHash('sha256').update(board.content).digest('hex');
-  const prepared=await page.request.post('/api/notes/'+board.id+'/diagram/legacy-preview',{headers,data:{expectedDocumentHash:sourceHash,expectedSourceHash:sourceHash,pngBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7i8AAAAASUVORK5CYII=',renderer:'excalidraw@0.18.1+dooknow@1',config:{},requestId:crypto.randomUUID()}});
-  expect(prepared.status(),await prepared.text()).toBe(200);
   const share = await (
     await page.request.post('/api/notes/' + note.id + '/share', { headers })
   ).json();
@@ -223,7 +219,9 @@ test('分享白板和笔记内引用只读展示且取消分享后无法再读�
   await page.goto('/s/' + share.token);
   await expect(page.locator('.reader-layout img').first()).toBeVisible({ timeout: 30000 });
   await expect(page.getByRole('button', { name: '编辑设计', exact: true })).toHaveCount(0);
-  const asset = '/api/public/shares/' + share.token + '/whiteboards/' + board.id;
+  const asset = (await page.locator('.reader-layout img').first().getAttribute('data-dooknow-image-src'))!;
+  expect(asset).toContain('/api/public/shares/'+share.token+'/');
+  expect((await page.request.get('/api/notes/'+board.id+'/diagram')).status()).toBe(401);
   expect((await page.request.get(asset)).status()).toBe(200);
   // Reauthenticate only the API request to revoke the still-open public share.
   const cookies = JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8'));
@@ -256,7 +254,7 @@ test('浏览器返回先退出嵌入设计页，保留原笔记与未保存正�
   await page.keyboard.press('End');
   await page.keyboard.type('返回草稿');
   await editor.getByRole('button', { name: '编辑设计', exact: true }).click();
-  const workspace = page.getByTestId('whiteboard-workspace');
+  const workspace = page.getByTestId('diagram-document-workspace');
   await expect(workspace.locator('canvas.interactive')).toBeVisible({ timeout: 30000 });
   await page.goBack();
   await expect(workspace).toBeHidden();

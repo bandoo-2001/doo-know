@@ -30,6 +30,7 @@ export const outcomeNoteInput = z
       .enum(['self_assessed', 'practice', 'reviewed', 'delivered'])
       .default('self_assessed'),
     complete: z.boolean().default(false),
+    saveCopy: z.boolean().default(false),
     criteriaResults: z
       .array(z.object({ label: z.string().max(1000), passed: z.boolean() }).strict())
       .max(100)
@@ -50,8 +51,8 @@ export function createOutcomeNoteService(
   function create(raw: z.input<typeof outcomeNoteInput>) {
     const input = outcomeNoteInput.parse(raw);
     const admitted = caller?.authorize(input.occurrenceId);
-    const callerIdentity = admitted ? JSON.stringify([admitted.id, admitted.clientId]) : '';
-    const operationId =
+    const callerIdentity = admitted ? hash(JSON.stringify([admitted.id, admitted.clientId])) : '';
+    const requestedId =
       input.operationId ??
       'out_' +
         hash(
@@ -59,13 +60,13 @@ export function createOutcomeNoteService(
             ? JSON.stringify([admitted.id, admitted.clientId, input.requestId])
             : input.requestId,
         ).slice(0, 40);
-    const finishRequest = 'finish_' + hash(operationId).slice(0, 40);
     return workspaceWriteSync(db, { kind: 'to-doo.outcome-note' }, () => {
+      let operationId = requestedId;
       let operation = todo.getEntity('operation', operationId) as
         | ToDooEntityMap['operation']
         | undefined;
       let noteId = operation?.noteId ?? null;
-      if (caller && operation && operation.callerIdentity !== hash(callerIdentity))
+      if (caller && operation && operation.callerIdentity !== callerIdentity)
         throw new HttpError(403, '成果操作不属于当前调用者');
       let folderPath = input.folderPath ?? operation?.folderPath;
       if (folderPath === undefined)
@@ -84,11 +85,6 @@ export function createOutcomeNoteService(
         }
         return principal;
       }
-      authorized(
-        operation
-          ? (operation.folderPath ? operation.folderPath + '/' : '') + operation.fileName
-          : undefined,
-      );
       const fingerprint = hash(
         JSON.stringify({
           version: 1,
@@ -100,6 +96,45 @@ export function createOutcomeNoteService(
           complete: input.complete,
           criteriaResults: input.criteriaResults,
         }),
+      );
+      // Reopening the form creates a new requestId. Match the original intent
+      // inside the write gate, including pending saves and the caller boundary.
+      // Completed operations retain the fingerprint but no longer hold the text.
+      if (!operation && !input.operationId && !input.saveCopy) {
+        const previous = db
+          .prepare(
+            `
+          SELECT id FROM todo_entities
+          WHERE kind='operation' AND json_extract(data,'$.occurrenceId')=?
+            AND json_extract(data,'$.fingerprint')=?
+            AND COALESCE(json_extract(data,'$.callerIdentity'),'')=?
+            AND json_extract(data,'$.deletedAt') IS NULL
+          ORDER BY json_extract(data,'$.createdAt') DESC, rowid DESC LIMIT 1
+        `,
+          )
+          .pluck()
+          .get(input.occurrenceId, fingerprint, callerIdentity);
+        if (typeof previous === 'string') {
+          operationId = previous;
+          operation = todo.getEntity('operation', operationId) as
+            | ToDooEntityMap['operation']
+            | undefined;
+          if (
+            !operation ||
+            operation.deletedAt ||
+            operation.occurrenceId !== input.occurrenceId ||
+            (operation.callerIdentity || '') !== callerIdentity
+          )
+            throw new HttpError(409, '原成果操作已变化，请刷新后核对');
+          noteId = operation.noteId;
+        }
+      }
+      const reused = operationId !== requestedId;
+      const finishRequest = 'finish_' + hash(operationId).slice(0, 40);
+      authorized(
+        operation
+          ? (operation.folderPath ? operation.folderPath + '/' : '') + operation.fileName
+          : undefined,
       );
       if (operation && operation.fingerprint !== fingerprint)
         throw new HttpError(409, '此操作已有不同的成果内容，请核对已保存笔记后发起新的操作', {
@@ -117,9 +152,56 @@ export function createOutcomeNoteService(
             noteId,
             needsReconciliation: true,
           });
+        if (reused) {
+          const changed = () =>
+            new HttpError(
+              409,
+              '同一期的原成果或笔记已变更，请核对原记录，或在更多保存选项中另存副本。',
+              { code: 'OUTCOME_ALREADY_CHANGED' },
+            );
+          const outcome = todo.getEntity('outcome', 'result_' + hash(operationId).slice(0, 40)) as
+            | ToDooEntityMap['outcome']
+            | undefined;
+          const current = todo.getEntity('occurrence', input.occurrenceId) as
+            | ToDooEntityMap['occurrence']
+            | undefined;
+          const task = current && todo.getEntity('task', current.taskId);
+          if (
+            !current ||
+            current.deletedAt ||
+            !task ||
+            task.deletedAt ||
+            (input.complete && current.status !== 'done')
+          )
+            throw changed();
+          if (
+            !outcome ||
+            outcome.deletedAt ||
+            outcome.occurrenceId !== input.occurrenceId ||
+            !outcome.evidenceRefs.some((ref) => ref.noteId === noteId && ref.role === 'output') ||
+            outcome.summary !== input.title ||
+            outcome.verification !== input.verification ||
+            JSON.stringify(outcome.criteriaResults) !== JSON.stringify(input.criteriaResults)
+          )
+            throw changed();
+          let original;
+          try {
+            original = notes.getNote(noteId);
+          } catch (cause) {
+            if ((cause as { statusCode?: number }).statusCode === 404) throw changed();
+            throw cause;
+          }
+          authorized(original.relativePath);
+          if (
+            original.content !== input.content ||
+            original.relativePath !== (folderPath ? folderPath + '/' : '') + operation.fileName
+          )
+            throw changed();
+        }
         return {
           noteId,
           operationId,
+          reused,
           snapshot: todo.snapshot({
             taskIds: [
               (todo.getEntity('occurrence', input.occurrenceId) as ToDooEntityMap['occurrence'])
@@ -179,7 +261,7 @@ export function createOutcomeNoteService(
               entity: {
                 id: operationId,
                 kind: 'outcome_note',
-                ...(caller ? { callerIdentity: hash(callerIdentity) } : {}),
+                ...(caller ? { callerIdentity } : {}),
                 requestId: input.requestId,
                 fingerprint,
                 occurrenceId: input.occurrenceId,
@@ -198,7 +280,10 @@ export function createOutcomeNoteService(
           });
           operation = todo.getEntity('operation', operationId) as ToDooEntityMap['operation'];
         }
-        if (input.operationId && operation.expectedRevision !== input.expectedRevision) {
+        if (
+          (input.operationId || reused) &&
+          operation.expectedRevision !== input.expectedRevision
+        ) {
           todo.command({
             requestId: 'resume_' + hash(operationId + input.expectedRevision).slice(0, 40),
             action: 'save_entity',
@@ -287,7 +372,7 @@ export function createOutcomeNoteService(
             operationId,
           },
         });
-        return { noteId, operationId, snapshot: result.snapshot, result };
+        return { noteId, operationId, reused, snapshot: result.snapshot, result };
       } catch (cause) {
         const status = (cause as { statusCode?: number }).statusCode;
         throw new HttpError(

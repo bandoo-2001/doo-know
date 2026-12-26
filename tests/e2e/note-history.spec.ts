@@ -132,7 +132,7 @@ test('差异视图加载失败保留原始差异并提供本地重试', async ({
   await historyNote(page, ['重试之前\n', '重试之后\n']);
   let intercepted = 0;
   await page.route(
-    /\/(?:packages\/plugin-ui\/diff-view\.ts|assets\/diff-view-[^/?]+\.js)(?:\?|$)/,
+    /\/(?:git\/diff-view\.ts|assets\/diff-view-[^/?]+\.js)(?:\?|$)/,
     (route) => {
       intercepted++;
       return route.abort('failed');

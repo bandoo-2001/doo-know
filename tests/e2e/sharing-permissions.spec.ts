@@ -191,6 +191,9 @@ test('a downgrade blocks saving while keeping the unsaved text', async ({ page, 
   await reader.getByRole('button', { name: '保存修改', exact: true }).click();
   await expect(reader.getByRole('alert')).toContainText('只读');
   await expect(reader.locator('.cm-content')).toContainText('仍保留输入');
+  await expect(reader.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
+  await expect(reader.getByRole('button', { name: '加粗', exact: true })).toBeDisabled();
+  await expect(reader.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
   await expect(reader.getByRole('button', { name: '保存修改', exact: true })).toBeDisabled();
   await guest.close();
 });
@@ -447,6 +450,11 @@ for (const authenticated of [false, true])
     expect(privateRequests).toEqual([]);
     await reader.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
     await expect(reader.locator('.cm-content')).toContainText(board.id);
+    await reader.getByRole('checkbox', { name: '同时预览' }).check();
+    await expect(reader.locator('.preview-panel .diagram-card')).toBeVisible();
+    await expect.poll(() => boardResponses).toEqual([200, 200]);
+    await expect(reader.getByRole('button', { name: '编辑源码', exact: true })).toHaveCount(0);
+    await expect(reader.getByRole('button', { name: '生成通用预览', exact: true })).toHaveCount(0);
     await expect(reader.getByRole('button', { name: '编辑设计', exact: true })).toHaveCount(0);
     expect(privateRequests).toEqual([]);
     await guest.close();
@@ -588,6 +596,13 @@ for (const authenticated of [false, true])
       .toBe(1);
     expect(privateRequests).toEqual([]);
     expect(publicAssets.length).toBeGreaterThan(1);
+    await image.click();
+    await expect(reader.getByRole('button', { name: '预览图片', exact: true })).toBeVisible();
+    await expect(reader.getByRole('button', { name: '替换图片', exact: true })).toHaveCount(0);
+    await reader.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
+    await reader.getByRole('checkbox', { name: '同时预览' }).check();
+    await expect(reader.locator('.preview-panel img')).toHaveAttribute('src', /^blob:/);
+    await reader.getByRole('button', { name: '文档编辑', exact: true }).click();
     await reader
       .getByRole('textbox', { name: '文档正文', exact: true })
       .locator('p')
@@ -764,4 +779,92 @@ test('a confirmed public reload locks editing until the real source response arr
   await content.fill('# 载入失败后仍可继续编辑');
   await expect(content).toContainText('仍可继续编辑');
   await guest.close();
+});
+
+test('分享页共用排版、撤销、快捷插入和分屏预览，只使用分享权限', async ({
+  page,
+  browser,
+}, info) => {
+  const { note, headers, origin } = await seed(page);
+  const share = await (
+    await page.request.post(`/api/notes/${note.id}/share`, { headers, data: { permission: 'edit' } })
+  ).json();
+  const guest = await browser.newContext({ viewport: page.viewportSize() });
+  const reader = await guest.newPage();
+  const privateRequests: string[] = [];
+  reader.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/') && !path.startsWith('/api/public/')) privateRequests.push(path);
+  });
+  const button = (name: string) => reader.getByRole('button', { name, exact: true });
+  await reader.goto(origin + share.url);
+  await button('编辑笔记').click();
+  const editor = reader.getByRole('textbox', { name: '文档正文', exact: true });
+  await expect(editor).toBeVisible();
+  const toolbar = reader.getByRole('toolbar', { name: '正文格式', exact: true });
+  await expect(toolbar).toBeVisible();
+  await expect(button('上传附件')).toHaveCount(0);
+  await expect(button('插入表格')).toBeEnabled();
+  await editor.locator('p').first().click();
+  await reader.keyboard.press('End');
+  await reader.keyboard.press('Shift+Home');
+  await button('加粗').click();
+  await expect(editor.locator('strong')).toHaveText('原始正文。');
+  await button('撤销').click();
+  await expect(editor.locator('strong')).toHaveCount(0);
+  await button('重做').click();
+  await expect(editor.locator('strong')).toHaveText('原始正文。');
+  await button('查找替换').click();
+  await expect(reader.getByLabel('查找内容', { exact: true })).toBeVisible();
+  await button('关闭查找').click();
+  await button('更多编辑工具').click();
+  await expect(button('有序列表')).toBeVisible();
+  await expect(button('插入白板')).toHaveCount(0);
+  await reader.keyboard.press('Escape');
+  await editor.locator('p').first().click();
+  await reader.keyboard.press('End');
+  await reader.keyboard.press('Enter');
+  await reader.keyboard.type('/');
+  const menu = reader.getByRole('dialog', { name: '快捷插入', exact: true });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole('option', { name: /双向链接/ })).toHaveCount(0);
+  await menu.getByRole('option', { name: /任务列表/ }).click();
+  await expect(editor.getByRole('checkbox')).toBeVisible();
+  await expect(editor).toHaveText(/原始正文。.*待办事项/s);
+  await reader.evaluate(() => window.scrollTo(0, 0));
+  await reader.screenshot({ scale: 'css', path: info.outputPath('share-toolbar.png'), animations: 'disabled' });
+  await button('Markdown 源码').click();
+  const source = reader.locator('.cm-content');
+  await expect(source).toContainText('待办事项');
+  await reader.getByRole('checkbox', { name: '同时预览' }).check();
+  const preview = reader.locator('.preview-panel .markdown');
+  await expect(preview.locator('strong')).toHaveText('原始正文。');
+  await source.click();
+  await reader.keyboard.press('ControlOrMeta+End');
+  await button('更多编辑工具').click();
+  await button('按 Markdown 粘贴').click();
+  await reader.getByLabel('Markdown 内容', { exact: true }).fill('\n\n## 访客新标题');
+  await button('插入 Markdown').click();
+  await expect(preview.locator('h2')).toHaveText('访客新标题');
+  expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await reader.evaluate(() => window.scrollTo(0, 0));
+  await reader.screenshot({ scale: 'css', path: info.outputPath('share-split.png'), animations: 'disabled' });
+  await button('保存修改').click();
+  await expect(reader.locator('.public-save-state')).toHaveText('已保存');
+  const saved = await (await page.request.get('/api/notes/' + note.id)).json();
+  expect(saved.content).toContain('**原始正文。**');
+  expect(saved.content).toContain('## 访客新标题');
+  expect(privateRequests).toEqual([]);
+  await guest.close();
+});
+
+test('只读分享即使由笔记主人打开也不挂载编辑控件', async ({ page }) => {
+  const { note, headers, origin } = await seed(page);
+  const share = await (
+    await page.request.post(`/api/notes/${note.id}/share`, { headers, data: { permission: 'view' } })
+  ).json();
+  await page.goto(origin + share.url);
+  await expect(page.locator('.reader-layout')).toContainText('原始正文。');
+  await expect(page.getByRole('button', { name: '编辑笔记', exact: true })).toHaveCount(0);
+  await expect(page.locator('.note-editor-host, .format-toolbar, .history-controls')).toHaveCount(0);
 });

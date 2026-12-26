@@ -1,6 +1,6 @@
 import { resolveToDooStatusSelection, type ToDooSnapshot } from '../shared/to-doo-contracts';
 import { summarizeHabitPeriod } from '../shared/to-doo-habits';
-import { beforeEach, afterEach, expect, it } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,8 @@ let root: string, db: ReturnType<typeof openDatabase>, s: ReturnType<typeof crea
 const c = (action: string, payload: unknown) =>
   s.command({ requestId: randomUUID(), action, payload });
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime('2026-11-01T13:00:00Z');
   root = await mkdtemp(join(tmpdir(), 'todo-domains-'));
   const config = {
     knowledgeRoot: join(root, 'k'),
@@ -24,9 +26,44 @@ beforeEach(async () => {
   s = createToDooService(config, db, noteService(config, db));
 });
 afterEach(async () => {
+  vi.useRealTimers();
   s?.close();
   if (db.open) db.close();
   await rm(root, { recursive: true, force: true });
+});
+
+it('advances a daily series without reminders and keeps inherited execution identity when run again', () => {
+  const rule = { id: 'daily-roll', frequency: 'daily', anchorDate: '2026-07-01' };
+  const parent = c('create_task', { title: 'Parent', recurrence: rule }).ids[0];
+  const child = c('create_task', { title: 'Child', parentTaskId: parent }).ids[0];
+  const date = '2026-11-01';
+  const todaysRows = () => s.snapshot({ kind: 'occurrence', filter: { from: date, to: date } }).occurrences;
+  expect(todaysRows()).toHaveLength(0);
+  s.advanceRecurringOccurrences!(new Date());
+  const rows = todaysRows();
+  expect(rows).toHaveLength(2);
+  expect(rows.find(row => row.taskId === child)?.parentOccurrenceId).toBe(rows.find(row => row.taskId === parent)?.id);
+  const version = s.getVersion!();
+  s.advanceRecurringOccurrences!(new Date());
+  expect(s.getVersion!()).toBe(version);
+  expect(todaysRows()).toEqual(rows);
+});
+
+it('paginates completed tasks by completion date even when their scheduled dates are long past', () => {
+  const due = { date: '2025-01-01', time: null, timeZone: 'UTC' };
+  const recent = c('create_task', { title: 'Recently completed old task', due }).ids[0];
+  const earlier = c('create_task', { title: 'Earlier completed old task', due }).ids[0];
+  for (const [id, at] of [[earlier, '2026-10-01T12:00:00Z'], [recent, '2026-11-01T12:00:00Z']]) {
+    const row = s.snapshot({ kind: 'occurrence', taskIds: [id] }).occurrences[0]!;
+    c('set_occurrence_status', { id: row.id, expectedRevision: row.revision, status: 'done', at });
+  }
+  const query = { kind: 'occurrence', filter: { statuses: ['done'] }, limit: 1 } as const;
+  const first = s.snapshot({ ...query, filter: { statuses: ['done'] } });
+  expect(first.occurrences.map(o => o.taskId)).toEqual([recent]);
+  expect(first.page.total).toBe(2);
+  const second = s.snapshot({ ...query, filter: { statuses: ['done'] }, cursor: first.page.nextCursor! });
+  expect(second.occurrences.map(o => o.taskId)).toEqual([earlier]);
+  expect(second.page.nextCursor).toBeNull();
 });
 
 const freezeBatch = (

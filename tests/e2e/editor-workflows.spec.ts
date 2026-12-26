@@ -1,6 +1,7 @@
+import { clickNoteAction } from '../support/note-actions';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
-import { openDocumentNote, saveDocument } from '../support/document-editor';
+import { formatButton, openDocumentNote, saveDocument } from '../support/document-editor';
 
 test.use({ actionTimeout: 10000 });
 const png = Buffer.from(
@@ -17,7 +18,7 @@ test('明确按 Markdown 粘贴转换格式，未知语法保留，整次插入�
   const editor = editorFor(page);
   await editor.locator('p').click();
   await page.keyboard.press('End');
-  await page.getByRole('button', { name: '按 Markdown 粘贴', exact: true }).click();
+  await (await formatButton(page, '按 Markdown 粘贴')).click();
   const dialog = page.getByRole('dialog', { name: '按 Markdown 粘贴', exact: true });
   const pasted = '## 新标题\r\n\r\n**新正文**\r\n\r\n<!-- exact source -->\r\n';
   await dialog.getByLabel('Markdown 内容', { exact: true }).fill(pasted);
@@ -91,7 +92,7 @@ test('批量图片失败后只重试失败项，按原顺序插入并可导出�
   const assets = await (await page.request.get('/api/notes/' + note.id + '/assets')).json();
   expect(assets).toHaveLength(beforeAssets.length + 3);
   const downloading = page.waitForEvent('download');
-  await page.getByRole('button', { name: '导出 HTML', exact: true }).click();
+  await clickNoteAction(page, '导出 HTML');
   const download = await downloading;
   const html = await readFile((await download.path())!, 'utf8');
   expect(html).not.toContain('/api/');

@@ -6,11 +6,11 @@ test.beforeEach(async ({ context }) => {
 });
 test('the note capture dialog retains its title and description when its list tree dismisses first', async ({ page }) => {
   await page.goto('/?view=apps&app=to-doo&appSection=tasks');
-  await expect(page.locator('.to-doo-workspace')).toBeVisible();
+  await expect(page.locator('.to-doo-workspace')).toBeVisible({timeout:30000});
   let writes = 0;
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/api/to-doo/commands')) writes++; });
   await page.evaluate(async () => {
-    const runtimePath = '/plugin-runtime.ts';
+    const runtimePath = '/e2e-vue.ts';
     const capturePath = '/components/to-doo/ToDooCaptureDialog.vue';
     const selectorPath = '/components/to-doo/ToDooListTreeSelect.vue';
     const { createApp, h, ref } = await import(runtimePath);

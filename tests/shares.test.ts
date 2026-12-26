@@ -63,3 +63,42 @@ it('resets links and disables missing original shares', async () => {
     await f.close();
   }
 });
+it('renders only the public projection in the initial HTML and stops serving it on revocation', async () => {
+  const f = await createFixture();
+  try {
+    const headers = await loginFixtureOwner(f);
+    const note = (
+      await f.app.inject({
+        method: 'POST',
+        url: '/api/notes',
+        headers,
+        payload: {
+          folderPath: '00-Inbox',
+          fileName: 'private-name.md',
+          content:
+            '# 标题 </title><script>alert(1)</script> $&\n\n## "章节"\n\n**SSR正文**\n\n<img src=x onerror=alert(1)>',
+        },
+      })
+    ).json();
+    const base = `/api/notes/${note.id}/share`;
+    const share = (await f.app.inject({ method: 'POST', url: base, headers, payload: {} })).json();
+    const read = () => f.app.inject({ url: share.url });
+    const response = await read();
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toContain('text/html');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.headers['x-robots-tag']).toBe('noindex, nofollow');
+    expect(response.body).toContain('<strong>SSR正文</strong>');
+    expect(response.body.match(/SSR正文/g)).toHaveLength(1);
+    expect(response.body).toContain('href="#heading-1"');
+    expect(response.body).not.toMatch(/<script>alert|<img src=x|private-name|00-Inbox/);
+    expect(response.body).not.toContain(note.id);
+    await f.app.inject({ method: 'DELETE', url: base, headers });
+    const revoked = await read();
+    expect(revoked.statusCode).toBe(404);
+    expect(revoked.body).toContain('分享不存在或已取消');
+    expect(revoked.body).not.toContain('SSR正文');
+  } finally {
+    await f.close();
+  }
+});

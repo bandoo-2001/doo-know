@@ -9,6 +9,7 @@ const props = defineProps<{
   show: boolean;
   title: string;
   status: ShareStatus;
+  diagramDocument?: boolean;
   busy: boolean;
   error?: string;
 }>();
@@ -18,6 +19,7 @@ const emit = defineEmits<{
 }>();
 const permission = ref<'view' | 'edit'>('view');
 const allowDiagramSource = ref(false);
+const advanced = ref(false);
 const duration = ref('7d'),
   customDate = ref(''),
   validation = ref(''),
@@ -38,6 +40,9 @@ function localDate(iso: string) {
   const date = new Date(iso);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
+watch(() => props.show, (shown) => {
+  if (shown) advanced.value = !!props.diagramDocument || props.status.allowDiagramSource === true;
+}, { immediate: true });
 watch(
   [() => props.show, () => props.status],
   () => {
@@ -100,6 +105,7 @@ async function copy() {
     preset="card"
     class="dialog-card share-dialog"
     title="分享笔记"
+    aria-label="分享笔记"
   >
     <AAlert
       v-if="error || validation || copyError"
@@ -122,14 +128,14 @@ async function copy() {
       <p class="muted">
         持有链接的人无需登录，即可{{
           status.permission === 'edit' ? '查看和编辑' : '查看'
-        }}这篇笔记。
+        }}这篇笔记。保存后的修改会同步到分享页。
       </p>
     </template>
     <p v-else class="muted">
       {{
         status.state === 'expired'
           ? '链接已到期，访客无法访问。生成链接可重新开启分享。'
-          : '笔记默认私有。生成链接后，持有链接的访客无需登录即可访问。'
+          : '生成链接后，持有链接的访客无需登录即可访问最新保存的内容。'
       }}
     </p>
     <div class="share-settings">
@@ -157,10 +163,6 @@ async function copy() {
           :disabled="busy"
         /><small>按当前设备的本地时间设置。</small></label
       >
-      <label class="share-original">
-        <input v-model="allowDiagramSource" type="checkbox" aria-label="允许下载图形原件" :disabled="busy" />
-        <span>允许下载图形原件<small>原件可能包含预览未展示的编辑内容，默认关闭。</small></span>
-      </label>
     </div>
     <p v-if="!status.editSupported" class="share-limitation" role="note">
       {{
@@ -171,25 +173,27 @@ async function copy() {
     <p v-if="permission === 'edit'" class="share-limitation">
       访客可修改并手动保存这篇笔记；不支持上传附件，也不能通过此链接编辑引用的白板。
     </p>
-    <div class="share-info">
-      <Icon name="refresh" :size="27" />
-      <div>
-        <b>实时更新</b>
-        <p>展示最新保存内容，未保存的修改不会公开。</p>
+    <div class="share-advanced">
+      <button type="button" class="share-advanced-toggle" :aria-expanded="advanced" aria-controls="share-original-options" @click="advanced = !advanced">
+        <Icon name="chevron" :size="13" />图形原件选项
+      </button>
+      <label v-show="advanced" id="share-original-options" class="share-original">
+        <input v-model="allowDiagramSource" type="checkbox" aria-label="允许下载图形原件" :disabled="busy" />
+        <span>允许下载图形原件<small>原件可能包含预览未展示的编辑内容，默认关闭。</small></span>
+      </label>
+    </div>
+    <template #footer>
+      <div class="dialog-actions share-actions">
+        <template v-if="status.enabled">
+          <AButton :disabled="busy" @click="submit('reset')">重置链接</AButton>
+          <AButton danger type="text" :disabled="busy" @click="submit('revoke')">取消分享</AButton>
+        </template>
+        <AButton type="primary" :loading="busy" :disabled="busy" @click="submit('create')">{{
+          status.enabled ? '保存分享设置' : '生成分享链接'
+        }}</AButton>
+        <AButton :disabled="busy" @click="emit('update:show', false)">完成</AButton>
       </div>
-    </div>
-    <div class="dialog-actions share-actions">
-      <template v-if="status.enabled"
-        ><AButton :disabled="busy" @click="submit('reset')">重置链接</AButton
-        ><AButton danger type="text" :disabled="busy" @click="submit('revoke')"
-          >取消分享</AButton
-        ></template
-      >
-      <AButton type="primary" :loading="busy" :disabled="busy" @click="submit('create')">{{
-        status.enabled ? '保存分享设置' : '生成分享链接'
-      }}</AButton>
-      <AButton :disabled="busy" @click="emit('update:show', false)">完成</AButton>
-    </div>
+    </template>
   </NModal>
 </template>
 <style scoped>
@@ -199,14 +203,14 @@ async function copy() {
 }
 .share-settings {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin-top: 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
 }
 .share-settings label {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   min-width: 0;
   color: var(--text);
   font-size: 12px;
@@ -230,13 +234,33 @@ async function copy() {
 .share-custom {
   grid-column: 1/-1;
 }
-.share-settings .share-original {
-  grid-column: 1/-1;
-  flex-direction: row;
-  align-items: flex-start;
+.share-advanced {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
 }
-.share-settings .share-original input {
-  width: auto;
+.share-advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 5px;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.share-advanced-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.share-original {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 0;
+}
+.share-original input {
   margin: 2px 0 0;
 }
 .share-original small {
@@ -261,10 +285,6 @@ async function copy() {
   flex-wrap: wrap;
 }
 @media (max-width: 540px) {
-  .share-settings {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
   .share-actions :deep(.ant-btn) {
     flex: 1 1 auto;
   }

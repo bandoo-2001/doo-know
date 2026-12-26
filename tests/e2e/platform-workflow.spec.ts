@@ -123,7 +123,7 @@ test('moves a note through the UI while preserving its identity, history and pub
   const history = await (await page.request.get(`/api/notes/${note.id}/revisions`)).json();
   await page.goto('/?note=' + note.id);
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.getByRole('button', { name: '移动或重命名', exact: true }).click();
+  await page.getByRole('button', { name: '重命名或移动', exact: true }).click();
   const dialog = page.locator('.n-modal').filter({ hasText: '保持笔记身份、历史版本和分享链接' });
   const directory = dialog.getByRole('combobox', { name: '目标目录', exact: true });
   await dialog.locator('[aria-label="目标目录"]').click();

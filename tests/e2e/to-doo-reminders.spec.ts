@@ -19,7 +19,7 @@ type OwnedReminder = {
 };
 const seededReminders = new WeakMap<Page, Map<string, OwnedReminder>>();
 
-test.use({ sourceEditorPreference: true });
+test.use({ sourceEditorPreference: true, serviceWorkers: 'allow' });
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
@@ -496,7 +496,7 @@ test('switching from an exact reminder occurrence to another task clears the old
   await closeReminder(page, reminder);
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间' });
   const detail = page.getByRole('complementary', { name: '任务详情' });
-  if (info.project.name === 'mobile') {
+  if (info.project.use.isMobile) {
     // Mobile task details cover the list; use its close control before selecting another task.
     await detail.getByRole('button', { name: '关闭任务详情', exact: true }).click();
     expect(new URL(page.url()).searchParams.has('occurrence')).toBe(false);

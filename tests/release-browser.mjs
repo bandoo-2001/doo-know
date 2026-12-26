@@ -102,6 +102,7 @@ try {
       'tests/e2e/blog.spec.ts',
       'tests/e2e/blog-polish.spec.ts',
       'tests/e2e/blog-public-polish.spec.ts',
+      'tests/e2e/to-doo-regressions.spec.ts',
       '--output', '.local/release-browser-results',
     ], {
       stdio: 'inherit', detached: true,

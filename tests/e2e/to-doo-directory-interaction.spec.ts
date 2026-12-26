@@ -23,7 +23,7 @@ test('folding only the list group preserves its scroll position, selected list a
   const list = await command(page, 'save_entity', { kind: 'list', entity: { name } });
   const task = await command(page, 'create_task', { title: '正在编辑的任务', listId: list });
   // Pad only the catalogue read; the selected list and task are real records.
-  await page.route('**/api/to-doo/state?kind=list&limit=200', async route => {
+  await page.route('**/api/to-doo/state?kind=list&limit=*', async route => {
     const response = await route.fetch();
     const data = await response.json() as ToDooSnapshot;
     const seed = data.lists[0]!;

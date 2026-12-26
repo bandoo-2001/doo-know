@@ -90,7 +90,7 @@ async function move() {
     :show="show"
     preset="card"
     class="dialog-card"
-    title="移动或重命名笔记"
+    title="重命名或移动笔记"
     :mask-closable="!busy"
     :close-on-esc="!busy"
     :closable="!busy"

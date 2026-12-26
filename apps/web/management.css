@@ -176,14 +176,11 @@
 .create-menu {
   width: 180px;
 }
-.batch-import-details {
-  margin-block: 20px;
-  border-top: 1px solid var(--border);
-  padding-top: 14px;
-}
-.batch-import-details summary {
-  cursor: pointer;
-  color: var(--blue);
+.import-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
 }
 html[data-theme='dark'] {
   color-scheme: dark;

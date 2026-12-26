@@ -97,6 +97,7 @@ const commands: [string, string[]][] = [
       '--',
       'vitest',
       'run',
+      'to-doo',
       'tests/collection-observation-permissions.test.ts',
       'tests/collection-hash-observation.test.ts',
       'tests/collection-lifecycle.test.ts',

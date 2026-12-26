@@ -6,6 +6,7 @@
   "lang": "zh-CN",
   "start_url": "/",
   "scope": "/",
+  "share_target": { "action": "/receive-share", "method": "POST", "enctype": "application/x-www-form-urlencoded", "params": { "title": "title", "text": "text", "url": "url" } },
   "display": "standalone",
   "background_color": "#f7f9ff",
   "theme_color": "#4566c6",

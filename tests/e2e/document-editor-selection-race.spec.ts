@@ -59,7 +59,7 @@ test('strikethrough shortcut keeps a changed draft unsaved until the save shortc
   await expect(body.locator('s')).toHaveText('删除线');
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toBe('正文\n');
   expect(writes).toBe(0);
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.locator('.save-state')).toContainText('已保存');
   expect(writes).toBe(1);

@@ -16,6 +16,7 @@ import ToDooTaskValueLabel from './ToDooTaskValueLabel.vue';
 const props = withDefaults(
   defineProps<{
     item: ToDooItem;
+    toggles?: ReadonlyMap<string, boolean>;
     active?: boolean;
     selected?: boolean;
     selecting?: boolean;
@@ -26,6 +27,7 @@ const props = withDefaults(
     listNavigation?: boolean;
     rowContextActions?: boolean;
     today?: string;
+    now?: number;
     timeZone?: string;
   }>(),
   { today: () => toDooLocalDate() },
@@ -37,6 +39,9 @@ const emit = defineEmits<{
   child: [id: string];
 }>();
 const rowId = useId();
+const pendingStatus = computed(() => props.toggles?.get(props.item.occurrence?.id ?? ''));
+const pending = computed(() => pendingStatus.value !== undefined);
+const checked = computed(() => pendingStatus.value ?? (props.item.status === 'done'));
 function openFromRow(event: MouseEvent) {
   if (event.defaultPrevented || event.button !== 0) return;
   const row = event.currentTarget as HTMLElement;
@@ -95,7 +100,7 @@ const dates = computed(() => {
   const due = item.occurrence?.due
     ? toDooDisplayTime(item.occurrence.due, timeZone || item.occurrence.due.timeZone)
     : null;
-  const overdue = toDooDeadlineOverdue(item.occurrence?.due, item.status, today, undefined, timeZone);
+  const overdue = toDooDeadlineOverdue(item.occurrence?.due, item.status, today, props.now, timeZone);
   const same = plan && due && plan.date === due.date && plan.time === due.time;
   const values = same
     ? [{ kind: 'both', label: '计划 / 截止', value: due, overdue }]
@@ -144,10 +149,11 @@ const dateDescription = computed(() => dates.value.map(date => date.description)
       v-else
       html-type="button"
       class="todo-check"
-      :class="{ 'is-checked': item.status === 'done' }"
-      :disabled="readOnly || !item.occurrence"
+      :class="{ 'is-checked': checked }"
+      :aria-busy="pending || undefined"
+      :disabled="readOnly || !item.occurrence || pending"
       :aria-label="(item.status === 'done' ? '重新打开 ' : '完成 ') + item.title"
-      :aria-pressed="item.status === 'done'"
+      :aria-pressed="checked"
       @click="emit('complete', item)"
       type="text"
     >

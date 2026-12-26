@@ -361,7 +361,7 @@ test('deleting a list immediately removes it from the sidebar catalog', async ({
     .getByRole('dialog', { name: /^编辑(目标|清单)$/ })
     .getByRole('button', { name: '移入回收站', exact: true })
     .click();
-  await confirmToDooAction(page);
+  await confirmToDooAction(page, '删除清单');
   await expect(page.getByRole('dialog', { name: /^编辑(目标|清单)$/ })).not.toBeVisible();
   await expect(entry).not.toBeVisible();
 });

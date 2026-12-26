@@ -2,6 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AppDatabase } from '../db.js';
 import {
   TO_DOO_COLLECTIONS,
+  TO_DOO_JSON_FILE_MAX_BYTES,
+  TO_DOO_JSON_UPLOAD_CHUNK_BYTES,
   toDooEntitySchemas,
   toDooRecurrenceSchema,
   type ToDooEntityKind,
@@ -18,6 +20,7 @@ import {
   dateTimeInstant,
   expandRecurrence,
   localDate,
+  scheduleDisplayDate,
   stableToDooId,
 } from './recurrence.js';
 import {
@@ -67,6 +70,8 @@ export type PortablePackage = {
   inventoryHash: string;
   checkpoint?: ToDooCheckpoint;
 };
+const portableEntityLimit = 200000;
+const portableAssetLimit = 10 * 1024 * 1024;
 export function exportPortableJson(
   snapshot: ToDooSnapshot,
   extra: {
@@ -107,18 +112,19 @@ export function exportPortableJson(
   return JSON.stringify({ ...base, inventoryHash: hash(base) }, null, 2);
 }
 export function validatePortableJson(content: string): PortablePackage {
-  if (typeof content !== 'string' || Buffer.byteLength(content) > 64 * 1024 * 1024)
-    throw new ToDooInteropError('JSON package exceeds input budget');
+  if (typeof content !== 'string' || Buffer.byteLength(content) > TO_DOO_JSON_FILE_MAX_BYTES)
+    throw new ToDooInteropError('To Doo JSON 文件不能超过 96 MiB，请使用资料库备份迁移更大的数据', 413);
   let data: PortablePackage;
   try {
     data = JSON.parse(content);
   } catch {
     throw new ToDooInteropError('Invalid JSON package');
   }
-  if (
+  const isCheckpoint = (
     (data as unknown as ToDooCheckpoint)?.format === 1 &&
     (data as unknown as ToDooCheckpoint).appId === 'to-doo'
-  ) {
+  );
+  if (isCheckpoint) {
     const checkpoint = data as unknown as ToDooCheckpoint;
     const { digest, ...payload } = checkpoint;
     if (
@@ -150,13 +156,13 @@ export function validatePortableJson(content: string): PortablePackage {
   if (
     typeof data.datasetId !== 'string' ||
     !Array.isArray(data.entities) ||
-    data.entities.length > 200000 ||
+    data.entities.length > portableEntityLimit ||
     !Array.isArray(data.transactions) ||
     !Array.isArray(data.assets)
   )
     throw new ToDooInteropError('Invalid portable JSON inventory');
   const { inventoryHash, ...base } = data;
-  if (hash(base) !== inventoryHash)
+  if (!isCheckpoint && (data.checkpoint !== undefined || hash(base) !== inventoryHash))
     throw new ToDooInteropError('Portable inventory integrity hash mismatch');
   const identities = new Set<string>();
   for (const item of data.entities) {
@@ -175,11 +181,12 @@ export function validatePortableJson(content: string): PortablePackage {
   }
   let assetBytes = 0;
   for (const asset of data.assets) {
-    if (!/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.content !== 'string')
+    if (!asset || !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.content !== 'string' ||
+        Buffer.byteLength(asset.content, 'base64') > portableAssetLimit)
       throw new ToDooInteropError('Invalid portable asset');
     const bytes = Buffer.from(asset.content, 'base64');
     assetBytes += bytes.length;
-    if (assetBytes > 32 * 1024 * 1024 || hash(bytes) !== asset.sha256)
+    if ((!isCheckpoint && assetBytes > 32 * 1024 * 1024) || hash(bytes) !== asset.sha256)
       throw new ToDooInteropError('Portable asset hash or size mismatch');
   }
   return data;
@@ -444,7 +451,7 @@ type StoredPreview = {
     expectedRevision?: string;
     diff: { field: string; before: unknown; after: unknown }[];
   }[];
-  package?: PortablePackage;
+  package?: Pick<PortablePackage, 'createdAt' | 'assets' | 'checkpoint'>;
 };
 type ImportJob = {
   preview_id: string;
@@ -470,7 +477,15 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
     CREATE TABLE IF NOT EXISTS to_doo_import_jobs(preview_id TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,state TEXT NOT NULL,offset INTEGER NOT NULL,total INTEGER NOT NULL,error TEXT,result TEXT);
     CREATE TABLE IF NOT EXISTS to_doo_feed_tokens(hash TEXT PRIMARY KEY,feed_id TEXT NOT NULL,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS to_doo_import_guards(preview_id TEXT PRIMARY KEY);
-    CREATE TABLE IF NOT EXISTS to_doo_calendar_connections(source_id TEXT PRIMARY KEY,url TEXT NOT NULL,headers TEXT NOT NULL,etag TEXT,last_fetched_at TEXT,status TEXT NOT NULL DEFAULT 'ready',error TEXT);`);
+    CREATE TABLE IF NOT EXISTS to_doo_json_import_chunks(owner TEXT NOT NULL,dataset_id TEXT NOT NULL,upload_id TEXT NOT NULL,offset INTEGER NOT NULL,total INTEGER NOT NULL,content BLOB NOT NULL,expires_at INTEGER NOT NULL,PRIMARY KEY(owner,dataset_id,upload_id,offset));
+    CREATE TABLE IF NOT EXISTS to_doo_calendar_connections(source_id TEXT PRIMARY KEY,url TEXT NOT NULL,headers TEXT NOT NULL,etag TEXT,last_fetched_at TEXT,status TEXT NOT NULL DEFAULT 'ready',error TEXT,source_content TEXT,projected_window TEXT);`);
+  const connectionColumns = new Set(
+    (db.pragma('table_info(to_doo_calendar_connections)') as { name: string }[]).map(column => column.name),
+  );
+  if (!connectionColumns.has('source_content'))
+    db.exec('ALTER TABLE to_doo_calendar_connections ADD COLUMN source_content TEXT');
+  if (!connectionColumns.has('projected_window'))
+    db.exec('ALTER TABLE to_doo_calendar_connections ADD COLUMN projected_window TEXT');
   // Protected previews cannot resume background mutations until their caller's live
   // authorization callback is reattached. The durable flag survives host restarts.
   const importGuards = new Map<string, () => void>();
@@ -484,6 +499,55 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
     const guard = importGuards.get(previewId);
     if (!guard) throw new ToDooInteropError('Import caller must reauthorize before resuming', 403);
     guard();
+  }
+  const clearExpiredJsonUploads = () => db.prepare('DELETE FROM to_doo_json_import_chunks WHERE expires_at<=?').run(now().getTime());
+  function stageJsonChunk(owner: string, uploadId: string, total: number, offset: number, bytes: Buffer) {
+    if (!Number.isSafeInteger(total) || total < 1 || total > TO_DOO_JSON_FILE_MAX_BYTES ||
+        !Number.isSafeInteger(offset) || offset < 0 || offset % TO_DOO_JSON_UPLOAD_CHUNK_BYTES !== 0 ||
+        offset >= total || bytes.length !== Math.min(TO_DOO_JSON_UPLOAD_CHUNK_BYTES, total - offset))
+      throw new ToDooInteropError('To Doo JSON 文件分片大小或位置无效');
+    const dataset = service.snapshot({ kind: 'settings', limit: 1 }).datasetId;
+    const key = [owner, dataset, uploadId];
+    return db.transaction(() => {
+      clearExpiredJsonUploads();
+      const recorded = db.prepare(
+        'SELECT total,content FROM to_doo_json_import_chunks WHERE owner=? AND dataset_id=? AND upload_id=? AND offset=?',
+      ).get(...key, offset) as { total: number; content: Buffer } | undefined;
+      if (recorded) {
+        if (recorded.total !== total || !recorded.content.equals(bytes))
+          throw new ToDooInteropError('已上传的文件分片已变化，请重新预览', 409);
+        return { received: offset + bytes.length };
+      }
+      const previous = db.prepare(
+        'SELECT total,offset+length(content) AS end FROM to_doo_json_import_chunks WHERE owner=? AND dataset_id=? AND upload_id=? ORDER BY offset DESC LIMIT 1',
+      ).get(...key) as { total: number; end: number } | undefined;
+      if ((previous?.end ?? 0) !== offset || (previous && previous.total !== total))
+        throw new ToDooInteropError('文件分片未按顺序到达或上传已过期，请重新预览', 409);
+      const staged = db.prepare('SELECT COALESCE(SUM(length(content)),0) AS bytes FROM to_doo_json_import_chunks').get() as { bytes: number };
+      if (staged.bytes + bytes.length > TO_DOO_JSON_FILE_MAX_BYTES * 2)
+        throw new ToDooInteropError('正在准备的 To Doo 导入过多，请稍后重试', 429);
+      db.prepare('INSERT INTO to_doo_json_import_chunks VALUES(?,?,?,?,?,?,?)')
+        .run(...key, offset, total, bytes, now().getTime() + 15 * 60000);
+      return { received: offset + bytes.length };
+    }).immediate();
+  }
+  function previewJsonUpload(owner: string, uploadId: string, input: {
+    name?: string; mergeMode?: ImportPreviewInput['mergeMode']; encoding: string;
+  }) {
+    clearExpiredJsonUploads();
+    const key = [owner, service.snapshot({ kind: 'settings', limit: 1 }).datasetId, uploadId];
+    const match = ' FROM to_doo_json_import_chunks WHERE owner=? AND dataset_id=? AND upload_id=?';
+    const chunks = db.prepare('SELECT content,total' + match + ' ORDER BY offset').all(...key) as
+      { content: Buffer; total: number }[];
+    const size = chunks.reduce((sum, part) => sum + part.content.length, 0);
+    if (!chunks.length || size !== chunks[0].total)
+      throw new ToDooInteropError('To Doo JSON 文件尚未完整上传，请重新预览', 409);
+    let content: string;
+    try { content = new TextDecoder(input.encoding, { fatal: true }).decode(Buffer.concat(chunks.map(part => part.content), size)); }
+    catch { throw new ToDooInteropError('文件解码失败，请选择正确的文件编码后重试'); }
+    const preview = previewImport({ format: 'json', content, name: input.name, mergeMode: input.mergeMode });
+    db.prepare('DELETE' + match).run(...key);
+    return preview;
   }
   const all = () => service.snapshot({ all: true });
   const existing = (snapshot: ToDooSnapshot, kind: ToDooEntityKind, id: string) =>
@@ -608,12 +672,15 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
         for (const event of parsed.items.filter((item) => !item.recurrenceId)) {
           const id = 'task_' + calendarItemId(sourceId, event.uid, null),
             ruleId = 'series_' + hash([sourceId, event.uid]).slice(0, 32);
-          const rule = mapCalendarRule(event, ruleId);
+          const hasPlannedTodo = !!(event.todo?.plan || event.todo?.plans?.length);
+          const rule = hasPlannedTodo ? null : mapCalendarRule(event, ruleId);
           const related = parsed.items.filter((item) => item.uid === event.uid);
           processed.add(event.uid);
           if ((event.rrule || event.additionalDates.length) && !rule) {
             warnings.push(
-              `${event.title}: unsupported recurrence retained as a read-only calendar layer; no one-off task was substituted`,
+              hasPlannedTodo
+                ? `${event.title}: the recurring plan and deadline are kept in the read-only calendar layer`
+                : `${event.title}: unsupported recurrence retained as a read-only calendar layer; no one-off task was substituted`,
             );
             for (const entity of projectCalendar(
               related,
@@ -634,7 +701,7 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
                 cycleKey,
                 kind: exception.status === 'CANCELLED' ? 'skip' : 'override',
                 date: exception.recurrenceId!.slice(0, 10),
-                due: exception.start,
+                due: exception.todo ? exception.todo.due : exception.start,
                 title: exception.title,
               });
             }
@@ -657,26 +724,39 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
             const cycleKey = rule
               ? rule.id + ':' + (instance.recurrenceId?.slice(0, 10) ?? instance.start.date)
               : 'once';
+            const occurrenceId = stableToDooId(id, cycleKey);
+            const due = instance.todo ? instance.todo.due : instance.start;
             append('occurrence', {
-              id: stableToDooId(id, cycleKey),
+              id: occurrenceId,
               taskId: id,
               cycleKey,
               seriesSegmentId: rule?.id ?? null,
               scheduledDate: instance.start.date,
               scheduleRevision: 'import_' + hash(instance).slice(0, 24),
-              due: instance.start,
+              due,
               titleOverride: instance.title !== event.title ? instance.title : null,
               status:
                 instance.status === 'COMPLETED'
                   ? 'done'
                   : instance.status === 'CANCELLED'
                     ? 'cancelled'
-                    : 'todo',
-              completedAt: null,
+                    : instance.status === 'IN-PROCESS' ? 'doing' : 'todo',
+              completedAt: instance.status === 'COMPLETED' ? instance.todo?.completedAt ?? null : null,
               manuallyEdited:
                 !!instance.recurrenceId &&
                 related.some((item) => item.recurrenceId === instance.recurrenceId),
             });
+            const todo = instance.todo;
+            const plans = todo?.plans ?? (todo?.plan ? [{
+              start: todo.plan,
+              allDay: todo.plan.time === null,
+              durationMinutes: todo.durationMinutes ?? snapshot.settings.defaultDurationMinutes,
+              dateEndExclusive: todo.plan.time === null && todo.durationMinutes
+                ? addDays(todo.plan.date, Math.ceil(todo.durationMinutes / 1440)) : null,
+              title: '',
+            }] : []);
+            for (const [index, plan] of plans.entries())
+              append('timeBlock', { ...plan, id: 'block_' + hash([sourceId, instance.uid, cycleKey, index]).slice(0, 40), occurrenceId });
           }
         }
         for (const event of parsed.items.filter(
@@ -927,7 +1007,11 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
           diff: importDiff(before ?? null, item.entity),
         };
       }),
-      ...(portable ? { package: portable } : {}),
+      ...(portable ? { package: {
+        createdAt: portable.createdAt,
+        assets: portable.checkpoint ? [] : portable.assets,
+        checkpoint: portable.checkpoint,
+      } } : {}),
     };
     db.prepare('INSERT INTO to_doo_import_previews(id,content,created_at) VALUES(?,?,?)').run(
       preview.id,
@@ -989,10 +1073,7 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
         throw new ToDooInteropError('Import already has a different request identity', 409);
       return importStatus(preview.id);
     }
-    const current = all(),
-      alreadyCommitted = service
-        .exportCheckpoint()
-        .receipts.some((receipt) => receipt.requestId === input.requestId);
+    const current = all(), alreadyCommitted = service.getReceipt(input.requestId);
     if (!alreadyCommitted)
       for (const item of preview.items) {
         const previous = existing(current, item.kind, String(item.entity.id));
@@ -1274,112 +1355,112 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
     const response = await network.request({ url: input.url, headers: input.headers });
     if (response.status !== 200)
       throw new ToDooInteropError('Calendar source did not return a complete response', 502);
-    const parsed = parseCalendar(response.body.toString('utf8'), {
-      timeZone: all().settings.timeZone,
-    });
+    const content = response.body.toString('utf8');
+    const snapshot = all(), at = now();
+    const parsed = parseCalendar(content, { timeZone: snapshot.settings.timeZone });
     guard?.();
-    applyCalendar(sourceId, input.name, parsed.items);
+    if (closed) throw new ToDooInteropError('Calendar connection is closing', 503);
+    const window = applyCalendar(snapshot, at, sourceId, input.name, parsed.items);
     db.prepare(
-      'INSERT OR REPLACE INTO to_doo_calendar_connections(source_id,url,headers,etag,last_fetched_at,status) VALUES(?,?,?,?,?,?)',
+      'INSERT OR REPLACE INTO to_doo_calendar_connections(source_id,url,headers,etag,last_fetched_at,status,source_content,projected_window) VALUES(?,?,?,?,?,?,?,?)',
     ).run(
       sourceId,
       input.url,
       JSON.stringify(input.headers ?? {}),
       response.headers.etag ?? null,
-      now().toISOString(),
+      at.toISOString(),
       'ready',
+      content,
+      window,
     );
     return { sourceId, count: parsed.items.length, warnings: parsed.warnings };
   }
-  function applyCalendar(sourceId: string, name: string, items: CalendarItem[]) {
-    const snapshot = all();
+  const calendarWindow = (at: Date, timeZone: string) => JSON.stringify([timeZone, localDate(at, timeZone)]);
+  function applyCalendar(snapshot: ToDooSnapshot, at: Date, sourceId: string, name: string, items: CalendarItem[]) {
     const oldSource = snapshot.calendarSources.find((s) => s.id === sourceId);
-    const entries: ImportEntry[] = [
-      {
-        kind: 'calendarSource',
-        entity: {
-          ...(oldSource ?? {}),
-          id: sourceId,
-          name,
-          type: 'ics',
-          enabled: true,
-          metadata: {},
-        },
-        ...(oldSource ? { expectedRevision: oldSource.revision } : {}),
-      },
-    ];
+    const entries: ImportEntry[] = [];
+    const source = { ...oldSource, id: sourceId, name, type: 'ics', enabled: true, metadata: {} };
+    if (!oldSource || importDiff(oldSource, source).length)
+      entries.push({ kind: 'calendarSource', entity: source, expectedRevision: oldSource?.revision });
+    const previous = new Map(snapshot.calendarEvents.filter(e => e.sourceId === sourceId).map(e => [e.id, e]));
     const ids = new Set<string>();
     for (const entity of projectCalendar(
       items,
       sourceId,
       true,
-      now(),
+      at,
       snapshot.settings.timeZone,
     )) {
       const id = String(entity.id);
       ids.add(id);
-      const old = snapshot.calendarEvents.find((e) => e.id === id);
-      entries.push({
-        kind: 'calendarEvent',
-        entity: { ...(old ?? {}), ...entity, deletedAt: null },
-        ...(old ? { expectedRevision: old.revision } : {}),
-      });
+      const old = previous.get(id);
+      const next = { ...old, ...entity, deletedAt: null };
+      if (!old || importDiff(old, next).length)
+        entries.push({ kind: 'calendarEvent', entity: next, expectedRevision: old?.revision });
     }
-    for (const old of snapshot.calendarEvents.filter(
-      (e) => e.sourceId === sourceId && !e.deletedAt && !ids.has(e.id),
-    ))
-      entries.push({
-        kind: 'calendarEvent',
-        entity: { ...old, deletedAt: now().toISOString() },
-        expectedRevision: old.revision,
-      });
+    for (const old of previous.values())
+      if (!old.deletedAt && !ids.has(old.id))
+        entries.push({
+          kind: 'calendarEvent',
+          entity: { ...old, deletedAt: at.toISOString() },
+          expectedRevision: old.revision,
+        });
     if (entries.length > 10000)
       throw new ToDooInteropError('Calendar source exceeds atomic refresh budget');
-    service.command({
-      requestId: randomUUID(),
-      action: 'import_entities',
-      payload: { entities: entries },
-    });
+    if (entries.length)
+      service.command({ requestId: randomUUID(), action: 'import_entities', payload: { entities: entries } });
+    return calendarWindow(at, snapshot.settings.timeZone);
   }
+  type CalendarConnection = {
+    url: string; headers: string; etag: string | null; status: string; last_fetched_at: string | null;
+    source_content: string | null; projected_window: string | null;
+  };
+  const calendarConnection = (id: string) => db.prepare('SELECT * FROM to_doo_calendar_connections WHERE source_id=?')
+    .get(id) as CalendarConnection | undefined;
   async function refreshCalendar(sourceId: string, guard?: () => void) {
     guard?.();
-    const row = db
-      .prepare('SELECT * FROM to_doo_calendar_connections WHERE source_id=?')
-      .get(sourceId) as
-      | { url: string; headers: string; etag: string | null; status: string }
-      | undefined;
+    const row = calendarConnection(sourceId);
     if (!row) throw new ToDooInteropError('Calendar connection needs configuration', 409);
+    const current = () => {
+      const latest = calendarConnection(sourceId);
+      return !closed && latest && latest.url === row.url && latest.headers === row.headers &&
+        latest.status === row.status && latest.last_fetched_at === row.last_fetched_at &&
+        latest.etag === row.etag && latest.projected_window === row.projected_window;
+    };
     try {
       const headers = JSON.parse(row.headers);
-      if (row.etag) headers['if-none-match'] = row.etag;
+      // Upgraded connections first need a complete response to seed their local cache.
+      if (row.etag && row.source_content) headers['if-none-match'] = row.etag;
+      else delete headers['if-none-match'];
       const response = await network.request({ url: row.url, headers });
       guard?.();
-      if (response.status === 304) {
-        db.prepare(
-          'UPDATE to_doo_calendar_connections SET last_fetched_at=?,status=?,error=NULL WHERE source_id=?',
-        ).run(now().toISOString(), 'ready', sourceId);
+      if (!current()) throw new ToDooInteropError('Calendar connection changed while refreshing', 409);
+      const unchanged = response.status === 304;
+      const content = unchanged ? row.source_content : response.body.toString('utf8');
+      if ((!unchanged && response.status !== 200) || content === null)
+        throw new ToDooInteropError('Calendar source did not return a complete response', 502);
+      const zone = (service.getEntity('settings', 'settings') as ToDooSnapshot['settings']).timeZone;
+      const at = now(), window = calendarWindow(at, zone);
+      const status = row.status === 'paused' ? 'paused' : 'ready';
+      const etag = response.headers.etag ?? (unchanged ? row.etag : null);
+      if (unchanged && row.projected_window === window) {
+        db.prepare('UPDATE to_doo_calendar_connections SET etag=?,last_fetched_at=?,status=?,error=NULL WHERE source_id=?')
+          .run(etag, at.toISOString(), status, sourceId);
         return { sourceId, unchanged: true };
       }
-      if (response.status !== 200)
-        throw new ToDooInteropError('Calendar source did not return a complete response', 502);
-      const parsed = parseCalendar(response.body.toString('utf8'), {
-        timeZone: all().settings.timeZone,
-      });
-      applyCalendar(
-        sourceId,
-        all().calendarSources.find((s) => s.id === sourceId)?.name ?? 'Calendar',
-        parsed.items,
-      );
+      const snapshot = all();
+      const parsed = parseCalendar(content, { timeZone: snapshot.settings.timeZone });
+      applyCalendar(snapshot, at, sourceId,
+        snapshot.calendarSources.find((s) => s.id === sourceId)?.name ?? 'Calendar', parsed.items);
       db.prepare(
-        'UPDATE to_doo_calendar_connections SET etag=?,last_fetched_at=?,status=?,error=NULL WHERE source_id=?',
-      ).run(response.headers.etag ?? null, now().toISOString(), 'ready', sourceId);
-      return { sourceId, count: parsed.items.length, warnings: parsed.warnings };
+        'UPDATE to_doo_calendar_connections SET etag=?,last_fetched_at=?,status=?,error=NULL,source_content=?,projected_window=? WHERE source_id=?',
+      ).run(etag, at.toISOString(), status, content, window, sourceId);
+      return unchanged ? { sourceId, unchanged: true } :
+        { sourceId, count: parsed.items.length, warnings: parsed.warnings };
     } catch {
-      db.prepare('UPDATE to_doo_calendar_connections SET status=?,error=? WHERE source_id=?').run(
-        'error',
-        'Refresh failed; previous events retained',
-        sourceId,
-      );
+      if (!current()) throw new ToDooInteropError('Calendar connection changed while refreshing', 409);
+      db.prepare('UPDATE to_doo_calendar_connections SET status=?,error=? WHERE source_id=?')
+        .run(row.status === 'paused' ? 'paused' : 'error', 'Refresh failed; previous events retained', sourceId);
       throw new ToDooInteropError('Calendar refresh failed; previous events retained', 502);
     }
   }
@@ -1426,9 +1507,11 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
   function start() {
     if (timer || closed) return;
     timer = setInterval(() => {
+      clearExpiredJsonUploads();
       void refreshConnectedCalendars();
     }, 15 * 60000);
     timer.unref();
+    void refreshConnectedCalendars();
     void processImportJobs();
   }
   function close() {
@@ -1440,13 +1523,23 @@ export function createToDooInterop(service: ToDooService, options: ToDooInteropO
   }
   return {
     previewImport,
+    stageJsonChunk,
+    previewJsonUpload,
     protectImport,
     applyImport,
     importStatus,
     cancelImport,
     resumeImport,
     processImportJobs,
-    exportJson: () => JSON.stringify(service.exportCheckpoint(), null, 2),
+    exportJson: () => {
+      const checkpoint = service.exportCheckpoint();
+      const content = JSON.stringify(checkpoint);
+      if (Buffer.byteLength(content) > TO_DOO_JSON_FILE_MAX_BYTES ||
+          checkpoint.entities.length > portableEntityLimit || checkpoint.assets.some(asset =>
+            Buffer.byteLength(asset.data, 'base64') > portableAssetLimit))
+        throw new ToDooInteropError('这份完整导出超出 JSON 导入上限，请使用资料库备份迁移', 413);
+      return content;
+    },
     exportIcs,
     createFeed,
     revokeFeed,
@@ -1726,6 +1819,7 @@ function calendarEntity(
     rawRecurrence: item.rrule,
     readOnly,
     component: item.component,
+    ...(item.todo ? { todo: item.todo } : {}),
     recurrenceTimeZone: item.recurrenceTimeZone,
     excludedDates: item.excludedDates,
     additionalDates: item.additionalDates,
@@ -1886,6 +1980,7 @@ export function snapshotCalendarItems(
   );
   const within = (date: string) =>
     (!input.from || date >= input.from) && (!input.to || date <= input.to);
+  const scheduledWithin = (value: ToDooDateTime) => within(scheduleDisplayDate(value, snapshot.settings.timeZone));
   const base = (id: string, title: string, start: ToDooDateTime): CalendarItem => ({
     component: input.mode === 'todos' ? 'VTODO' : 'VEVENT',
     uid: snapshot.datasetId + '-' + id + '@to-doo',
@@ -1902,15 +1997,24 @@ export function snapshotCalendarItems(
     additionalDates: [],
     raw: '',
   });
+  const plansByOccurrence = new Map<string, ToDooSnapshot['timeBlocks']>();
   for (const block of snapshot.timeBlocks) {
     const occurrence = block.occurrenceId ? occurrences.get(block.occurrenceId) : undefined;
     if (
       block.deletedAt ||
-      !within(block.start.date) ||
       (block.occurrenceId && !occurrence) ||
       (!block.occurrenceId && input.listIds?.length)
     )
       continue;
+    if (input.mode === 'todos') {
+      if (occurrence) {
+        const plans = plansByOccurrence.get(occurrence.id) ?? [];
+        plans.push(block);
+        plansByOccurrence.set(occurrence.id, plans);
+      }
+      continue;
+    }
+    if (!scheduledWithin(block.start)) continue;
     const task = occurrence ? tasks.get(occurrence.taskId) : undefined;
     const item = base(block.id, block.title || task?.title || 'Time block', block.start);
     item.description = task?.description ?? '';
@@ -1923,27 +2027,42 @@ export function snapshotCalendarItems(
       : parsed;
     items.push(item);
   }
-  for (const occurrence of occurrences.values())
-    if (occurrence.due && within(occurrence.due.date)) {
-      const task = tasks.get(occurrence.taskId)!;
-      const item = base(
-        occurrence.id + '-due',
-        task.title + (input.mode === 'todos' ? '' : ' · 截止'),
-        occurrence.due,
-      );
+  for (const occurrence of occurrences.values()) {
+    const task = tasks.get(occurrence.taskId)!;
+    const title = occurrence.titleOverride ?? task.title;
+    const due = occurrence.due;
+    if (input.mode === 'todos') {
+      const plans = (plansByOccurrence.get(occurrence.id) ?? []).sort((a, b) =>
+        dateTimeInstant(a.start, '00:00', snapshot.settings.timeZone).getTime() -
+        dateTimeInstant(b.start, '00:00', snapshot.settings.timeZone).getTime() || a.id.localeCompare(b.id));
+      if (!(due && scheduledWithin(due)) && !plans.some(plan => scheduledWithin(plan.start))) continue;
+      const plan = plans[0]?.start ?? null;
+      const item = base(occurrence.id + '-due', title, plan ?? due!);
       item.description = task.description;
-      item.status = occurrence.status === 'done' ? 'COMPLETED' : null;
+      item.status = { todo: 'NEEDS-ACTION', doing: 'IN-PROCESS', blocked: 'NEEDS-ACTION',
+        done: 'COMPLETED', cancelled: 'CANCELLED', skipped: 'CANCELLED' }[occurrence.status];
+      item.todo = {
+        plan, due, completedAt: occurrence.completedAt,
+        plans: plans.map(({ start, durationMinutes, allDay, dateEndExclusive, title }) =>
+          ({ start, durationMinutes, allDay, dateEndExclusive, title })),
+      };
+      items.push(item);
+    } else if (due && scheduledWithin(due)) {
+      const item = base(occurrence.id + '-due', title + ' · 截止', due);
+      item.description = task.description;
       items.push(item);
     }
+  }
   if (!input.listIds?.length)
     for (const event of snapshot.calendarEvents) {
-      if (event.deletedAt || event.seriesMaster || !within(event.start.date)) continue;
+      if (event.deletedAt || event.seriesMaster || !scheduledWithin(event.start)) continue;
       const e = event as typeof event & Partial<CalendarItem> & { sourceStatus?: string | null };
       items.push({
         ...base(event.id, event.title, event.start),
         uid: event.expandedFromId ? snapshot.datasetId + '-' + event.id + '@to-doo' : event.uid,
         description: event.description,
         end: event.end,
+        ...(event.todo ? { todo: event.todo } : {}),
         allDay: event.allDay,
         recurrenceId: event.expandedFromId ? null : event.recurrenceId,
         recurrenceTimeZone: e.recurrenceTimeZone ?? null,

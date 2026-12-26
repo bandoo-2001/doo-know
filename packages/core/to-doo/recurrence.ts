@@ -37,7 +37,9 @@ export function expandRecurrence(
   let count = 0,
     iterations = 0;
   const end = rule.until && rule.until < to ? rule.until : to;
-  for (let date = rule.anchorDate; date <= end; date = addDays(date, 1)) {
+  // Only a COUNT rule needs the occurrences preceding the requested window.
+  const first = rule.count === null && from > rule.anchorDate ? from : rule.anchorDate;
+  for (let date = first; date <= end; date = addDays(date, 1)) {
     if (++iterations > 366000) throw new Error('重复区间过大，请缩小日期范围');
     const d = new Date(date + 'T00:00:00Z'),
       diff = Math.round((d.getTime() - anchor.getTime()) / dayMs),

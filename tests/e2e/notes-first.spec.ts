@@ -27,11 +27,11 @@ test('keeps note identity, secondary actions and editor preferences usable witho
   await expect(page.locator('.note-header h1')).toBeVisible();
   await expect(page.locator('.note-header h1')).toContainText(name.replace(/\.md$/, ''));
   await expect(page.locator('.cm-gutters')).toBeHidden();
-  await expect(page.getByRole('button', { name: '删除笔记', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '移入回收站', exact: true })).toBeHidden();
   await expect(page.locator('.toolbar').getByRole('button', { name: /^保存/ })).toBeDisabled();
   await page.locator('.cm-content').fill('# 保留本地草稿\n\n切换显示偏好时也不能丢失。');
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
-  await expect(page.getByRole('button', { name: '移动或重命名', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '重命名或移动', exact: true })).toBeFocused();
   await page.getByRole('checkbox', { name: '显示行号', exact: true }).check();
   await expect(page.locator('.cm-gutters')).toBeVisible();
   await expect(page.locator('.cm-content')).toContainText('切换显示偏好时也不能丢失');
@@ -137,4 +137,10 @@ test('explains invalid MCP input and confirms a successful save without sending 
   await page.getByRole('button', { name: '保存 MCP 配置', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'MCP 配置已保存。' })).toBeVisible();
   expect(saves).toBe(1);
+  // Do not leave a narrowed (and potentially missing) resource ceiling for
+  // subsequent API-client tests in the same isolated owner workspace.
+  await input.fill(original);
+  const restored=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/mcp/config'));
+  await page.getByRole('button',{name:'保存 MCP 配置',exact:true}).click();
+  expect((await restored).ok()).toBe(true);
 });

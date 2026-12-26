@@ -1,5 +1,5 @@
 import { test, expect } from '../support/browser-test';
-import { openDocumentNote, saveDocument, insertTable } from '../support/document-editor';
+import { formatButton, openDocumentNote, saveDocument, insertTable } from '../support/document-editor';
 for (const pendingView of ['Markdown 源码', '阅读'])
   test(`组合输入结束后保留最后选择的文档视图与完整草稿（先选择${pendingView}）`, async ({
     page,
@@ -60,7 +60,7 @@ test('链接通过对话框编辑，复杂表格粘贴可取消或明确按文�
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
   await editor.click();
   await page.keyboard.press('End');
-  await page.getByRole('button', { name: '插入链接', exact: true }).click();
+  await (await formatButton(page, '插入链接')).click();
   await page.getByRole('textbox', { name: '链接文字', exact: true }).fill('访问资料');
   await page
     .getByRole('textbox', { name: '链接地址', exact: true })
@@ -223,7 +223,7 @@ test('已有链接的显示文字和地址一起修改，可一次撤销', async
   await openDocumentNote(page, context, '[原链接](https://example.invalid/old)');
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
   await editor.locator('a').click();
-  await page.getByRole('button', { name: '插入链接', exact: true }).click();
+  await (await formatButton(page, '插入链接')).click();
   await page.getByRole('textbox', { name: '链接文字', exact: true }).fill('新文字');
   await page
     .getByRole('textbox', { name: '链接地址', exact: true })

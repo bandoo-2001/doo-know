@@ -12,6 +12,18 @@ export type WorkspaceSearchResult = {
   filenameMatch?: boolean;
   filenameRank?: number;
 };
+
+export function searchHighlightPattern(query: string): RegExp | undefined {
+  const needle = searchNeedle(query);
+  if (!needle || needle.length > 1024) return;
+  const terms = query.trim().startsWith('"') && query.trim().endsWith('"')
+    ? [needle]
+    : needle.split(/\s+/u);
+  const escaped = [...new Set(terms.filter(Boolean))].slice(0, 12)
+    .sort((a, b) => b.length - a.length)
+    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (escaped.length) return new RegExp(escaped.join('|'), 'giu');
+}
 export function filenameResults(
   entries: TreeEntry[],
   query: string,

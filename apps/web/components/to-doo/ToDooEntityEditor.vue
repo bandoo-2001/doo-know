@@ -166,14 +166,19 @@ const outcomeOccurrenceBaseline = {
 const extraFields = ref<InstanceType<typeof ToDooDisclosure>>();
 const formLayout = ref<InstanceType<typeof ToDooFormLayout>>();
 const validationError = ref('');
+let revealingInvalid = false;
 function revealInvalid(event: Event) {
   event.preventDefault();
+  // Native validation can dispatch invalid for several controls in the same submit.
+  if (revealingInvalid) return;
+  revealingInvalid = true;
   const input = event.target as HTMLInputElement;
   validationError.value =
     '请检查' +
     (input.getAttribute('aria-label') || input.closest('label')?.textContent?.trim() || '必填项');
   if (input.closest('.todo-form-extras')) extraFields.value?.expand();
   void nextTick(() => {
+    revealingInvalid = false;
     if (input.isConnected) input.focus({ preventScroll: false });
   });
 }
@@ -893,9 +898,10 @@ defineExpose({
           />
         </div>
       </ToDooDisclosure>
-      <p v-if="validationError" class="todo-error" role="alert">{{ validationError }}</p>
-      <p v-if="model.state.error" class="todo-error" role="alert">{{ model.state.error }}</p>
       <template #actions>
+        <p v-if="validationError || model.state.error" class="todo-error todo-entity-error" role="alert">
+          {{ validationError || model.state.error }}
+        </p>
         <AButton
           v-if="entity"
           html-type="button"
@@ -921,6 +927,16 @@ defineExpose({
 </template>
 
 <style scoped>
+.todo-entity-error {
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--todo-caption-size);
+  line-height: var(--todo-caption-line-height);
+  max-height: min(3.5rem, 20dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .todo-entity-color-control {
   display: flex;
   align-items: center;

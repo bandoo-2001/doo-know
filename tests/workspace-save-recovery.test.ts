@@ -1,3 +1,4 @@
+import * as taskChecks from '../apps/web/task-checks';
 import { readFileSync } from 'node:fs';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import ts from 'typescript';
@@ -15,6 +16,8 @@ import * as clipboard from '../apps/web/copy-text';
 import * as portableDownload from '../apps/web/diagrams/portable-download';
 import * as appShortcuts from '../apps/web/app-shortcuts';
 import * as workspaceMainMenu from '../apps/web/workspace-main-menu';
+import * as toDooReminders from '../apps/web/to-doo-reminders';
+import * as toDooContracts from '../shared/to-doo-contracts';
 import * as workspaceLayout from '../apps/web/workspace-layout';
 import * as navigation from '../apps/web/navigation';
 import * as markdownLinks from '../apps/web/markdown-links';
@@ -79,6 +82,10 @@ async function mount(waitForNote = true) {
   const output: { exports: any } = { exports: {} };
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
+      if (id === '../studio/sync') return { stopSync() {} };
+      if (id === '../task-checks') return taskChecks;
+      if (id === '../offline-notes') return {confirmOfflineLogout:()=>true};
+      if (id === '../incoming-clip') return { takeClip: () => undefined };
       if (id === 'vue') return Vue;
       if (id === '../diagrams/primary-creation') return primaryCreation;
       if (id === '../diagrams/history-restore') return historyRestore;
@@ -139,6 +146,8 @@ async function mount(waitForNote = true) {
       if (id === '../git-sync') return { gitUnsaved: Vue.ref(false) };
       if (id === '../app-shortcuts') return appShortcuts;
       if (id === '../workspace-main-menu') return workspaceMainMenu;
+      if (id === '../to-doo-reminders') return toDooReminders;
+      if (id === '../../../shared/to-doo-contracts') return toDooContracts;
       if (id === '../workspace-layout') return workspaceLayout;
       if (id === '../mcp-settings-draft') return { clearMcpSettings: vi.fn() };
       if (id === '../useNoteDraft')
@@ -851,4 +860,27 @@ it('preserves a draft typed while the clean selected note is being reloaded', as
   expect(state.draft.value).toBe('# Typed while original was loading');
   expect(state.note.value.content).toBe(original.content);
   expect(state.notice.value).toContain('草稿会保留');
+});
+
+it('keeps a revert to the old baseline dirty until a different in-flight write is resolved',async()=>{
+ await mount();
+ let finish!:(value:ReturnType<typeof response>)=>void;
+ const waiting=new Promise<ReturnType<typeof response>>(resolve=>{finish=resolve});
+ mockApi.mockImplementation(async (_url:string,method='GET')=>method==='PUT'?waiting:[]);
+ const operation=state.save();
+ await vi.waitFor(()=>expect(writes()).toHaveLength(1));
+ state.draft.value=original.content;
+ await Vue.nextTick();
+ expect(state.dirty.value).toBe(true);
+ const action=vi.fn();
+ await state.guard(action);
+ expect(action).not.toHaveBeenCalled();
+ expect(state.leaveOpen.value).toBe(true);
+ await state.leave('cancel');
+ finish(response());
+ await operation;
+ expect(state.draft.value).toBe(original.content);
+ expect(state.savedContent.value).toBe('# Submitted');
+ expect(state.dirty.value).toBe(true);
+ expect(clearSaved).not.toHaveBeenCalled();
 });

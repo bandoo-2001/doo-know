@@ -62,6 +62,15 @@ self.addEventListener('activate', (event) => {
 if (shell)
   self.addEventListener('fetch', (event) => {
     const request = event.request;
+    if (request.method === 'POST' && request.mode === 'navigate' &&
+        request.url === self.location.origin + '/receive-share') {
+      event.respondWith(request.formData().then(form => {
+        const params = new URLSearchParams();
+        for (const key of ['title', 'url', 'text']) params.set(key, String(form.get(key) || '').slice(0, 60000));
+        return Response.redirect(self.location.origin + '/#clip?' + params, 303);
+      }));
+      return;
+    }
     if (request.method !== 'GET' || request.headers.has('range')) return;
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return;

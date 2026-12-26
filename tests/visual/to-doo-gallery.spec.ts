@@ -10,7 +10,8 @@ import {
   VISUAL_NOW,
   VISUAL_ORIGIN,
 } from '../support/to-doo-visual-fixture';
-import { expandToDooGroup } from '../support/to-doo-ant-controls';
+import { openToDooDetailProperty } from '../support/to-doo-detail-controls';
+import { expandToDooGroup, selectToDooOption } from '../support/to-doo-ant-controls';
 import { openToDooFocusHistory } from '../support/to-doo-navigation';
 
 const output = resolve('docs/design/to-doo/unified-ui-v2/verification/current-ui');
@@ -96,14 +97,6 @@ async function sourceFingerprint() {
     head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
   };
 }
-async function theme(page: Page, selected: Theme) {
-  await page.evaluate(async (selected) => {
-    const modulePath = '/preferences.ts';
-    const preferences = await import(modulePath);
-    preferences.setEditorPreferences({ theme: selected });
-  }, selected);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', selected);
-}
 async function settle(page: Page) {
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expect(app).toBeVisible();
@@ -130,9 +123,18 @@ async function visit(
     taskFilter: 'all',
     ...query,
   });
+  // Use the same owner-scoped theme preference in Vite and in the static build.
+  await page.addInitScript(
+    ({ key, theme, origin }) => {
+      if (location.origin !== origin || window !== window.top) return;
+      const preferences = JSON.parse(localStorage.getItem(key) || '{}');
+      localStorage.setItem(key, JSON.stringify({ ...preferences, theme }));
+    },
+    { key: preferenceKey, theme: selectedTheme, origin: VISUAL_ORIGIN },
+  );
   await page.goto('/?' + params);
   await settle(page);
-  await theme(page, selectedTheme);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', selectedTheme);
   return settle(page);
 }
 function closeTo(actual: number, expected: number, label: string) {
@@ -141,6 +143,7 @@ function closeTo(actual: number, expected: number, label: string) {
   );
 }
 
+let preferenceKey: string;
 test.beforeAll(async ({ browser }) => {
   await mkdir(output, { recursive: true });
   await writeFile(
@@ -150,6 +153,11 @@ test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext({ baseURL: VISUAL_ORIGIN });
   try {
     await authenticateVisualContext(context);
+    const session = await context.request.get('/api/auth/get-session');
+    expect(session.ok()).toBe(true);
+    const { user } = await session.json();
+    expect(user.id).toBeTruthy();
+    preferenceKey = 'dooknow.preferences.v1:' + encodeURIComponent(user.id);
     seeded = await seedToDooVisual(await context.newPage());
   } finally {
     await context.close();
@@ -226,43 +234,105 @@ for (const job of jobs)
           };
           const app = await visit(page, item.section, selectedTheme, query);
           await expect(app.locator(item.ready).first()).toBeVisible();
-          if (item.section === 'focus')
-            await expect(app.locator('.todo-focus-history-item')).toHaveCount(3);
+          if (item.section === 'focus') {
+            const history = await openToDooFocusHistory(page);
+            await expect(history.locator('.todo-focus-history-item')).toHaveCount(3);
+          }
           if (item.section === 'notifications')
             await expect(
               app
                 .locator('.todo-page-heading')
                 .getByRole('button', { name: '全部标为已读', exact: true }),
             ).toBeEnabled();
-          if (item.section === 'settings')
+          if (item.section === 'settings') {
+            await expandToDooGroup(app, '日期与提醒');
             await expect(app.getByLabel('显示时区', { exact: true })).toBeVisible();
+          }
           if (withDetail)
             await expect(
               app.getByRole('complementary', { name: '任务详情', exact: true }),
             ).toBeVisible();
-          const rect = await app.boundingBox(),
-            header = await app.locator('.todo-topbar').boundingBox(),
-            heading = await app.locator('.todo-page-heading h1').boundingBox();
-          const rail = page.locator('.workspace-main-menu[data-menu-id="to-doo"]');
-          const railVisible = await rail.isVisible();
+          await settle(page);
+          const rect = (await app.boundingBox())!,
+            header = (await app.locator('.todo-topbar').boundingBox())!,
+            pageHeading = (await app.locator('.todo-page-heading').boundingBox())!,
+            heading = (await app.locator('.todo-page-heading h1').boundingBox())!,
+            actions = await app.locator('.todo-page-heading > .todo-actions').boundingBox();
           const sidebar = app.locator(':scope > .todo-sidebar');
+          const rail = sidebar.getByRole('navigation', { name: 'To Doo 主菜单', exact: true });
+          const directory = sidebar.getByRole('navigation', {
+            name: 'To Doo 任务导航',
+            exact: true,
+          });
+          const railVisible = await rail.isVisible();
           const sidebarVisible = await sidebar.isVisible();
-          closeTo(header!.height, 56, item.id + ': header height');
-          closeTo(header!.y, 0, item.id + ': header top');
-          closeTo(header!.x, railVisible ? 64 : 0, item.id + ': header left');
-          if (railVisible)
-            closeTo((await rail.boundingBox())!.width, 64, item.id + ': primary menu');
-          if (sidebarVisible) {
-            closeTo((await sidebar.boundingBox())!.width, 180, item.id + ': context width');
-            closeTo((await sidebar.boundingBox())!.y, 56, item.id + ': context top');
+          const desktop = width > 1000;
+          const taskDirectory = ['tasks', 'board', 'matrix', 'timeline'].includes(item.section);
+          const directoryWidth = taskDirectory
+            ? Math.min(256, Math.max(200, 200 + (width - 1600) / 10))
+            : 0;
+          const sidebarWidth = desktop ? 56 + directoryWidth : 0;
+          await expect(page.locator('.workspace-main-menu[data-menu-id="to-doo"]')).toHaveCount(0);
+          expect(railVisible, item.id + ': module rail visibility').toBe(desktop);
+          expect(sidebarVisible, item.id + ': context visibility').toBe(desktop);
+          closeTo(header.height, 56, item.id + ': header height');
+          closeTo(header.y, 0, item.id + ': header top');
+          closeTo(header.x, 0, item.id + ': header left');
+          if (desktop) {
+            const context = (await sidebar.boundingBox())!;
+            closeTo((await rail.boundingBox())!.width, 56, item.id + ': primary menu');
+            closeTo(context.width, sidebarWidth, item.id + ': context width');
+            closeTo(context.y, 56, item.id + ': context top');
+            if (taskDirectory) {
+              await expect(directory).toBeVisible();
+              const borders = await sidebar.evaluate((element) => {
+                const style = getComputedStyle(element);
+                return parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+              });
+              closeTo(
+                (await directory.boundingBox())!.width + borders,
+                directoryWidth,
+                item.id + ': task directory width',
+              );
+            } else await expect(directory).toHaveCount(0);
+          } else {
+            await expect(
+              app.getByRole('navigation', { name: 'To Doo 快捷导航', exact: true }),
+            ).toBeInViewport();
           }
-          const padding = width <= 1000 ? 16 : 24;
+          // The title follows the page inset inside the available work area.
+          // Settings and habits center their own canvas. The reader reduces the
+          // task list's available space, including its responsive inline gutter.
+          const main = app.locator(':scope > .todo-main');
+          const mainBox = (await main.boundingBox())!;
+          const { available, rem } = await main.evaluate((element) => ({
+            available: element.clientWidth,
+            rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+          }));
+          closeTo(mainBox.x, rect.x + sidebarWidth, item.id + ': main beside navigation');
+          closeTo(mainBox.y, 56, item.id + ': main below header');
+          let padding = desktop ? 24 : 16;
+          let top = ['tasks', 'overview'].includes(item.section) ? 12 : padding;
+          let maxPage = available;
+          if (desktop && (item.section === 'tasks' || item.section === 'focus')) {
+            padding = Math.max(24, Math.min(80, 24 + (available - 1280) / 8));
+            maxPage = 1664 + 2 * padding;
+          } else if (item.section === 'habits') {
+            padding = width <= 600 ? 16 : width <= 1100 ? 24 : 40;
+            top = width <= 600 ? 20 : 28;
+            maxPage = 1440;
+          } else if (item.section === 'settings' && width >= 1100) {
+            maxPage = 62 * rem + 176 + 2 * padding;
+          }
+          const inset = Math.max(0, (available - maxPage) / 2) + padding;
+          closeTo(heading.x, rect.x + sidebarWidth + inset, item.id + ': title/content start');
+          closeTo(pageHeading.y, 56 + top, item.id + ': page title row top');
+          const wrapped = !!actions && actions.y >= heading.y + heading.height;
           closeTo(
-            heading!.x,
-            rect!.x + (sidebarVisible ? 180 : 0) + padding,
-            item.id + ': title/content start',
+            heading.y,
+            56 + top + (wrapped ? 0 : (pageHeading.height - heading.height) / 2),
+            item.id + ': title top',
           );
-          closeTo(heading!.y, 56 + padding, item.id + ': title top');
           const overflow = await page.evaluate(
             () => document.documentElement.scrollWidth - innerWidth,
           );
@@ -272,7 +342,7 @@ for (const job of jobs)
               (await app
                 .getByRole('complementary', { name: '任务详情', exact: true })
                 .boundingBox())!.width,
-              420,
+              width >= 1600 ? Math.min(width / 4, 560) : 400,
               'detail width',
             );
           geometry.push({
@@ -326,8 +396,10 @@ for (const job of jobs)
                 detail.getByRole('button', { name: '保存任务', exact: true }),
               ).toBeVisible();
             } else {
-              await expandToDooGroup(detail, '完成标准与成果');
-              await detail.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
+              const results = await openToDooDetailProperty(subject, 'results');
+              await results
+                .getByRole('button', { name: '创建成果笔记并关联', exact: true })
+                .click();
               const dialog = subject.getByRole('dialog', { name: '创建成果笔记', exact: true });
               await dialog
                 .getByLabel('成果正文（Markdown）', { exact: true })
@@ -358,6 +430,7 @@ for (const job of jobs)
             await expect(dialog).toBeVisible();
             if (editor === 'habit') {
               await dialog.getByLabel('名称', { exact: true }).fill('每天读一点');
+              await selectToDooOption(dialog, '目标', '完成一定数量');
               await dialog.getByRole('spinbutton', { name: '目标数量', exact: true }).fill('20');
               await dialog.getByLabel('单位', { exact: true }).fill('页');
             }

@@ -10,6 +10,7 @@ export type SettingsSection =
   | 'account'
   | 'about';
 export interface EditorPreferences {
+  autoSaveSeconds?: number;
   editorKind: 'document' | 'source';
   mode: 'edit' | 'preview' | 'split';
   wrap: boolean;

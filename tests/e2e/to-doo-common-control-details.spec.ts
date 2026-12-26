@@ -18,7 +18,7 @@ test('linked resources wrap long titles and reminder removal aligns with its sel
     if (request.method() === 'POST' && request.url().endsWith('/api/to-doo/commands')) writes++;
   });
   await page.evaluate(async () => {
-    const runtimePath = '/plugin-runtime.ts',
+    const runtimePath = '/e2e-vue.ts',
       dialogPath = '/components/to-doo/ToDooCaptureDialog.vue',
       formPath = '/components/to-doo/ToDooFormLayout.vue',
       notePath = '/components/to-doo/ToDooNotes.vue',
@@ -33,7 +33,7 @@ test('linked resources wrap long titles and reminder removal aligns with its sel
     const host = document.createElement('div');
     document.body.appendChild(host);
     const tree = [1, 2, 3].map((index) => ({
-      type: 'file',
+      type: 'note',
       id: 'note-' + index,
       name: '关联资料标题与阅读摘录'.repeat(8) + index + '.md',
       path: '参考资料/' + '较长的目录名与完整路径'.repeat(8) + index + '.md',

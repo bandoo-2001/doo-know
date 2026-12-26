@@ -8,6 +8,8 @@ import {
 } from '../support/to-doo-navigation';
 
 async function expectSelectedEntry(page: Page, name: string) {
+  // The previous drawer is still mounted while its closing animation runs.
+  await expect(page.getByRole('dialog', { name: '功能导航', exact: true })).toBeHidden();
   const directory = await openToDooDirectory(page);
   await expect(directory.getByRole('button', { name, exact: true })).toHaveAttribute(
     'aria-current',
@@ -111,4 +113,47 @@ test('closing mobile new-list creation keeps the current list selected', async (
   await expect(editor).not.toBeVisible();
   await expectSelectedEntry(page, name);
   expect(new URL(page.url()).searchParams.get('list')).toBe(listId);
+});
+
+test('list actions near the bottom of a short phone drawer stay within the visible area', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  for (let i = 0; i < 8; i++)
+    await createList(page, '底部操作 ' + i + ' ' + crypto.randomUUID().slice(0, 6));
+  await page.goto('/?view=apps&app=to-doo&appSection=tasks&taskFilter=all');
+  const navigation = await openToDooDirectory(page);
+  const row = navigation.locator('[data-list-id]').last();
+  await row.evaluate(async (element) => {
+    await document.fonts.ready;
+    await Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(a.effect?.getComputedTiming().endTime))
+        .map((a) => a.finished),
+    );
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      if (
+        parent.scrollHeight > parent.clientHeight &&
+        /auto|scroll/.test(getComputedStyle(parent).overflowY)
+      ) {
+        parent.scrollTop +=
+          element.getBoundingClientRect().bottom - parent.getBoundingClientRect().bottom + 8;
+        break;
+      }
+    }
+  });
+  const more = row.getByRole('button', { name: /的更多操作$/ });
+  await more.hover();
+  const position = await more.boundingBox();
+  expect(position!.y).toBeGreaterThan(490);
+  await more.click();
+  const menu = page.getByRole('menu', { name: /清单操作$/ });
+  const remove = menu.getByRole('menuitem', { name: '删除清单' });
+  await expect(remove).toBeInViewport({ ratio: 0.95 });
+  await remove.click();
+  const confirmation = page.getByRole('dialog', { name: '删除清单' });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirmation).toBeHidden();
 });

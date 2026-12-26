@@ -22,7 +22,7 @@ import ToDooPageToolbar from './ToDooPageToolbar.vue';
 import ToDooSectionHeader from './ToDooSectionHeader.vue';
 import { useToDooClock } from '../../to-doo-time';
 import { useToDooConfirm } from '../../to-doo-controls';
-import type { ToDooEntityKind, ToDooEntityMap } from '../../../../shared/to-doo-contracts';
+import type { ToDooEntityKind, ToDooEntityMap, ToDooSnapshot } from '../../../../shared/to-doo-contracts';
 import { shiftToDooDate, toDooLocalDate, type ToDooWorkbench } from '../../to-doo-workbench';
 import { toDooAnniversaryDate as nextToDooAnniversary } from '../../../../shared/to-doo-anniversaries';
 import {
@@ -39,6 +39,9 @@ const props = defineProps<{
   context?: string;
   contextualNavigation?: boolean;
   listId?: string;
+  habitId?: string;
+  anniversaryId?: string;
+  reminderDate?: string;
   historyRequest?: number;
   historyDate?: string;
   historyRange?: { from: string; to: string };
@@ -64,12 +67,17 @@ const today = computed(() =>
 void props.model.ensureListCatalog();
 const lists = computed(() => props.model.taskLists());
 const scopedList = computed(() => lists.value.find((list) => list.id === props.listId));
-const habits = computed(
-  () =>
-    state.snapshot?.habits.filter(
-      (h) => !h.deletedAt && (!props.listId || h.listId === props.listId),
-    ) || [],
-);
+const linkedHabit = ref<ToDooEntityMap['habit']>();
+const linkedAnniversary = ref<ToDooEntityMap['anniversary']>();
+const selectedAnniversaryId = ref('');
+const reminderTargetError = ref('');
+const rhythmRoot = ref<HTMLElement>();
+const habits = computed(() => {
+  const rows = state.snapshot?.habits ?? [];
+  const linked = linkedHabit.value;
+  return (linked && !rows.some(h => h.id === linked.id) ? [linked, ...rows] : rows)
+    .filter(h => !h.deletedAt && (!props.listId || h.listId === props.listId));
+});
 const habitList = (habit: ToDooEntityMap['habit']) =>
   lists.value.find((list) => list.id === habit.listId);
 const localHabitPane = ref('today');
@@ -228,23 +236,33 @@ async function readHabitEntries(key: string) {
     datasetId = state.snapshot?.datasetId;
   habitLoading.value = true;
   habitError.value = '';
-  const values: ToDooEntityMap['habitEntry'][] = [];
-  let cursor: string | undefined, version: string | undefined;
   try {
-    do {
-      const params = new URLSearchParams({ kind: 'habitEntry', ...habitRange.value, limit: '200' });
-      if (cursor) params.set('cursor', cursor);
-      const snapshot = await props.model.request('/api/to-doo/state?' + params);
-      if (token !== habitEpoch || key !== habitQueryKey.value || props.section !== 'habits') return;
-      if (datasetId && snapshot.datasetId !== datasetId)
-        throw Error('数据空间已变化，请刷新页面后再查看习惯记录');
-      version ??= snapshot.version;
-      if (version !== snapshot.version) throw Error('读取期间记录有更新，请重试读取习惯记录');
-      values.push(...snapshot.habitEntries);
-      cursor = snapshot.page.nextCursor || undefined;
-    } while (cursor);
-    habitEntries.value = values;
-    appliedHabitQuery.value = key;
+    // Background reminder checkpoints can advance the store between pages.
+    // Discard the whole partial read and retry from page one, never mix versions.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const values: ToDooEntityMap['habitEntry'][] = [];
+      const seen = new Set<string>();
+      let cursor: string | undefined, version: string | undefined;
+      do {
+        const params = new URLSearchParams({ kind: 'habitEntry', ...habitRange.value, limit: '200' });
+        if (cursor) params.set('cursor', cursor);
+        const snapshot = await props.model.request('/api/to-doo/state?' + params);
+        if (token !== habitEpoch || key !== habitQueryKey.value || props.section !== 'habits' || !clockActive.value) return;
+        if (datasetId && snapshot.datasetId !== datasetId)
+          throw Error('数据空间已变化，请刷新页面后再查看习惯记录');
+        version ??= snapshot.version;
+        if (version !== snapshot.version) break;
+        values.push(...snapshot.habitEntries);
+        cursor = snapshot.page.nextCursor || undefined;
+        if (cursor && seen.has(cursor)) throw Error('习惯记录分页异常，请刷新后重试');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      if (cursor) continue;
+      habitEntries.value = values;
+      appliedHabitQuery.value = key;
+      return;
+    }
+    throw Error('读取期间记录有更新，请重试读取习惯记录');
   } catch (cause) {
     if (token === habitEpoch)
       habitError.value = cause instanceof Error ? cause.message : String(cause);
@@ -253,7 +271,7 @@ async function readHabitEntries(key: string) {
   }
 }
 watch(
-  () => [clockActive.value, props.section, habitQueryKey.value],
+  [clockActive, () => props.section, habitQueryKey],
   () => {
     if (clockActive.value && props.section === 'habits') void loadHabitEntries();
     else {
@@ -269,13 +287,14 @@ onUnmounted(() => {
   habitEpoch++;
   delete state.externalDirty.habits;
 });
-const anniversaries = computed(
-  () =>
-    state.snapshot?.anniversaries
-      .filter((a) => !a.deletedAt)
-      .map((a) => ({ entity: a, next: nextToDooAnniversary(a, today.value) }))
-      .sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999')) || [],
-);
+const anniversaries = computed(() => {
+  const rows = state.snapshot?.anniversaries ?? [];
+  const linked = linkedAnniversary.value;
+  return (linked && !rows.some(a => a.id === linked.id) ? [linked, ...rows] : rows)
+    .filter(a => !a.deletedAt)
+    .map(a => ({ entity: a, next: nextToDooAnniversary(a, today.value) }))
+    .sort((a, b) => (a.next || '9999').localeCompare(b.next || '9999'));
+});
 const filteredAnniversaries = computed(() =>
   anniversaries.value.filter(({ next }) => {
     if (anniversaryFilter.value === 'all') return true;
@@ -466,6 +485,60 @@ watch(
     for (const key of Object.keys(quantities)) delete quantities[key];
     for (const key of Object.keys(quantityErrors)) delete quantityErrors[key];
   },
+);
+watch(
+  () => [clockActive.value, props.section, props.habitId, props.anniversaryId, props.reminderDate, state.snapshot?.datasetId] as const,
+  async ([active, section, habitId, anniversaryId, date, dataset], previous, onCleanup) => {
+    let current = true;
+    onCleanup(() => { current = false; });
+    if (!active) return;
+    linkedHabit.value = undefined;
+    linkedAnniversary.value = undefined;
+    selectedAnniversaryId.value = '';
+    reminderTargetError.value = '';
+    const kind = section === 'habits' ? 'habit' : section === 'anniversaries' ? 'anniversary' : undefined;
+    const id = kind === 'habit' ? habitId : kind === 'anniversary' ? anniversaryId : undefined;
+    if (!dataset || !kind || !id) {
+      if (previous?.[2] && section === 'habits') returnToHabitToday();
+      return;
+    }
+    try {
+      const getTarget = (snapshot: ToDooSnapshot | null | undefined) =>
+        (kind === 'habit' ? snapshot?.habits : snapshot?.anniversaries)?.find(row => row.id === id);
+      let target = getTarget(state.snapshot);
+      if (!target) {
+        const query = new URLSearchParams({ kind, ids: id, limit: '1' });
+        const result = await props.model.request('/api/to-doo/state?' + query) as ToDooSnapshot;
+        if (!current || result.datasetId !== dataset) return;
+        target = getTarget(result);
+      }
+      if (!target || target.deletedAt) throw Error('提醒对应的事项已移除或暂不可用');
+      if (kind === 'habit' && 'startDate' in target) {
+        linkedHabit.value = target;
+        if (date && validHabitDate(date)) {
+          if (!selectHabitDate(date, target)) selectedHabitDate.value = date;
+        } else returnToHabitToday();
+        const rule = getHabitRule(target, habitRecordDate(target));
+        if (rule.frequency !== 'daily') expandedHabitGroups.periodDone = true;
+        expandedHabitGroups.done = expandedHabitGroups.rest = true;
+        if (habitPane.value !== 'today') habitPane.value = 'today';
+        openHabitStatistics(target);
+      } else if (kind === 'anniversary' && 'calendar' in target) {
+        linkedAnniversary.value = target;
+        selectedAnniversaryId.value = id;
+        if (anniversaryFilter.value !== 'all') anniversaryFilter.value = 'all';
+        await nextTick();
+        if (current) {
+          const card = rhythmRoot.value?.querySelector<HTMLElement>('[data-reminder-anniversary="true"]');
+          card?.scrollIntoView?.({ block: 'nearest' });
+          card?.focus({ preventScroll: true });
+        }
+      }
+    } catch (cause) {
+      if (current) reminderTargetError.value = cause instanceof Error ? cause.message : '暂时无法打开提醒事项';
+    }
+  },
+  { immediate: true, flush: 'post' },
 );
 function closeNumeric() {
   if (state.busy) return;
@@ -661,6 +734,7 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
 }
 </script>
 <template>
+  <AAlert v-if="reminderTargetError" type="warning" :message="reminderTargetError" role="alert" />
   <KeepAlive
     ><ToDooFocus
       v-if="section === 'focus'"
@@ -888,6 +962,7 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       />
       <AButton v-if="anniversaries.some(a => !a.next) && anniversaryFilter !== 'all'" type="text" @click="anniversaryFilter = 'all'">{{ anniversaries.filter(a => !a.next).length }} 项日期待核对</AButton>
     </ToDooPageToolbar>
+    <div ref="rhythmRoot">
     <section v-for="group in anniversaryGroups" :key="group.id" class="todo-anniversary-group">
       <ToDooSectionHeader v-if="group.label" :title="group.label" />
       <div class="todo-anniversaries">
@@ -898,6 +973,8 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
           :data-card-style="a.entity.appearance?.style || 'bloom'"
           :data-card-palette="a.entity.appearance?.palette || 'rose'"
           :aria-label="'纪念日 ' + a.entity.name"
+          :data-reminder-anniversary="a.entity.id === selectedAnniversaryId ? 'true' : undefined"
+          :tabindex="a.entity.id === selectedAnniversaryId ? -1 : undefined"
         >
           <div class="todo-anniversary-face">
           <ToDooAnniversaryArt v-if="a.entity.appearance?.style === 'photo' && a.entity.appearance.image"
@@ -934,12 +1011,17 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
               a.entity.description ||
               a.entity.noteRefs.length ||
               a.entity.reminders.length ||
+              a.entity.id === selectedAnniversaryId ||
               (a.entity.calendar !== 'lunar' && a.entity.date !== a.next)
             "
             class="todo-anniversary-details"
+            :open="a.entity.id === selectedAnniversaryId || undefined"
           >
             <summary :aria-label="a.entity.name + ' · 查看详情'">查看详情</summary>
             <div class="todo-anniversary-details-content">
+              <p v-if="a.entity.id === selectedAnniversaryId && reminderDate" class="todo-muted">
+                提醒日期 <time :datetime="reminderDate">{{ reminderDate }}</time>
+              </p>
               <p
                 v-if="a.entity.calendar !== 'lunar' && a.entity.date !== a.next"
                 class="todo-muted"
@@ -963,6 +1045,7 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
         </article>
       </div>
     </section>
+    </div>
     <AEmpty
       v-if="!anniversaries.length"
       class="todo-empty"

@@ -1,7 +1,8 @@
-import { reactive, watch } from 'vue';
-import type { ToDooTaskFilter } from './navigation';
+import { reactive, toRaw, watch } from 'vue';
+import type { ToDooRouteSelection, ToDooTaskFilter } from './navigation';
 import {
   TO_DOO_COLLECTIONS,
+  toDooCompletedOnly,
   toDooCommandSchema,
   toDooEntitySchemas,
   resolveToDooStatusSelection,
@@ -15,22 +16,15 @@ import {
   type ToDooFilterCondition,
   type ToDooOccurrence,
   type ToDooQuery,
+  type ToDooWindowSizes,
   type ToDooSnapshot,
   type ToDooTask,
 } from '../../shared/to-doo-contracts';
 import { mergeToDooTaskDraft, sameToDooDraftValue, type ToDooDraftConflict } from './to-doo-draft-merge';
 import { checkedToDooQueryUrl, toDooIdQueryBatches, toDooQueryCursorReserve } from './to-doo-query-batches';
 export type { ToDooDraftConflict } from './to-doo-draft-merge';
-export type ToDooRequest = (url: string, method?: string, body?: unknown) => Promise<any>;
-export type ToDooSelection = {
-  appPage?: string;
-  task?: string;
-  occurrence?: string;
-  list?: string;
-  date?: string;
-  calendarView?: 'week' | 'month';
-  taskFilter?: ToDooTaskFilter;
-};
+export type ToDooRequest = (url: string, method?: string, body?: unknown, options?: { timeoutMs?: number; signal?: AbortSignal }) => Promise<any>;
+export type ToDooSelection = ToDooRouteSelection;
 export type ToDooInput = ToDooCommand extends infer C
   ? C extends { requestId: string }
     ? Omit<C, 'requestId'>
@@ -370,8 +364,7 @@ export function toDooItemMatchesDateRange(
 ) {
   const dates = [
     ...item.blocks.map((block) => toDooDisplayTime(block.start, timeZone).date),
-    item.occurrence?.due ? toDooDisplayTime(item.occurrence.due, timeZone).date : undefined,
-    item.occurrence?.scheduledDate,
+    item.occurrence?.due ? toDooDisplayTime(item.occurrence.due, timeZone).date : item.occurrence?.scheduledDate,
   ];
   return dates.some((date) => date && (!from || date >= from) && (!to || date <= to));
 }
@@ -573,6 +566,10 @@ export function deriveToDooItems(
       if (filter.group && !match(filter.group)) return false;
       return true;
     });
+  if (sort === 'manual' && toDooCompletedOnly(filter)) {
+    const completion = (row: ToDooItem) => row.occurrence?.completedAt ?? row.occurrence?.updatedAt ?? '';
+    return rows.sort((a, b) => completion(b).localeCompare(completion(a)) || b.key.localeCompare(a.key));
+  }
   if (sort === 'due') {
     const zone = data.settings.timeZone;
     const deadlines = new Map(rows.map((row) => {
@@ -633,10 +630,40 @@ export function focusElapsed(session: ToDooEntityMap['focusSession'], now = Date
         0,
       );
 }
-export function createToDooWorkbench(request: ToDooRequest, options: {
+export function createToDooWorkbench(transport: ToDooRequest, options: {
+  workspace?: boolean;
   recoveryScope?: string;
   taskContextVisible?: () => boolean;
 } = {}) {
+  // Share concurrent reads only within this editor and never across a write.
+  const inflight = new Map<string, Promise<any>>();
+  const cachedViews = new Map<string, { data: ToDooSnapshot; at: number }>();
+  let pendingView: { url: string; controller: AbortController } | undefined;
+  let windowSizes: ToDooWindowSizes = {};
+  // A tree lookup or an appended page can add tasks that weren't part of
+  // the server's child check. Only the original window can certify leaves.
+  let leaves = new Set<string>();
+  const request: ToDooRequest = (url, method, body, config) => {
+    if (!options.workspace) return transport(url, method, body, config);
+    if (method && method !== 'GET') {
+      inflight.clear();
+      cachedViews.clear();
+      return transport(url, method, body, config);
+    }
+    const existing = inflight.get(url);
+    if (existing) return existing;
+    const read = transport(url, method, body, config).finally(() => {
+      if (inflight.get(url) === read) inflight.delete(url);
+    });
+    inflight.set(url, read);
+    return read;
+  };
+  function cancelView() {
+    if (!pendingView) return;
+    inflight.delete(pendingView.url);
+    pendingView.controller.abort();
+    pendingView = undefined;
+  }
   const state = reactive({
     snapshot: null as ToDooSnapshot | null,
     selectedTaskId: '',
@@ -657,6 +684,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     operationLoading: false,
     operationError: '',
     localWarning: '',
+    detail: null as { taskId: string; data: ToDooSnapshot } | null,
     detailPages: {} as Record<string, ToDooSnapshot['page']>,
     detailCollectionPages: {} as Record<string, NonNullable<ToDooSnapshot['collectionPages']>>,
     collectionLoading: false,
@@ -671,6 +699,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     loading: false,
     busy: false,
     preparingTaskAction: false,
+    toggles: new Map<string, boolean>(),
+    waitingForWrite: false,
+    catalogError: false,
     error: '',
     conflict: false,
     conflictDraftKey: '',
@@ -1096,6 +1127,66 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
   watch(() => [state.newTaskDrafts, state.pendingMutation, state.drafts, state.draftConflicts, state.draftRecurrenceScopes],
     persistRecovery, { deep: true });
   let generation = 0;
+  let navigation = 0;
+  let writing: Promise<unknown> | undefined;
+  let toggleTail: Promise<void> | undefined;
+
+  // Paint each click immediately, but keep the command/recovery slot single-writer.
+  // Resolve the action against the original execution, never a later selection.
+  function queueToggle(occurrence: ToDooOccurrence, done: boolean, run: () => Promise<void>) {
+    if (!options.workspace) return run();
+    const { id, revision } = occurrence;
+    const dataset = state.snapshot?.datasetId;
+    if (!dataset || state.toggles.has(id)) return;
+    const previous = toggleTail ?? writing;
+    state.toggles.set(id, done);
+    const apply = async () => {
+      try {
+        if (previous) await previous;
+        if (state.snapshot?.datasetId !== dataset) return;
+        if (state.pendingMutation) {
+          state.localWarning = '上次保存结果还未确认，后续勾选已还原，请核对后再操作。';
+          return;
+        }
+        const current = state.snapshot.occurrences.find(row => row.id === id);
+        if (!current || current.deletedAt || current.revision !== revision) {
+          if (!current || (current.status === 'done') !== done)
+            state.localWarning = '排队的任务已变化，请重新核对状态。';
+          return;
+        }
+        await run();
+        if (state.error && (state.toggles.size > 1 || state.waitingForWrite)) {
+          const task = state.snapshot?.tasks.find(row => row.id === occurrence.taskId);
+          state.localWarning = task ? '「' + task.title + '」' + state.error : state.error;
+        }
+      } catch (cause) {
+        state.error = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        state.toggles.delete(id);
+      }
+    };
+    const queued = apply();
+    toggleTail = queued;
+    return queued.finally(() => { if (toggleTail === queued) toggleTail = undefined; });
+  }
+
+  // Only external view changes wait; a command's own reconciliation reads
+  // call load() directly and must never wait on the command itself.
+  async function loadView(query: ToDooQuery = state.query, append = false) {
+    const intent = ++navigation;
+    state.waitingForWrite = !!(options.workspace && (toggleTail || writing));
+    if (state.waitingForWrite) {
+      try {
+        while (toggleTail || writing) {
+          await (toggleTail ?? writing);
+          if (intent !== navigation) return;
+        }
+      } finally {
+        if (intent === navigation) state.waitingForWrite = false;
+      }
+    }
+    return load(query, append);
+  }
   let taskContextRead = 0;
   const taskContextVisible = () => options.taskContextVisible?.() !== false;
   const key = () => state.selectedTaskId + '@' + state.selectedOccurrenceId;
@@ -1451,6 +1542,15 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     retainCommandTaskMetadata(before, source, next);
     result.snapshot = completed;
   }
+  const statisticsReadWarning = '操作已保存，但当前范围统计暂时无法核对，请刷新后查看。';
+  // A status/record/draft warning has its own recovery path. An accepted scoped
+  // summary only resolves the previous statistics warning, never another one.
+  function confirmScopedStatistics(data: ToDooSnapshot) {
+    if (state.localWarning !== statisticsReadWarning || !data.statistics) return;
+    if ((state.query.from && state.query.from !== data.statistics.from) ||
+        (state.query.to && state.query.to !== data.statistics.to)) return;
+    state.localWarning = '';
+  }
   /** Re-read only affected metadata windows; offset cursors must come from this query. */
   async function reconcileCommandMetadata(next: ToDooSnapshot, source: ToDooSnapshot,
     before: ToDooSnapshot, result: ToDooCommandResult, ticket: number, refreshCore = false,
@@ -1592,6 +1692,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     delete summary.kind;
     delete summary.cursor;
     delete summary.all;
+    let statisticsVerified = false;
     try {
       const params = new URLSearchParams(Object.entries(summary).filter(([,value]) => value !== undefined)
         .map(([key,value]) => [key, Array.isArray(value) ? value.join(',') : typeof value === 'object' ? JSON.stringify(value) : String(value)]));
@@ -1599,9 +1700,13 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       if (!current() || data.datasetId !== before.datasetId) return false;
       next.statistics = clone(data.statistics);
       next.reminderUnreadCount = data.reminderUnreadCount;
+      statisticsVerified = true;
     } catch {
       if (!current()) return false;
-      state.localWarning = '操作已保存，但当前范围统计暂时无法核对，请刷新后查看。';
+      // A default command receipt may cover a different reporting interval.
+      next.statistics = clone(state.snapshot!.statistics);
+      next.reminderUnreadCount = state.snapshot!.reminderUnreadCount;
+      if (!state.localWarning) state.localWarning = statisticsReadWarning;
     }
     if (!current()) return false;
     if ([...observations].some(([kind,key]) => windowKey(kind) !== key)) {
@@ -1626,7 +1731,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       if (latestPage) next.collectionPages = { ...next.collectionPages, [kind]: clone(latestPage) };
     }
     if (!refreshedPrimary) next.page = clone(state.snapshot!.page);
-    return current();
+    if (!current()) return false;
+    if (statisticsVerified) confirmScopedStatistics(next);
+    return true;
   }
   function completeCommandSnapshot(next: ToDooSnapshot, source: ToDooSnapshot, result: ToDooCommandResult) {
     const completed = clone(next);
@@ -1672,7 +1779,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     if (state.selectedTaskId !== id || occurrenceId !== undefined && state.selectedOccurrenceId !== occurrenceId)
       taskContextRead++;
     state.selectedTaskId = id;
-    const data = state.snapshot,
+    const data = taskDetail(id),
       task = data?.tasks.find((t) => t.id === id);
     const retained = occurrenceId && state.drafts[id + '@' + occurrenceId];
     const exact = data?.occurrences.find((o) => o.id === occurrenceId && o.taskId === id);
@@ -1701,6 +1808,10 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
   }
   function adopt(data: ToDooSnapshot, append = false) {
     const changedDataset = state.snapshot?.datasetId !== data.datasetId;
+    if (changedDataset && state.snapshot) {
+      cachedViews.clear();
+      leaves.clear();
+    }
     if (changedDataset || state.snapshot?.version !== data.version) state.taskAncestors = {};
     if (changedDataset) state.listCatalog = [];
     if (changedDataset) {
@@ -1730,6 +1841,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       state.selectedTaskId = '';
       state.selectedOccurrenceId = '';
       state.selectedIds = [];
+      state.detail = null;
       state.detailPages = {};
       state.detailCollectionPages = {};
       state.pendingOperations = [];
@@ -1745,6 +1857,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         (data[collection] as ToDooEntity[]).forEach((v) => merged.set(v.id, v));
         (next[collection] as ToDooEntity[]) = [...merged.values()];
       }
+      // A detail read can include extra tasks or a newer revision. It cannot
+      // certify the original page for a delta from a different revision.
+      if (state.snapshot.version === data.version) next.workspace = state.snapshot.workspace;
       state.snapshot = next;
     } else state.snapshot = data;
     if (changedDataset) {
@@ -1834,7 +1949,18 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     ].filter((list) => !list.deletedAt);
   }
   let requestedCatalogVersion = '';
+  function rememberWindow(data: ToDooSnapshot) {
+    const parents = new Set(data.workspace?.parentTaskIds);
+    leaves = new Set(data.workspace ? data.tasks.filter(task => !parents.has(task.id)).map(task => task.id) : []);
+    const filter = state.query.filter;
+    if (!data.workspace || !data.collectionPages?.list || data.collectionPages.list.truncated ||
+      state.query.listIds || filter?.listIds || filter?.group || filter?.includeArchived || filter?.includeDeleted) return;
+    state.listCatalog = data.lists;
+    catalogVersion = data.datasetId + ':' + data.version;
+    state.catalogError = false;
+  }
   function ensureListCatalog(): Promise<void> {
+    if (!state.snapshot) return Promise.resolve();
     const wanted = state.snapshot?.datasetId + ':' + state.snapshot?.version;
     if (catalogRead) {
       // A mutation may arrive during a paginated read for the preceding revision.
@@ -1860,10 +1986,13 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
           throw Error('清单较多，请先完成目录载入');
         if (cursor) seen.add(cursor);
       } while (cursor);
+      if (state.snapshot?.version !== version) return;
       state.listCatalog = lists;
+      state.catalogError = false;
       catalogVersion = dataset + ':' + version;
     })()
       .catch((cause) => {
+        state.catalogError = true;
         state.error = cause instanceof Error ? cause.message : String(cause);
       })
       .finally(() => {
@@ -1914,7 +2043,48 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     }
     throw Error('任务层级较深，请先展开对应父任务再重试');
   }
-  async function load(query: ToDooQuery = state.query, append = false) {
+  // Always validate against the server's dataset/version before reusing a page.
+  // Don't cache time-dependent notifications, overdue filters or manual refreshes.
+  async function readView(params: URLSearchParams, reuse: boolean) {
+    const key = '/api/to-doo/state?' + params;
+    if (!options.workspace || !state.query.view || state.query.kind || state.query.kinds || state.query.cursor) {
+      cancelView();
+      return request(key) as Promise<ToDooSnapshot>;
+    }
+    const cacheable = !state.query.filter?.overdue && !state.query.filter?.group &&
+      ['tasks', 'matrix', 'board', 'calendar', 'timeline', 'focus'].includes(state.query.view);
+    const hit = reuse && cacheable ? cachedViews.get(key) : undefined;
+    params.set('workspace', '1');
+    if (hit && Date.now() - hit.at < 15000)
+      params.set('cached', JSON.stringify([hit.data.datasetId, hit.data.version]));
+    const url = '/api/to-doo/state?' + params;
+    if (pendingView?.url !== url) {
+      cancelView();
+      pendingView = { url, controller: new AbortController() };
+    }
+    const owner = pendingView;
+    try {
+      const data = await request(url, 'GET', undefined, { signal: owner.controller.signal });
+      if (data.unchanged && hit) return clone(hit.data);
+      if (cacheable && data.workspace && pendingView === owner) {
+        cachedViews.delete(key);
+        if (cachedViews.size >= 4) cachedViews.delete(cachedViews.keys().next().value!);
+        cachedViews.set(key, { data: clone(data), at: Date.now() });
+      }
+      return data as ToDooSnapshot;
+    } finally {
+      if (pendingView === owner) pendingView = undefined;
+    }
+  }
+  function includeRelated(data: ToDooSnapshot) {
+    if (data.workspace?.relatedTasks?.length) {
+      data.tasks = [...data.tasks, ...data.workspace.relatedTasks];
+      delete data.workspace.relatedTasks;
+    }
+    return data;
+  }
+  async function load(query: ToDooQuery = state.query, append = false, restoreWindow = false) {
+    const previousQuery = state.query;
     const ticket = ++generation;
     state.loading = true;
     state.error = '';
@@ -1939,9 +2109,13 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         );
     });
     try {
-      const data = await request('/api/to-doo/state?' + params.toString());
+      if (restoreWindow && Object.keys(windowSizes).length)
+        params.set('windowSizes', JSON.stringify(windowSizes));
+      const data = includeRelated(await readView(params, !restoreWindow && query !== previousQuery));
       if (ticket === generation) {
+        if (!append && !restoreWindow) windowSizes = {};
         adopt(data, append);
+        if (!append) rememberWindow(data);
         if (pendingStatusReceipts.size) {
           const records = await readCommittedStatuses(state.snapshot!, ticket);
           if (ticket !== generation) return data as ToDooSnapshot;
@@ -1954,12 +2128,44 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         await hydrateTaskAncestors(ticket);
         if (ticket !== generation || state.snapshot?.datasetId !== data.datasetId) return data as ToDooSnapshot;
         await restoreSelectedTaskContext();
+        if (!append && !state.query.cursor && ticket === generation && !state.error &&
+            state.snapshot?.datasetId === data.datasetId)
+          confirmScopedStatistics(data);
       }
       return data as ToDooSnapshot;
     } catch (e) {
       if (ticket === generation) state.error = e instanceof Error ? e.message : String(e);
     } finally {
       if (ticket === generation) state.loading = false;
+    }
+  }
+  // A task tree has a different scope and cursor from the list (e.g. Today
+  // may exclude every child). Keep just the active tree and its loaded history.
+  function taskDetail(id = state.selectedTaskId) {
+    return state.detail?.taskId === id && state.detail.data.version === state.snapshot?.version
+      ? state.detail.data : state.snapshot;
+  }
+  function retainDetail(id: string, data: ToDooSnapshot, append = false) {
+    if (!options.workspace || data.datasetId !== state.snapshot?.datasetId) return;
+    const prior = append && state.detail?.taskId === id ? state.detail.data : undefined;
+    const next = { ...data };
+    if (prior) {
+      for (const name of Object.values(TO_DOO_COLLECTIONS)) {
+        const rows = new Map<string, ToDooEntity>();
+        for (const row of prior[name]) rows.set(row.id, row);
+        for (const row of data[name]) rows.set(row.id, row);
+        (next[name] as ToDooEntity[]) = [...rows.values()];
+      }
+    }
+    state.detail = { taskId: id, data: next };
+  }
+  function updateDetail(source: ToDooSnapshot) {
+    const detail = state.detail;
+    if (!detail || detail.data.datasetId !== source.datasetId) return;
+    // Include changed rows (even those which just left the list filter).
+    // Unchanged detail rows must not be replaced with the visible list window.
+    if (source.workspace?.baseVersion === detail.data.version) {
+      retainDetail(detail.taskId, source, true);
     }
   }
   function adoptDetail(data: ToDooSnapshot, id?: string) {
@@ -1978,7 +2184,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       };
     }
   }
-  async function ensureTask(id: string, cursor?: string, current: () => boolean = () => true) {
+  async function ensureTask(id: string, cursor?: string, current: () => boolean = () => true, detailOnly = false) {
     const ticket = generation, datasetId = state.snapshot?.datasetId;
     const owns = () => ticket === generation && state.snapshot?.datasetId === datasetId && current();
     try {
@@ -1991,7 +2197,11 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       )) as ToDooSnapshot;
       if (!owns()) return;
       if (datasetId && data.datasetId !== datasetId) throw Error('资料库已变化，请重新载入任务');
-      adoptDetail(data, id);
+      retainDetail(id, data, !!cursor);
+      if (detailOnly && state.snapshot?.workspace && data.version === state.snapshot.version) {
+        state.detailPages[id] = data.page;
+        state.detailCollectionPages[id] = data.collectionPages ?? {};
+      } else adoptDetail(data, id);
       return data;
     } catch (e) {
       if (owns()) state.error = e instanceof Error ? e.message : String(e);
@@ -2006,7 +2216,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       (occurrenceId ? !!state.snapshot?.occurrences.some(o => o.id === occurrenceId && o.taskId === id && !o.deletedAt)
         : !!state.snapshot?.occurrences.some(o => o.taskId === id && !o.deletedAt));
     if (!force && ready()) return owns();
-    const page = await ensureTask(id, undefined, owns);
+    const page = await ensureTask(id, undefined, owns, ready());
     if (!page || !owns()) return false;
     if (!page.tasks.some(task => task.id === id)) {
       state.error = '任务已变化或不可用，当前输入仍保留';
@@ -2024,6 +2234,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         const outerPages = state.snapshot?.collectionPages;
         // This single-ID lookup is entity metadata, not a replacement for the
         // task graph's execution-history cursor or its collection totals.
+        retainDetail(id, exact, true);
         adoptDetail(exact);
         if (state.snapshot) state.snapshot.collectionPages = outerPages;
         if (occurrence.deletedAt) {
@@ -2042,7 +2253,8 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     const id = state.selectedTaskId, occurrenceId = state.selectedOccurrenceId;
     if (!id || !taskContextVisible()) return;
     const current = () => taskContextVisible() && state.selectedTaskId === id && state.selectedOccurrenceId === occurrenceId;
-    if (await ensureTaskContext(id, occurrenceId || undefined, current) && current())
+    const stale = state.detail?.taskId === id && state.detail.data.version !== state.snapshot?.version;
+    if (await ensureTaskContext(id, occurrenceId || undefined, current, stale) && current())
       selectTask(id, occurrenceId || undefined);
   }
   async function nextCollectionPage(kind: ToDooEntityKind, taskId?: string) {
@@ -2064,16 +2276,33 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
           Array.isArray(v) ? v.join(',') : typeof v === 'object' ? JSON.stringify(v) : String(v),
         );
     });
+    if (!taskId && options.workspace) params.set('workspace', '1');
     state.collectionLoading = true;
     state.error = '';
     try {
-      const data = (await request('/api/to-doo/state?' + params.toString())) as ToDooSnapshot;
+      const data = includeRelated(await request('/api/to-doo/state?' + params.toString()));
       if (ticket !== generation || state.snapshot?.datasetId !== datasetId) return;
       if (data.datasetId !== datasetId) throw Error('资料库已变化，请重新载入任务');
+      if (!taskId && options.workspace) {
+        // Include partial tail pages too, without advancing an unrelated collection.
+        windowSizes[kind] = (windowSizes[kind] ?? meta.limit) + meta.limit;
+        if (state.snapshot?.workspace && state.snapshot.version !== data.version &&
+            withinWindowBudget()) {
+          // Never label the old head with a newer tail's revision. A later
+          // delta would otherwise silently reuse rows edited on another device.
+          return load({ ...state.query, cursor: undefined }, false, true);
+        }
+        const parents = new Set(data.workspace?.parentTaskIds);
+        if (data.workspace && state.snapshot?.version === data.version) {
+          for (const row of data.tasks) if (!parents.has(row.id)) leaves.add(row.id);
+        }
+      }
       const outerPage = state.snapshot?.page,
         outerPages = { ...state.snapshot?.collectionPages };
-      adoptDetail(data);
+      if (!taskId || !state.snapshot?.workspace || state.snapshot.version !== data.version)
+        adoptDetail(data);
       if (taskId) {
+        retainDetail(taskId, data, true);
         state.detailCollectionPages[taskId] = {
           ...state.detailCollectionPages[taskId],
           [kind]: data.collectionPages?.[kind] || data.page,
@@ -2211,10 +2440,89 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       state.localWarning = '';
     return accepted;
   }
-  async function execute(input: ToDooInput, notice = '已保存', taskSaveWindow?: {
+  // A single server response owns the scoped cursors, summary and changed
+  // rows. Window sizes are independent of the signed continuation page sizes.
+  function withinWindowBudget() {
+    return Object.values(windowSizes).every(size => size <= 10000) &&
+      Object.values(windowSizes).reduce((sum, n) => sum + n, 0) <= 30000;
+  }
+  function projectedView() {
+    return options.workspace && state.snapshot?.workspace && withinWindowBudget() &&
+      !state.loading && !state.collectionLoading && !state.query.cursor &&
+      ['tasks', 'board', 'matrix', 'calendar', 'timeline', 'overview', 'focus'].includes(state.query.view || '') &&
+      Object.keys(state.query).every(key => ['view', 'listIds', 'filter', 'limit', 'from', 'to'].includes(key) ||
+        state.query[key as keyof ToDooQuery] === undefined);
+  }
+  function knownLeaf(taskId: string) {
+    return projectedView() && leaves.has(taskId);
+  }
+  function commandScope(command: ToDooCommand) {
+    const data = state.snapshot;
+    if (!data || !projectedView()) return;
+    if (!['create_task', 'update_task', 'set_occurrence_status', 'change_recurrence', 'batch_tasks',
+      'save_entity', 'delete_entity', 'apply_template', 'preview_plan', 'apply_plan', 'materialize_occurrences',
+      'save_outcome', 'import_entities'].includes(command.action)) return;
+    return {
+      datasetId: data.datasetId, version: data.version, query: clone(state.query),
+      windowSizes: { ...windowSizes },
+      requireLeaf: command.action === 'set_occurrence_status' && !command.payload.cascade &&
+        command.payload.status === 'done',
+    };
+  }
+  function applyWorkspaceReply(result: ToDooCommandResult, before: ToDooSnapshot) {
+    const source = result.snapshot, scope = source.workspace!;
+    const next = { ...source, workspace: { parentTaskIds: scope.parentTaskIds } };
+    if (!scope.window || (scope.baseVersion && before.version !== scope.baseVersion)) return false;
+    for (const collection of Object.values(TO_DOO_COLLECTIONS)) {
+      const previous = toRaw(before[collection]) as ToDooEntity[];
+      const changed = source[collection] as ToDooEntity[];
+      const ids = scope.window[collection] || [];
+      const byId = new Map<string, ToDooEntity>();
+      if (scope.baseVersion) {
+        if (collection === 'tasks') {
+          // A filtered completion can temporarily remove the task; undo
+          // brings it back with the same definition and a new execution.
+          for (const task of Object.values(state.taskAncestors)) byId.set(task.id, task);
+        }
+        for (const row of previous) byId.set(row.id, row);
+      }
+      for (const row of changed) byId.set(row.id, row);
+      const rows: ToDooEntity[] = [];
+      for (const id of ids) {
+        const value = byId.get(id);
+        // Deletion may pull a previously unseen row onto the last visible page.
+        if (!value) return false;
+        rows.push(value);
+      }
+      (next[collection] as ToDooEntity[]) = rows.length === previous.length &&
+        rows.every((row, i) => row === previous[i]) ? previous : rows;
+    }
+    updateDetail(source);
+    adopt(next);
+    rememberWindow(next);
+    retainCommandTaskMetadata(before, source, next);
+    // Consumers of a receipt also need confirmed rows outside the filter.
+    const receipt = { ...next };
+    for (const collection of Object.values(TO_DOO_COLLECTIONS)) {
+      const visible = new Set(next[collection].map(row => row.id));
+      const extra = source[collection].filter(row => !visible.has(row.id));
+      if (extra.length) (receipt[collection] as ToDooEntity[]) = [...next[collection], ...extra];
+    }
+    result.snapshot = receipt;
+    return true;
+  }
+  function execute(...args: Parameters<typeof runCommand>) {
+    if (!options.workspace || state.busy || state.preparingTaskAction) return runCommand(...args);
+    const work = runCommand(...args);
+    writing = work;
+    return work.finally(() => { if (writing === work) writing = undefined; });
+  }
+
+  async function runCommand(input: ToDooInput, notice = '已保存', taskSaveWindow?: {
     snapshot: ToDooSnapshot; draftKey: string; submitted: ToDooTask;
   }, deferred: readonly DeferredReadback[] = [], captureDraft?: ToDooNewTaskDraft) {
     if (state.busy || state.preparingTaskAction) return;
+    cancelView();
     // Only the latest write can offer an undo; this state is never recovery data.
     state.completionFeedback = null;
     completionUndo = undefined;
@@ -2235,7 +2543,8 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     }
     const command =
       state.pendingMutation || ({ ...normalized, requestId: crypto.randomUUID() } as ToDooCommand);
-    const commandWindow = taskSaveWindow?.snapshot ||
+    const workspace = commandScope(command);
+    const commandWindow = workspace ? state.snapshot! : taskSaveWindow?.snapshot ||
       (state.snapshot && usesTaskWorkset(command) ? clone(state.snapshot) : undefined);
     const metadataWindow = commandWindow || (state.snapshot ? clone(state.snapshot) : undefined);
     const commandQuery = fingerprint(state.query);
@@ -2252,7 +2561,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     }).map(([draftKey]) => draftKey);
     const statusBefore =
       command.action === 'set_occurrence_status' && state.snapshot
-        ? clone({
+        ? workspace ? state.snapshot : clone({
             datasetId: state.snapshot.datasetId,
             tasks: state.snapshot.tasks,
             occurrences: state.snapshot.occurrences,
@@ -2293,7 +2602,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     const ticket = ++generation;
     state.loading = false;
     try {
-      const result = (await request('/api/to-doo/commands', 'POST', command)) as ToDooCommandResult;
+      const result = (await request('/api/to-doo/commands', 'POST', workspace ? { ...command, workspace } : command)) as ToDooCommandResult;
       if (command.action === 'create_task' && commandWindow &&
           (commandWindow.datasetId !== result.snapshot.datasetId || state.snapshot?.datasetId !== commandWindow.datasetId)) return;
       const capture = state.pendingQuickCapture;
@@ -2349,6 +2658,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         state.notice = notice;
         return result;
       }
+      const scopedReply = !!(workspace && result.snapshot.workspace?.window);
+      if (scopedReply && (ticket !== generation || fingerprint(state.query) !== commandQuery ||
+          state.snapshot?.datasetId !== result.snapshot.datasetId)) return result;
       let statusRecords = new Map<string, ToDooOccurrence>();
       if (statusBefore) {
         if (
@@ -2365,7 +2677,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
           });
         statusRecords = await readCommittedStatuses(result.snapshot, ticket);
         if (state.snapshot?.datasetId !== statusBefore.datasetId) return result;
-        if (ticket === generation) {
+        if (scopedReply && ticket === generation) {
+          if (!applyWorkspaceReply(result, metadataWindow!)) await load({ ...state.query, cursor: undefined }, false, true);
+        } else if (ticket === generation) {
           const source = await commandSource(result, metadataWindow!, ticket);
           if (!source) return result;
           const next = clone(source);
@@ -2397,6 +2711,8 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
           retainCommandTaskMetadata(metadataWindow!, source, next);
         }
         if (ticket === generation) mergeCommittedStatuses(statusRecords);
+      } else if (scopedReply) {
+        if (!applyWorkspaceReply(result, metadataWindow!)) await load({ ...state.query, cursor: undefined }, false, true);
       } else if (commandWindow)
         await adoptCommandWorkset(result, commandWindow, ticket, [
           ...deferred,
@@ -2423,6 +2739,12 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         adopt(next);
         result.snapshot = completeCommandSnapshot(next, source, result);
       } else adopt(result.snapshot);
+      if (scopedReply && state.detail && state.detail.data.version !== state.snapshot?.version) {
+        // A concurrent edit or replay has no matching delta baseline.
+        if (state.detail.taskId === state.selectedTaskId && taskContextVisible())
+          await restoreSelectedTaskContext();
+        else state.detail = null;
+      }
       if (command.action === 'set_occurrence_status') {
         const affected = new Set([
           command.payload.id,
@@ -2781,9 +3103,11 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
             throw Error('资料库或任务范围已变化，请重新确认子任务范围');
           data.tasks.forEach((task) => tasks.set(task.id, task));
           data.occurrences.forEach((occurrence) => occurrences.set(occurrence.id, occurrence));
-          const outerPages = state.snapshot?.collectionPages;
-          adoptDetail(data);
-          if (state.snapshot) state.snapshot.collectionPages = outerPages;
+          if (!options.workspace) {
+            const outerPages = state.snapshot?.collectionPages;
+            adoptDetail(data);
+            if (state.snapshot) state.snapshot.collectionPages = outerPages;
+          }
           cursor = data.collectionPages?.[kind]?.nextCursor || data.page.nextCursor || undefined;
           if (
             (cursor && (visited.has(cursor) || visited.size >= 20)) ||
@@ -2799,6 +3123,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
   }
   async function statusChildCount(taskId: string) {
     statusConfirmationGraphs.delete(taskId);
+    if (knownLeaf(taskId)) return 0;
     const datasetId = state.snapshot?.datasetId;
     try {
       const graph = await readStatusGraph([taskId]);
@@ -2955,30 +3280,30 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         return;
       }
     }
-    for (const id of ids) {
+    const ticket = generation, datasetId = state.snapshot?.datasetId;
+    const filter = JSON.stringify({
+      includeDeleted: operation === 'restore' || !!state.filter.includeDeleted,
+      includeArchived: !!state.filter.includeArchived,
+    });
+    const treeUrl = (part: string[]) => '/api/to-doo/state?' + new URLSearchParams({
+      taskIds: part.join(','), includeTree: 'true', kinds: 'task', limit: '500', filter,
+    });
+    // The command verifies every member's revision. Reuse certified leaves
+    // and group the remaining trees within the URL and cursor budgets.
+    const lookups = ids.filter(id => operation === 'restore' || !knownLeaf(id));
+    for (const batch of toDooIdQueryBatches(lookups, id => id, treeUrl,
+      { maxCount: 50, field: 'taskIds', reserve: toDooQueryCursorReserve })) {
       let cursor: string | undefined;
       const visited = new Set<string>();
-      let pages = 0;
       do {
         try {
-          const data = (await request(
-            '/api/to-doo/state?taskIds=' +
-              encodeURIComponent(id) +
-              '&includeTree=true&kinds=task&limit=500&filter=' +
-              encodeURIComponent(
-                JSON.stringify({
-                  includeDeleted: operation === 'restore' || !!state.filter.includeDeleted,
-                  includeArchived: !!state.filter.includeArchived,
-                }),
-              ) +
-              (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
-          )) as ToDooSnapshot;
+          const data = await request(batch.url + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')) as ToDooSnapshot;
+          if (ticket !== generation || state.snapshot?.datasetId !== datasetId || data.datasetId !== datasetId)
+            throw Error('资料库或任务范围已变化，请重新执行操作');
           adoptDetail(data);
           cursor = data.page.nextCursor || undefined;
-          if (cursor && (visited.has(cursor) || ++pages >= 20)) {
-            state.error = '当前子树较大，请分批选择后再执行';
-            return;
-          }
+          if (cursor && (visited.has(cursor) || visited.size >= 20))
+            throw Error('当前子树较大，请分批选择后再执行');
           if (cursor) visited.add(cursor);
         } catch (e) {
           state.error = e instanceof Error ? e.message : String(e);
@@ -3015,7 +3340,9 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
   }
   const nextPage = () =>
     state.snapshot?.page.nextCursor
-      ? load({ ...state.query, cursor: state.snapshot.page.nextCursor }, true)
+      ? options.workspace && state.snapshot.workspace && !state.snapshot.page.kind
+        ? nextCollectionPage('task')
+        : load({ ...state.query, cursor: state.snapshot.page.nextCursor }, true)
       : Promise.resolve();
   async function retryPending() {
     const pending = state.pendingMutation;
@@ -3147,10 +3474,14 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
         if (ticket !== generation || state.snapshot?.datasetId !== datasetId || data.datasetId !== datasetId)
           throw Error('资料库或任务范围已变化，请重新执行操作');
         // Preparation loads metadata, not additional result rows into the visible filtered list.
-        for (const task of data.tasks) state.taskAncestors[task.id] = clone(task);
         if (state.snapshot) {
           const fresh = new Map(data.tasks.map((task) => [task.id, task]));
-          state.snapshot.tasks = state.snapshot.tasks.map((task) => clone(fresh.get(task.id) || task));
+          for (const [index, task] of state.snapshot.tasks.entries()) {
+            const updated = fresh.get(task.id);
+            if (updated && updated.revision !== task.revision) state.snapshot.tasks[index] = clone(updated);
+            fresh.delete(task.id);
+          }
+          for (const task of fresh.values()) state.taskAncestors[task.id] = clone(task);
         }
         cursor = data.collectionPages?.task?.nextCursor || data.page.nextCursor || undefined;
         if (cursor && (visited.has(cursor) || visited.size >= 20)) throw Error('当前子树较大，请分批处理');
@@ -3165,7 +3496,8 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     }
     state.preparingTaskAction = true;
     try {
-      await readActionTasks(taskIds, includeDescendants);
+      if (!(taskIds.length && !hasUnsavedChanges() && taskIds.every(knownLeaf)))
+        await readActionTasks(taskIds, includeDescendants);
       if (state.busy || state.pendingMutation) {
         state.error = '操作状态已变化，请先等待保存或核对原操作';
         return null;
@@ -3314,7 +3646,13 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
     getDraftRecurrenceScope,
     setDraftRecurrenceScope,
     request,
-    load,
+    cancelView() {
+      navigation++;
+      state.waitingForWrite = false;
+      cancelView();
+    },
+    queueToggle,
+    load: loadView,
     nextPage,
     loadPendingOperations,
     newTaskDraft,
@@ -3336,6 +3674,7 @@ export function createToDooWorkbench(request: ToDooRequest, options: {
       ),
     retryPending,
     ensureTask,
+    taskDetail,
     ensureTaskContext,
     nextCollectionPage,
     nextTaskCollectionPage: (id: string, kind: ToDooEntityKind) => nextCollectionPage(kind, id),

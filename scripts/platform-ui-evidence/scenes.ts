@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { closeSidebar, showSidebar, showMainMenu, openFeatureSettings, setFeatureSwitch } from '../../tests/support/settings-navigation';
 import { showSource, showRead, showSplit } from '../../tests/support/editor-navigation';
 import { clickNoteAction } from '../../tests/support/note-actions';
+import { formatButton } from '../../tests/support/document-editor';
 import { openGraphPanel, chooseGraphMode } from '../../tests/support/graph-navigation';
 import { openPrimaryDiagram } from './workspace-scenes';
 import type { Scene, SceneEnv } from './model';
@@ -96,7 +97,7 @@ export const scenes: Scene[] = [
   note('split', ['WS-026'], 'Source with live preview', '.document-body', async ({ page }) => { await showSplit(page); }),
   note('read', ['WS-027'], 'Saved reading preview', '.preview-panel', async ({ page }) => { await showRead(page); }),
   note('note-more', ['WS-028'], 'Open note actions', '.note-action-menu', click('更多操作')),
-  ...[['note-move', 'WS-017', '移动或重命名'], ['note-trash', 'WS-020', '删除笔记'], ['note-history', 'WS-064', '历史版本']].map(([id, sourceId, name]): Scene => ({
+  ...[['note-move', 'WS-017', '重命名或移动'], ['note-trash', 'WS-020', '移入回收站'], ['note-history', 'WS-064', '历史版本']].map(([id, sourceId, name]): Scene => ({
     ...note(id, [sourceId], name, sourceId === 'WS-064' ? '.note-history-dialog' : '.n-modal:visible, .ant-modal:visible, .ant-modal-confirm:visible', async ({ page }) => { await clickNoteAction(page, name); }), window: true, representative: true })),
   { id: 'note-copy', sourceIds: ['WS-019'], title: '创建文档副本', state: 'Real saved note copy dialog before confirmation', role: 'owner', path: '/?folder=00-Inbox', target: dialog('创建文档副本'), window: true,
     open: async ({ page, fixture }) => { const note = await fixture.api('/api/notes/' + fixture.noteId); const name = note.relativePath.split('/').at(-1).replace(/\.md$/, ''); await page.locator('.folder-entry-open').filter({ hasText: name }).first().click({ button: 'right' }); await page.getByRole('menuitem', { name: '创建副本', exact: true }).click(); }, tests: ['tests/e2e/document-copy.spec.ts'] },
@@ -107,13 +108,17 @@ export const scenes: Scene[] = [
       await expect(form.getByRole('combobox', { name: '导入目录', exact: true })).toBeVisible(); await expect(form.getByLabel('选择 Markdown 文件', { exact: true })).toBeVisible();
       await expect(form.getByRole('button', { name: '完成', exact: true })).toBeEnabled(); }, window: true, tests: ['tests/e2e/portable-data.spec.ts'] },
   ...[['quick-insert', 'WS-042', '快捷插入'], ['properties', 'WS-043', '笔记属性'], ['markdown-paste', 'WS-044', '按 Markdown 粘贴'], ['backlinks', 'WS-046', '反向引用'], ['insert-whiteboard', 'WS-102', '插入白板']].map(([id, sourceId, name]): Scene => ({
-    ...note(id, [sourceId], name, '.n-modal:visible, .ant-modal:visible, .settings-overlay:visible', async env => { await source(env); await button(env.page, name).click(); }), window: true, tests: ['tests/e2e/editor-secondary-menus.spec.ts', 'tests/e2e/note-backlinks.spec.ts'] })),
+    ...note(id, [sourceId], name, '.n-modal:visible, .ant-modal:visible, .settings-overlay:visible', async env => {
+      await source(env);
+      if (name === '笔记属性' || name === '反向引用') await clickNoteAction(env.page, name);
+      else await (await formatButton(env.page, name)).click();
+    }), window: true, tests: ['tests/e2e/editor-secondary-menus.spec.ts', 'tests/e2e/note-backlinks.spec.ts'] })),
   note('source-find', ['WS-045'], 'Source find and replace', '.cm-search, .editor-search', async env => { await source(env); await env.page.locator('.cm-content').click(); await env.page.keyboard.press('Control+h'); await expect(env.page.getByRole('textbox', { name: '查找内容', exact: true })).toBeVisible(); }),
   note('outline', ['WS-047'], 'Document outline', '[aria-label="本文章节"]:visible', async ({ page }) => { if (!await page.getByRole('navigation', { name: '本文章节', exact: true }).isVisible()) await button(page, '章节目录').click(); }),
   { ...note('rich-editor', ['WS-024', 'WS-029', 'WS-083'], 'Rich document editor and actual formatting controls', '.document-body', rich), requires: 'document-editor', representative: true },
   ...[['paragraph', 'WS-030', '段落格式'], ['insert-table', 'WS-031', '插入表格'], ['text-color', 'WS-032', '文字颜色']].map(([id, sourceId, name]): Scene => ({
     ...note(id, [sourceId], name, sourceId === 'WS-030' ? '[role="listbox"][aria-label="段落样式"]' : sourceId === 'WS-031' ? '[role="dialog"][aria-label="插入表格"]' : '.text-color-palette', async env => { await rich(env); if (sourceId === 'WS-030') await env.page.getByRole('combobox', { name, exact: true }).click(); else await button(env.page, name).click(); }), requires: 'document-editor', window: true, representative: true })),
-  { ...note('rich-link', ['WS-037'], 'Edit document link fields', '.document-link-fields', async env => { await rich(env); await env.page.getByRole('textbox', { name: '文档正文', exact: true }).click(); await button(env.page, '插入链接').click(); }), requires: 'document-editor', window: true },
+  { ...note('rich-link', ['WS-037'], 'Edit document link fields', '.document-link-fields', async env => { await rich(env); await env.page.getByRole('textbox', { name: '文档正文', exact: true }).click(); await (await formatButton(env.page, '插入链接')).click(); }), requires: 'document-editor', window: true },
   { ...note('rich-table-context', ['WS-034'], 'Contextual table controls', '[role="toolbar"][aria-label="表格操作"]', async env => { await rich(env); await env.page.locator('.tiptap td').first().click(); }), requires: 'document-editor', window: true },
   ...[['private', 'WS-114'], ['active', 'WS-115'], ['expired', 'WS-116'], ['revoked', 'WS-117']].map(([state, sourceId]): Scene => ({
     ...note('share-' + state, ['WS-099', sourceId], 'Share ' + state, '.share-dialog', async env => {

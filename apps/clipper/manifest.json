@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "DooKnow 剪藏",
+  "description": "将当前网页或选区交给自己的 DooKnow 预览。",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": { "default_popup": "popup.html", "default_title": "剪藏至 DooKnow" }
+}

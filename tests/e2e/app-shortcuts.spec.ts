@@ -1,3 +1,4 @@
+import { returnFromToDoo } from '../support/to-doo-navigation';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 import { showMainMenu, closeSidebar } from '../support/settings-navigation';
@@ -68,17 +69,13 @@ test('returning to the default menu respects the unsaved To Doo confirmation bef
   await zone.fill('Etc/GMT+5');
   const originalURL = page.url();
   const menu = page.getByRole('navigation', { name: '工作区', exact: true });
-  await showMainMenu(page);
-  await page.locator('.workspace-footer').getByRole('button', { name: '返回 DooKnow', exact: true }).click();
-  await closeSidebar(page);
+  await returnFromToDoo(page);
   const confirm = page.getByRole('dialog', { name: '尚有未保存内容', exact: true });
   await expect(confirm).toBeVisible();
   await confirm.getByRole('button', { name: '继续编辑', exact: true }).click();
   await expect(page).toHaveURL(originalURL);
   await expect(zone).toHaveValue('Etc/GMT+5');
-  await showMainMenu(page);
-  await page.locator('.workspace-footer').getByRole('button', { name: '返回 DooKnow', exact: true }).click();
-  await closeSidebar(page);
+  await returnFromToDoo(page);
   await confirm.getByRole('button', { name: '放弃更改并离开', exact: true }).click();
   await showMainMenu(page);
   await menu.getByRole('button', { name: '博客', exact: true }).click();

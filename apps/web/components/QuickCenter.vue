@@ -7,12 +7,17 @@ import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { api } from '../api';
 import { filenameResults, mergeSearchResults, type WorkspaceSearchResult } from '../search-results';
 import Icon from './Icon.vue';
-const props = defineProps<{ entries: TreeEntry[]; hasNote: boolean }>();
+const props = defineProps<{
+  entries: TreeEntry[];
+  hasNote: boolean;
+  initialAction?: 'task' | 'schedule';
+}>();
 const emit = defineEmits<{
   close: [];
   command: [id: string];
   open: [entry: WorkspaceSearchResult, query: string];
   task: [task: Pick<NoteTask, 'task' | 'list'> & { occurrence?: string }];
+  schedule: [date: string];
 }>();
 const q = ref(''),
   search = ref<HTMLInputElement>(),
@@ -26,14 +31,33 @@ const creating = ref(false),
   writing = ref(false),
   title = ref(''),
   error = ref('');
-let retry: { title: string; requestId: string } | undefined;
+const scheduling = ref(false),
+  date = ref(''),
+  time = ref('09:00'),
+  timeZone = ref(''),
+  duration = ref(30),
+  loadingZone = ref(false);
+const valid = computed(
+  () =>
+    !!title.value.trim() &&
+    (!scheduling.value ||
+      (!!timeZone.value &&
+        !!date.value &&
+        !!time.value &&
+        Number.isInteger(duration.value) &&
+        duration.value >= 1 &&
+        duration.value <= 1440)),
+);
+let retry: { signature: string; requestId: string } | undefined;
 const actions = [
   ['note', '新建笔记', 'write'],
+  ['whiteboard', '新建白板', 'write'],
   ['daily', '今日日记', 'calendar'],
   ['weekly', '本周周记', 'calendar'],
   ['monthly', '本月月报', 'calendar'],
   ['template', '从模板新建', 'file'],
   ['task', '新建任务', 'task'],
+  ['schedule', '新建日程', 'calendar'],
   ['ai', 'AI 知识助手', 'sparkles'],
   ['tasks', '打开 To Doo', 'task'],
   ['calendar', '日程日历', 'calendar'],
@@ -59,6 +83,27 @@ function selectScope(key: keyof typeof scopes) {
   scope.value = key;
   search.value?.focus();
 }
+const extraHits = ref<WorkspaceSearchResult[]>([]);
+watch([term, scope, () => props.entries], ([q, range], _, cleanup) => {
+  extraHits.value = [];
+  if (q.length < 2 || range === 'tasks' || range === 'actions') return;
+  let cancelled = false;
+  const timer = setTimeout(async () => {
+    const module = await import('../smart-filename').catch(() => undefined);
+    if (!module) return;
+    if (cancelled) return;
+    const entries =
+      range === 'all'
+        ? props.entries
+        : props.entries.filter((e) => (range === 'notes' ? e.type === 'note' : e.type !== 'note'));
+    const ranked = await module.rankedNames(entries, q, 12, () => cancelled);
+    if (!cancelled) extraHits.value = ranked;
+  }, 180);
+  cleanup(() => {
+    cancelled = true;
+    clearTimeout(timer);
+  });
+});
 const localHits = computed(() => {
   if (!term.value || scope.value === 'tasks' || scope.value === 'actions') return [];
   const entries =
@@ -67,7 +112,7 @@ const localHits = computed(() => {
       : props.entries.filter((entry) =>
           scope.value === 'notes' ? entry.type === 'note' : entry.type !== 'note',
         );
-  return filenameResults(entries, term.value, '', 12);
+  return [...filenameResults(entries, term.value, '', 12), ...extraHits.value].slice(0, 12);
 });
 const choices = computed(() => {
   const query = term.value;
@@ -108,7 +153,8 @@ const choices = computed(() => {
       detail: '',
       kind: '操作',
       icon,
-      run: () => (id === 'task' ? newTask('') : emit('command', id)),
+      run: () =>
+        id === 'task' || id === 'schedule' ? newTask('', id === 'schedule') : emit('command', id),
     });
   }
   if (query && (scope.value === 'all' || scope.value === 'tasks'))
@@ -122,28 +168,65 @@ const choices = computed(() => {
     });
   return list;
 });
-async function newTask(text: string) {
+async function loadZone() {
+  if (loadingZone.value || timeZone.value) return;
+  loadingZone.value = true;
+  error.value = '';
+  try {
+    const [settings, { toDooLocalDate }] = await Promise.all([
+      api<{ timeZone: string; defaultDurationMinutes: number }>('/api/to-doo/settings'),
+      import('../to-doo-workbench'),
+    ]);
+    date.value = toDooLocalDate(new Date(), settings.timeZone);
+    duration.value = settings.defaultDurationMinutes;
+    timeZone.value = settings.timeZone;
+  } catch {
+    if (scheduling.value) error.value = '无法读取日历时区，请重试。';
+  } finally {
+    loadingZone.value = false;
+  }
+}
+async function newTask(text: string, schedule = false) {
+  scheduling.value = schedule;
   title.value = text;
   creating.value = true;
   error.value = '';
+  if (schedule) void loadZone();
   await nextTick();
   search.value?.focus();
 }
 async function saveTask() {
   const value = title.value.trim();
-  if (!value || writing.value) return;
-  if (retry?.title !== value) retry = { title: value, requestId: crypto.randomUUID() };
+  if (!valid.value || writing.value) return;
   writing.value = true;
   error.value = '';
   try {
+    const start = { date: date.value, time: time.value, timeZone: timeZone.value };
+    if (scheduling.value) {
+      const { toDooDisplayTime } = await import('../to-doo-workbench');
+      const resolved = toDooDisplayTime(start, start.timeZone);
+      if (resolved.date !== start.date || resolved.time !== start.time)
+        throw Error('所选时间在此时区不存在，请调整日期或时间。');
+    }
+    const command = scheduling.value
+      ? {
+          action: 'save_entity',
+          payload: {
+            kind: 'timeBlock',
+            entity: { title: value, start, durationMinutes: duration.value },
+          },
+        }
+      : { action: 'create_task', payload: { title: value } };
+    const signature = JSON.stringify(command);
+    if (retry?.signature !== signature) retry = { signature, requestId: crypto.randomUUID() };
     const response = await api<{ ids: string[] }>('/api/to-doo/commands', 'POST', {
-      action: 'create_task',
+      ...command,
       requestId: retry.requestId,
-      payload: { title: value },
     });
     if (!response.ids[0]) throw Error('请核对创建结果');
     window.dispatchEvent(new Event('dooknow-to-doo-changed'));
-    emit('task', { task: response.ids[0], list: null });
+    if (scheduling.value) emit('schedule', start.date);
+    else emit('task', { task: response.ids[0], list: null });
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -234,12 +317,16 @@ function keydown(e: KeyboardEvent) {
   active.value = (active.value + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
   results.value?.children[active.value]?.scrollIntoView({ block: 'nearest' });
 }
-onMounted(() => nextTick(() => search.value?.focus()));
+onMounted(() =>
+  props.initialAction
+    ? newTask('', props.initialAction === 'schedule')
+    : nextTick(() => search.value?.focus()),
+);
 </script>
 <template>
   <AModal
     :open="true"
-    :title="creating ? '新建收集箱任务' : '统一搜索与快捷操作'"
+    :title="creating ? (scheduling ? '新建日程' : '新建收集箱任务') : '统一搜索与快捷操作'"
     :width="620"
     :footer="null"
     centered
@@ -253,12 +340,31 @@ onMounted(() => nextTick(() => search.value?.focus()));
         <input
           v-model="title"
           ref="search"
-          aria-label="新任务标题"
-          placeholder="任务标题"
+          :aria-label="scheduling ? '日程标题' : '新任务标题'"
+          :placeholder="scheduling ? '日程标题' : '任务标题'"
           :disabled="writing"
           maxlength="256"
           @keydown="keydown"
         />
+        <template v-if="scheduling">
+          <p v-if="loadingZone" role="status">正在读取日历时区…</p>
+          <AButton v-else-if="!timeZone" @click="loadZone">重试读取日历</AButton>
+          <template v-else>
+            <p class="hint">按 {{ timeZone }} 时区添加到 To Doo 日历</p>
+            <div class="schedule-fields">
+              <label>日期<input v-model="date" type="date" :disabled="writing" /></label>
+              <label>开始时间<input v-model="time" type="time" :disabled="writing" /></label>
+              <label
+                >时长（分钟）<input
+                  v-model.number="duration"
+                  type="number"
+                  min="1"
+                  max="1440"
+                  :disabled="writing"
+              /></label>
+            </div>
+          </template>
+        </template>
         <p v-if="error" role="alert">{{ error }}</p>
         <div class="buttons">
           <AButton
@@ -268,9 +374,9 @@ onMounted(() => nextTick(() => search.value?.focus()));
               nextTick(() => search?.focus());
             "
             >返回</AButton
-          ><AButton type="primary" :disabled="!title.trim()" :loading="writing" @click="saveTask"
-            >创建任务</AButton
-          >
+          ><AButton type="primary" :disabled="!valid" :loading="writing" @click="saveTask">{{
+            scheduling ? '创建日程' : '创建任务'
+          }}</AButton>
         </div>
       </template>
       <template v-else>
@@ -330,7 +436,17 @@ onMounted(() => nextTick(() => search.value?.focus()));
   </AModal>
 </template>
 <style scoped>
+.schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 8px;
+}
+.schedule-fields label,
+.schedule-fields input {
+  min-width: 0;
+}
 .quick input {
+  box-sizing: border-box;
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;

@@ -14,9 +14,9 @@ test('Git credential help follows platform and authentication choices without su
 }) => {
   await expect(page.getByText('第一次使用可直接选择', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: '从 GitHub／Gitee 导入', exact: true }).click();
-  await expect(
-    page.getByRole('complementary', { name: '云端仓库入门', exact: true }),
-  ).toContainText('公开仓库只读取');
+  const guideBox=page.locator('details[aria-label="云端仓库入门"]');
+  await guideBox.locator('summary').click();
+  await expect(guideBox).toContainText('公开仓库只读取');
   await page.getByRole('button', { name: '添加凭据', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加凭据', exact: true });
   const guide = dialog.getByRole('complementary', { name: '访问令牌申请指南', exact: true });
@@ -57,6 +57,7 @@ test('feature prerequisites and guides are available before enabling built-in fe
       changes.push(r.url());
   });
   await page.getByRole('button', { name: '设置 MCP 连接', exact: true }).click();
+  await page.getByRole('button',{name:'OAuth 接入',exact:true}).click();
   await expect(page.getByText('OAuth 需要客户端和授权浏览器可达的 HTTPS 站点。', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '设置版本记录', exact: true }).click();
   await expect(page.getByLabel('提交作者', { exact: true })).toBeVisible();

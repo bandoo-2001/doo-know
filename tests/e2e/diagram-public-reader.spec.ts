@@ -44,6 +44,12 @@ for (const documentType of ['whiteboard', 'mindmap', 'flowchart']) {
     await page.route(`**${base}/assets/preview`, (route) =>
       route.fulfill({ contentType: 'image/png', body: png }),
     );
+    // This fixture exercises the client-only reader. The real SSR endpoint would
+    // correctly reject this synthetic token before the mocked API can run.
+    await page.route('**/s/' + token, async route => {
+      const shell = await page.request.get('/');
+      await route.fulfill({ contentType: 'text/html', body: await shell.text() });
+    });
     await page.goto('/s/' + token);
     const preview = page.getByRole('img', { name: '公开预览', exact: true });
     await expect(preview).toBeVisible();
@@ -74,7 +80,10 @@ test('图形原件下载需在分享设置中明确开启，并可再次关闭',
   const note = await response.json();
   await page.goto('/?note=' + note.id);
   await page.getByRole('button', { name: '分享', exact: true }).click();
-  const checkbox = page.getByRole('checkbox', { name: '允许下载图形原件', exact: true });
+  const share = page.getByRole('dialog', { name: '分享笔记', exact: true });
+  const checkbox = share.getByRole('checkbox', { name: '允许下载图形原件', exact: true });
+  await expect(checkbox).toBeHidden();
+  await share.getByText('图形原件选项', { exact: true }).click();
   await expect(checkbox).not.toBeChecked();
   await checkbox.check();
   let saved = page.waitForResponse(

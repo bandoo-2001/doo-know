@@ -400,6 +400,10 @@ function currentDetail(taskId: string, occurrenceId: string) {
   );
 }
 const local = props.model.newTaskDraft(props.parentTaskId, props.listId);
+function updateNewTitle(title: string) {
+  local.title = title;
+  local.literalTitle = false;
+}
 const repeatClock = computed(() => toDooDraftRepeatClock(local));
 const quick = computed(() =>
   parseToDooQuickEntry(
@@ -474,29 +478,30 @@ const currentListName = computed(() =>
     ? state.snapshot?.lists.find((list) => list.id === form.value?.task.listId)?.name || '所属清单'
     : '收集箱',
 );
+const details = computed(() => props.model.taskDetail());
 const occurrences = computed(
   () =>
-    state.snapshot?.occurrences.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) ||
+    details.value?.occurrences.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) ||
     [],
 );
 const children = computed(
   () =>
-    state.snapshot?.tasks.filter((t) => !t.deletedAt && t.parentTaskId === state.selectedTaskId) ||
+    details.value?.tasks.filter((t) => !t.deletedAt && t.parentTaskId === state.selectedTaskId) ||
     [],
 );
 const outcomes = computed(
   () =>
-    state.snapshot?.outcomes.filter(
+    details.value?.outcomes.filter(
       (o) => !o.deletedAt && o.occurrenceId === form.value?.occurrence?.id,
     ) || [],
 );
 const records = computed(
   () =>
-    state.snapshot?.records.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) || [],
+    details.value?.records.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) || [],
 );
 const history = computed(
   () =>
-    state.snapshot?.activities
+    details.value?.activities
       .filter(
         (a) => a.entityId === state.selectedTaskId || a.occurrenceId === form.value?.occurrence?.id,
       )
@@ -598,6 +603,18 @@ async function create() {
   }
   const result = await props.model.createTask(toDooDraftPayload(local, zone.value));
   if (result) emit('created', state.selectedTaskId);
+}
+const pendingStatus = computed(() => state.toggles.get(form.value?.occurrence?.id ?? ''));
+const toggling = computed(() => pendingStatus.value !== undefined);
+const checked = computed(() => pendingStatus.value ?? (form.value?.occurrence?.status === 'done'));
+function toggleStatus() {
+  const occurrence = form.value?.occurrence;
+  if (!occurrence) return;
+  const done = occurrence.status !== 'done';
+  return props.model.queueToggle(occurrence, done, async () => {
+    if (form.value?.occurrence?.id === occurrence.id) await status(done ? 'done' : 'todo');
+    else state.localWarning = '任务详情已切换，请重新核对勾选状态。';
+  });
 }
 async function status(value: string) {
   if (!form.value?.occurrence) return;
@@ -836,9 +853,9 @@ defineExpose({
       <fieldset class="todo-create-fields" :disabled="state.busy">
         <label
           >任务标题<AInput
-            v-model:value="local.title"
+            :value="local.title"
             data-todo-required-title
-            @update:value="local.literalTitle = false"
+            @update:value="updateNewTitle"
             required
             :maxlength="256"
             autofocus
@@ -959,13 +976,14 @@ defineExpose({
               html-type="button"
               type="text"
               class="todo-detail-complete"
-              :class="['todo-priority-' + form.task.priority, { 'is-complete': form.occurrence?.status === 'done' }]"
+              :class="['todo-priority-' + form.task.priority, { 'is-complete': checked }]"
               :aria-label="form.occurrence?.status === 'done' ? '重新打开' : '标记完成'"
-              :aria-pressed="form.occurrence?.status === 'done'"
-              :disabled="state.busy || !form.occurrence"
-              @click="status(form.occurrence?.status === 'done' ? 'todo' : 'done')"
+              :aria-pressed="checked"
+              :aria-busy="toggling || undefined"
+              :disabled="!form.occurrence || toggling || (state.busy && !state.toggles.size)"
+              @click="toggleStatus"
             >
-              <span aria-hidden="true" class="todo-check-indicator">{{ form.occurrence?.status === 'done' ? '✓' : '' }}</span>
+              <span aria-hidden="true" class="todo-check-indicator">{{ checked ? '✓' : '' }}</span>
               <span class="todo-accessible-label">{{ form.occurrence?.status === 'done' ? '重新打开' : '标记完成' }}</span>
             </AButton>
             <label class="todo-title-input">

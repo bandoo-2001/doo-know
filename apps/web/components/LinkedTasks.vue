@@ -3,11 +3,19 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { Modal as AModal, Button as AButton } from 'ant-design-vue';
 import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { api } from '../api';
+import { mismatches } from '../task-checks';
 import { unlinkedChecks } from '../to-doo-capture';
 const props = defineProps<{
   noteId: string;
+  syncCheck?: (
+    item: ReturnType<typeof mismatches>[number],
+    direction: 'note' | 'task',
+    version: string,
+    offset: number,
+  ) => Promise<void>;
   inline?: boolean;
   pinned: boolean;
+  allChecks?: { text: string; line: number; from: number; to: number }[];
   checks: { text: string; line: number; from: number; to: number }[];
 }>();
 const emit = defineEmits<{
@@ -65,6 +73,29 @@ async function load(more = false) {
       queuedRefresh = false;
       void load();
     }
+  }
+}
+const conflicts = computed(() =>
+  state.value && state.value.items.length === state.value.total
+    ? mismatches(props.allChecks || [], state.value.items)
+    : [],
+);
+async function reconcile(item: ReturnType<typeof mismatches>[number], direction: 'note' | 'task') {
+  if (!props.syncCheck || saving.value || busy.value || !state.value) return;
+  const offset = state.value.items.findIndex((x) => x.occurrence === item.task.occurrence);
+  if (offset < 0) return;
+  saving.value = item.task.occurrence;
+  error.value = '';
+  try {
+    await props.syncCheck(item, direction, state.value.version, offset);
+    if (!stopped) await load();
+  } catch (e) {
+    if (!stopped) {
+      await load();
+      error.value = e instanceof Error ? e.message : String(e);
+    }
+  } finally {
+    saving.value = '';
   }
 }
 async function toggle(t: NoteTask) {
@@ -152,6 +183,21 @@ onBeforeUnmount(() => {
       <p v-if="!inline" class="hint">
         只更新 To Doo 的任务状态，保留笔记原文。重复任务显示最早未完成的一期或最近完成的一期。
       </p>
+      <details v-if="conflicts.length && !inline">
+        <summary>同步勾选状态 · {{ conflicts.length }} 处不一致</summary>
+        <p>逐项选择同步方向。写回笔记会同时保存当前编辑内容。将原文同步到任务前，请先保存笔记。</p>
+        <div v-for="c in conflicts" :key="c.task.occurrence">
+          <p>
+            第 {{ c.check.line }} 行 · {{ c.task.title }} · 原文{{ c.done ? '已完成' : '未完成' }}
+          </p>
+          <AButton :disabled="busy || !!saving" @click="reconcile(c, 'task')"
+            >原文 → To Doo</AButton
+          >
+          <AButton :disabled="busy || !!saving" @click="reconcile(c, 'note')"
+            >To Doo → 原文</AButton
+          >
+        </div>
+      </details>
       <div v-for="t in state?.items" :key="t.task" class="row">
         <input
           type="checkbox"

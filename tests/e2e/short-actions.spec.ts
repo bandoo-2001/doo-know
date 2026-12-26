@@ -32,7 +32,7 @@ for (const viewport of [
     await expect(page.locator('.cm-content')).toBeVisible();
     const more = page.getByRole('button', { name: '更多操作', exact: true });
     await more.click();
-    await expect(page.getByRole('button', { name: '移动或重命名', exact: true })).toBeFocused();
+    await expect(page.getByRole('button', { name: '重命名或移动', exact: true })).toBeFocused();
     const menu = page.getByRole('dialog', { name: '笔记操作', exact: true });
     for (const control of await menu.locator('button, input').all()) {
       await control.scrollIntoViewIfNeeded();
@@ -43,7 +43,7 @@ for (const viewport of [
     await expect(menu).toBeHidden();
     await expect(more).toBeFocused();
     await page.keyboard.press('Enter');
-    const remove = page.getByRole('button', { name: '删除笔记', exact: true });
+    const remove = page.getByRole('button', { name: '移入回收站', exact: true });
     await remove.scrollIntoViewIfNeeded();
     await expect(remove).toBeInViewport({ ratio: 0.99 });
     expect(await page.evaluate(() => window.scrollY)).toBe(0);

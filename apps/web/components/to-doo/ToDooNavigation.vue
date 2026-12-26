@@ -94,9 +94,24 @@ watch(() => [props.listId, props.lists] as const, () => {
   if (!listsExpanded.value) listsExpanded.value = true;
 }, { immediate: true });
 const menuList = ref('');
+const menuPlacement = ref<'topRight' | 'bottomRight'>('bottomRight');
 function setListMenu(id: string, open: boolean) {
-  if (open) menuList.value = id;
-  else if (menuList.value === id) menuList.value = '';
+  if (!open) {
+    if (menuList.value === id) menuList.value = '';
+    return;
+  }
+  // The dialog clips its contents. A popup placed below the final row
+  // cannot be scrolled back into view by scrolling the list itself.
+  const root = document.getElementById(listItemsId);
+  const trigger = root?.querySelector<HTMLElement>(
+    '[data-list-id="' + CSS.escape(id) + '"] .todo-nav-list-more',
+  );
+  const clip = root?.closest('[role="dialog"]')?.getBoundingClientRect();
+  const rect = trigger?.getBoundingClientRect();
+  const above = rect ? rect.top - Math.max(0, clip?.top ?? 0) : 0;
+  const below = rect ? Math.min(innerHeight, clip?.bottom ?? innerHeight) - rect.bottom : 0;
+  menuPlacement.value = below < 180 && above > below ? 'topRight' : 'bottomRight';
+  menuList.value = id;
 }
 function listMenuKey(event: KeyboardEvent, id: string) {
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -352,9 +367,9 @@ const moreActive = computed(
                 @click="emit('list', row.list.id)"
                 ><ToDooListIcon :list="row.list" :size="18" />
                 <span class="todo-nav-list-name">{{ row.list.name }}</span></AButton>
-              <ADropdown :trigger="['click']" placement="bottomRight"
+              <ADropdown :trigger="['click']" :placement="menuList === row.list.id ? menuPlacement : 'bottomRight'"
                 :open="menuList === row.list.id" :get-popup-container="menuContainer" :overlay-style="{ zIndex: 1450 }"
-                overlay-class-name="todo-ant-popup" @open-change="setListMenu(row.list.id, $event)">
+                overlay-class-name="todo-ant-popup todo-list-menu-popup" @open-change="setListMenu(row.list.id, $event)">
                 <AButton type="text" size="small" class="todo-nav-list-more" :aria-label="row.list.name + '的更多操作'"
                   title="清单操作" aria-haspopup="menu" :aria-expanded="menuList === row.list.id">
                   <ToDooIcon name="more" :size="16" />

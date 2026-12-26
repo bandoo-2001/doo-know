@@ -95,7 +95,14 @@ test('cancelled app settings navigation and return retain both the route and the
   await zone.fill('Etc/GMT+5');
   const original = page.url();
   for (const target of ['今天', '返回 DooKnow']) {
-    if (target === '今天') await selectToDooQuickView(page, '今天');
+    if (target === '今天') {
+      // A dirty settings form interrupts navigation before the task directory opens.
+      const directory = await openToDooDirectory(page);
+      if (await directory.getAttribute('aria-label') === 'To Doo 导航')
+        await directory.getByRole('button', { name: '今天', exact: true }).click();
+      else await directory.getByRole('navigation', { name: 'To Doo 主菜单', exact: true })
+        .getByRole('button', { name: '任务', exact: true }).click();
+    }
     else await returnFromToDoo(page);
     const confirmation = page.getByRole('dialog', { name: '尚有未保存内容', exact: true });
     await expect(confirmation).toBeVisible();

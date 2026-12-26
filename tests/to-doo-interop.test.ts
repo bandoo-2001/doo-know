@@ -9,11 +9,12 @@ import {
   parseTickTickCsv,
   validatePortableJson,
 } from '../packages/core/to-doo/interop.js';
-import { toDooEntitySchemas, type ToDooSnapshot } from '../shared/to-doo-contracts.js';
+import { TO_DOO_JSON_UPLOAD_CHUNK_BYTES, toDooEntitySchemas, type ToDooSnapshot } from '../shared/to-doo-contracts.js';
+import { createToDooAssets } from '../packages/core/to-doo/assets.js';
 import { openDatabase } from '../packages/core/db.js';
 import { noteService } from '../packages/core/notes.js';
 import { createToDooService } from '../packages/core/to-doo/service.js';
-import { createToDooNetwork } from '../packages/core/to-doo/network.js';
+import { createToDooNetwork, type NetworkResponse } from '../packages/core/to-doo/network.js';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -99,6 +100,104 @@ function snapshot(): ToDooSnapshot {
   } as ToDooSnapshot;
 }
 describe('portable JSON and TickTick mapping', () => {
+  it('restores an exported checkpoint with five 10 MiB attachments through bounded JSON chunks', async () => {
+    const source = await domain(), target = await domain();
+    const assets = createToDooAssets(source.service, { knowledgeRoot: source.config.knowledgeRoot, db: source.db });
+    const task = source.service.command({
+      requestId: randomUUID(), action: 'create_task', payload: { title: 'Large portable task' },
+    }).ids[0];
+    const hashes = [];
+    for (let i = 0; i < 5; i++) {
+      const entity = source.service.getEntity('task', task) as ToDooSnapshot['tasks'][number];
+      const saved = assets.upload({ taskId: task, name: `asset-${i}.txt`, mime: 'text/plain',
+        bytes: Buffer.alloc(10 * 1024 * 1024, 65 + i), requestId: randomUUID(), expectedRevision: entity.revision });
+      hashes.push(saved.snapshot.tasks.find(row => row.id === task)!.attachments.at(-1)!.hash);
+    }
+    const exporter = createToDooInterop(source.service, { db: source.db, dataRoot: source.config.dataRoot });
+    const importer = createToDooInterop(target.service, { db: target.db, dataRoot: target.config.dataRoot });
+    const content = Buffer.from(exporter.exportJson());
+    expect(content.length).toBeGreaterThan(64 * 1024 * 1024);
+    const upload = randomUUID();
+    for (let offset = 0; offset < content.length; offset += TO_DOO_JSON_UPLOAD_CHUNK_BYTES) {
+      const part = content.subarray(offset, offset + TO_DOO_JSON_UPLOAD_CHUNK_BYTES);
+      expect(importer.stageJsonChunk('owner', upload, content.length, offset, part)).toEqual({ received: offset + part.length });
+      if (!offset)
+        expect(importer.stageJsonChunk('owner', upload, content.length, offset, part)).toEqual({ received: part.length });
+    }
+    expect(() => importer.previewJsonUpload('another-owner', upload, { encoding: 'utf-8' })).toThrow(/尚未完整/);
+    const preview = importer.previewJsonUpload('owner', upload, { encoding: 'utf-8' });
+    importer.applyImport({ previewId: preview.id, requestId: 'large-restore' });
+    const restored = createToDooAssets(target.service, { knowledgeRoot: target.config.knowledgeRoot, db: target.db });
+    expect(hashes.map(hash => restored.get(task, hash).bytes.length)).toEqual(Array(5).fill(10 * 1024 * 1024));
+    expect(target.service.getReceipt('large-restore')).toBeTruthy();
+  });
+
+  it('keeps VTODO start and due separate and round-trips all plans as one task', async () => {
+    const f = await domain(), g = await domain();
+    const first = createToDooInterop(f.service, { db: f.db, dataRoot: f.config.dataRoot });
+    const second = createToDooInterop(g.service, { db: g.db, dataRoot: g.config.dataRoot });
+    const content = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:two-dates', 'DTSTAMP:20261029T120000Z',
+      'SUMMARY:Plan then deliver', 'DTSTART:20261029T090000Z', 'DUE:20261030T170000Z',
+      'STATUS:COMPLETED', 'COMPLETED:20261030T140000Z', 'END:VTODO', 'END:VCALENDAR', '',
+    ].join('\r\n');
+    const preview = first.previewImport({ format: 'ics', content, target: 'tasks', timeZone: 'UTC' });
+    expect(preview.warnings).toEqual([]);
+    first.applyImport({ previewId: preview.id, requestId: 'ics-with-start-and-due' });
+    const state = f.service.snapshot({ all: true });
+    expect(state.occurrences[0]).toMatchObject({ completedAt: '2026-10-30T14:00:00.000Z',
+      due: { date: '2026-10-30', time: '17:00', timeZone: 'UTC' } });
+    expect(state.timeBlocks[0]).toMatchObject({ start: { date: '2026-10-29', time: '09:00' }, durationMinutes: 30 });
+    f.service.command({ requestId: randomUUID(), action: 'save_entity', payload: {
+      kind: 'timeBlock', entity: { occurrenceId: state.occurrences[0].id, title: 'Review, then send',
+        start: { date: '2026-10-29', time: '15:00', timeZone: 'UTC' }, durationMinutes: 45 },
+    } });
+    const exported = first.exportIcs({ mode: 'todos', from: '2026-10-28', to: '2026-10-31' });
+    expect(exported.match(/BEGIN:VTODO/g)).toHaveLength(1);
+    expect(exported).toContain('DTSTART:20261029T090000Z');
+    expect(exported).toContain('DUE:20261030T170000Z');
+    const roundtrip = second.previewImport({ format: 'ics', content: exported, target: 'tasks', timeZone: 'UTC' });
+    const saved = second.applyImport({ previewId: roundtrip.id, requestId: 'ics-roundtrip' });
+    const restored = g.service.snapshot({ all: true });
+    expect(saved.ids.length).toBeGreaterThan(0);
+    expect(restored.tasks).toHaveLength(1);
+    expect(restored.occurrences[0].due).toEqual(state.occurrences[0].due);
+    expect(restored.timeBlocks.map(block => [block.start.time, block.durationMinutes, block.title]))
+      .toEqual([['09:00', 30, ''], ['15:00', 45, 'Review, then send']]);
+  });
+
+  it('projects newly visible recurring dates from the cached response after a restart and a 304', async () => {
+    const f = await domain();
+    let day = '2026-07-01', hasBody = true, conditionalHeader: string | undefined;
+    const network = createToDooNetwork({
+      resolve: async () => [{ address: '8.8.8.8', family: 4 }],
+      send: async (_target, options): Promise<NetworkResponse> => {
+        conditionalHeader = options.headers?.['if-none-match'];
+        return hasBody ? {
+          status: 200, headers: { etag: '"recurring-fixture"' }, body: Buffer.from([
+            'BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:daily', 'DTSTART:20260701T090000Z',
+            'RRULE:FREQ=DAILY', 'SUMMARY:Daily external calendar', 'END:VEVENT', 'END:VCALENDAR', '',
+          ].join('\r\n')),
+        } : { status: 304, headers: {}, body: Buffer.alloc(0) };
+      },
+    });
+    const options = { db: f.db, dataRoot: f.config.dataRoot, network, now: () => new Date(day + 'T12:00:00Z') };
+    const original = createToDooInterop(f.service, options);
+    const { sourceId } = await original.connectCalendar({ name: 'External daily', url: 'https://calendar.example/feed' });
+    await original.close();
+    const reopened = createToDooInterop(f.service, options);
+    hasBody = false;
+    day = '2026-10-01';
+    expect(await reopened.refreshCalendar(sourceId)).toMatchObject({ unchanged: true });
+    expect(conditionalHeader).toBe('"recurring-fixture"');
+    expect(f.service.snapshot({ kind: 'calendarEvent', from: day, to: day }).calendarEvents
+      .find(event => !event.seriesMaster)).toMatchObject({ title: 'Daily external calendar', start: { date: day } });
+    const version = f.service.getVersion!();
+    await reopened.refreshCalendar(sourceId);
+    expect(f.service.getVersion!()).toBe(version);
+    expect(conditionalHeader).toBe('"recurring-fixture"');
+    await reopened.close();
+  });
   it.each(['empty destination', 'same dataset'] as const)(
     'copies list parents into their new hierarchy in an %s',
     async (destination) => {
@@ -448,6 +547,7 @@ describe('portable JSON and TickTick mapping', () => {
       db: f.db,
       dataRoot: f.config.dataRoot,
       network,
+      now: () => new Date('2026-10-29T12:00:00Z'),
     });
     const connection = await interop.connectCalendar({
       name: 'Remote',

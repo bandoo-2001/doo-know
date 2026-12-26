@@ -43,7 +43,7 @@ import {
   ref,
   watch,
 } from 'vue';
-import { TO_DOO_LIST_MAX_DEPTH, toDooEntitySchemas } from '../../../../shared/to-doo-contracts';
+import { TO_DOO_LIST_MAX_DEPTH, TO_DOO_JSON_FILE_MAX_BYTES, TO_DOO_JSON_UPLOAD_CHUNK_BYTES, TO_DOO_TEXT_IMPORT_MAX_BYTES, toDooEntitySchemas } from '../../../../shared/to-doo-contracts';
 import type {
   ToDooEntityKind,
   ToDooEntityMap,
@@ -774,6 +774,7 @@ async function exportFile(kind: 'json' | 'ics') {
   await work(async () => {
     const result = await props.model.request(
       '/api/to-doo/export?format=' + kind + (kind === 'ics' ? '&mode=' + exportMode.value : ''),
+      'GET', undefined, { timeoutMs: 120000 },
     );
     if (typeof result.content !== 'string') throw Error('导出响应缺少文件内容');
     const url = URL.createObjectURL(new Blob([result.content], { type: result.contentType }));
@@ -793,6 +794,12 @@ async function decodeFile() {
   const selectedEncoding = encoding.value;
   cancelPreview();
   content.value = '';
+  fileDecoding.value = false;
+  if (format.value === 'json') return; // The selected file goes directly to the JSON upload route.
+  if (selected.size > TO_DOO_TEXT_IMPORT_MAX_BYTES) {
+    state.error = 'CSV 和 ICS 文件不能超过 10 MiB';
+    return;
+  }
   fileDecoding.value = true;
   try {
     const decoded = new TextDecoder(selectedEncoding, { fatal: true }).decode(
@@ -812,25 +819,31 @@ async function chooseFile(event: Event) {
   const selected = (event.target as HTMLInputElement).files?.[0];
   if (!selected) return;
   cancelPreview();
+  importGeneration++;
   decodeGeneration++;
   fileDecoding.value = false;
-  if (selected.size > 64 * 1024 * 1024) {
-    state.error = '导入文件不能超过 64 MB';
-    return;
-  }
-  file.value = selected;
-  sourceName.value = selected.name;
-  format.value = selected.name.toLowerCase().endsWith('.ics')
+  const selectedFormat = selected.name.toLowerCase().endsWith('.ics')
     ? 'ics'
     : selected.name.toLowerCase().endsWith('.csv')
       ? 'csv'
       : 'json';
+  const limit = selectedFormat === 'json' ? TO_DOO_JSON_FILE_MAX_BYTES : TO_DOO_TEXT_IMPORT_MAX_BYTES;
+  if (selected.size > limit) {
+    state.error = `所选文件不能超过 ${limit / 1024 ** 2} MiB`;
+    if (importFileInput.value) importFileInput.value.value = '';
+    return;
+  }
+  state.error = '';
+  file.value = selected;
+  sourceName.value = selected.name;
+  format.value = selectedFormat;
   await decodeFile();
 }
 async function previewImport() {
   if (fileDecoding.value) return;
   const snapshot = importInputSnapshot.value;
   const generation = importGeneration;
+  const jsonFile = format.value === 'json' ? file.value : undefined;
   const input = {
     format: format.value,
     mergeMode: mergeMode.value,
@@ -843,7 +856,21 @@ async function previewImport() {
   };
   cancelPreview();
   await work(async () => {
-    const result = await props.model.request('/api/to-doo/import/preview', 'POST', input);
+    let result;
+    if (jsonFile) {
+      const endpoint = '/api/to-doo/import/json-upload/' + crypto.randomUUID();
+      const uploadEncoding = encoding.value;
+      for (let offset = 0; offset < jsonFile.size; offset += TO_DOO_JSON_UPLOAD_CHUNK_BYTES) {
+        const end = Math.min(offset + TO_DOO_JSON_UPLOAD_CHUNK_BYTES, jsonFile.size);
+        const form = new FormData();
+        form.append('file', jsonFile.slice(offset, end), jsonFile.name);
+        const part = await props.model.request(`${endpoint}/chunk?total=${jsonFile.size}&offset=${offset}`, 'POST', form, { timeoutMs: 120000 });
+        if (generation !== importGeneration || snapshot !== importInputSnapshot.value) return;
+        if (part.received !== end) throw Error('上传进度与文件不一致，请重新预览');
+      }
+      result = await props.model.request(endpoint + '/preview', 'POST',
+        { name: input.name, mergeMode: input.mergeMode, encoding: uploadEncoding }, { timeoutMs: 120000 });
+    } else result = await props.model.request('/api/to-doo/import/preview', 'POST', input);
     if (generation !== importGeneration || snapshot !== importInputSnapshot.value) return;
     preview.value = result;
     confirmedImport.value = { snapshot, requestId: crypto.randomUUID() };
@@ -857,7 +884,7 @@ async function applyImport() {
     const result = await props.model.request('/api/to-doo/import/apply', 'POST', {
       previewId,
       requestId: confirmed.requestId,
-    });
+    }, { timeoutMs: 120000 });
     // Only consume the submitted draft; later edits belong to the next import.
     if (confirmed.snapshot === importInputSnapshot.value) {
       cancelPreview();
@@ -1618,7 +1645,7 @@ defineExpose({
                           <option value="utf-16le">UTF-16 LE</option>
                         </ToDooSelect></label
                       ><label
-                        >格式<ToDooSelect v-model="format">
+                        >格式<ToDooSelect v-model="format" @change="decodeFile">
                           <option value="json">To Doo JSON</option>
                           <option value="csv">滴答 CSV</option>
                           <option value="ics">iCalendar ICS</option>
@@ -1678,7 +1705,7 @@ defineExpose({
                   <AButton
                     html-type="button"
                     class="todo-button"
-                    :disabled="busy || fileDecoding || !content"
+                    :disabled="busy || fileDecoding || (!content && !(format === 'json' && file))"
                     :loading="busy"
                     @click="previewImport"
                     type="default"

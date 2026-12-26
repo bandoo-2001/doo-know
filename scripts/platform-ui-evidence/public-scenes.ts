@@ -1,3 +1,4 @@
+import { renderSharePage } from '../../apps/server/share-page.js';
 import { expect, type Page } from '@playwright/test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
@@ -221,7 +222,14 @@ export const publicScenes: Scene[] = [
     fault: 'Only actual POST continuation is held or fails503 after real sign-in; no validated redirect success is invented.', tests: ['tests/e2e/oauth.spec.ts'] })),
   {
     id: 'public-share-read-failure', sourceIds: ['PB-025'], title: '实际分享读取失败与恢复', state: 'UUID capability full read fails once; retry uses same real link', role: 'public-reader', path: pathFor('public-share-read-failure'), target: '.share-error',
-    before: async env => { await createShare(env, 'public-share-read-failure'); await env.page.route('**/api/public/shares/' + state(env).share.token, route => route.fulfill({ status: 503, json: { error: 'isolated read unavailable' } }), { times: 1 }); },
+    before: async env => {
+      await createShare(env, 'public-share-read-failure');
+      await env.page.route('**/s/' + state(env).share.token, async route => {
+        const shell = await env.page.request.get(env.fixture.origin);
+        await route.fulfill({ status: 503, contentType: 'text/html',
+          body: renderSharePage(await shell.text(), { kind: 'error' }, false) });
+      }, { times: 1 });
+    },
     open: async env => { await expect(env.page.getByRole('heading', { name: '暂时无法读取分享笔记', exact: true })).toBeVisible(); await expect(btn(env.page, '重新加载')).toBeVisible(); },
     afterCapture: async env => { await hold(env, '**/api/public/shares/' + state(env).share.token); await btn(env.page, '重新加载').click(); await expect(env.page.getByText('正在读取分享笔记…', { exact: true })).toBeVisible(); await release(env); await expect(env.page.locator('.markdown')).toContainText('独立隔离资料'); return { sameCapabilityRecoveredThroughRealAPI: true }; },
     importantStates: inventory('PB-025', 'connection/server failure with refresh icon', 'reload pending; successful retry reads same link'), fault: 'One503 on actual capability read; subsequent response is unmodified realAPI.', tests: ['tests/e2e/reader-feedback.spec.ts'] },

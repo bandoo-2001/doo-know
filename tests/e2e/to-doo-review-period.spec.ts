@@ -73,7 +73,8 @@ test('saving a review retains the applied interval when the following refresh fa
   await editor.getByLabel('复盘内容', { exact: true }).fill(content);
   let failed = false;
   await page.route('**/api/to-doo/state?*', (route) => {
-    if (!failed && new URL(route.request().url()).searchParams.get('view') === 'stats') {
+    const params=new URL(route.request().url()).searchParams;
+    if (!failed && params.get('view') === 'stats' && params.get('kinds')==='settings') {
       failed = true;
       return route.fulfill({ status: 503, json: { error: '统计刷新暂不可用，请重试' } });
     }
@@ -81,7 +82,8 @@ test('saving a review retains the applied interval when the following refresh fa
   });
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await expect(editor).not.toBeVisible();
-  await expect(app.getByRole('alert')).toContainText('统计刷新暂不可用');
+  await expect(app.getByRole('alert')).toContainText('操作已保存，但当前范围统计暂时无法核对');
+  expect(failed).toBe(true);
   await expect(metric).toHaveText(String(expectedCompleted));
   await expect(app.locator('.todo-completion-chart')).toHaveAttribute(
     'aria-label',

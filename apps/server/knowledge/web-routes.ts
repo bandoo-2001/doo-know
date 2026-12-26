@@ -2,6 +2,7 @@ import { registerOrganizationOperationRoutes } from './organization-operation-ro
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { acquireRead, chargeRate } from '../../../packages/core/agent/budgets.js';
+import type { ReadInput } from '../../../shared/knowledge-contracts.js';
 import type { AppConfig } from '../../../shared/contracts.js';
 import type { AppDatabase } from '../../../packages/core/db.js';
 import type { registerAgentRoutes } from '../agent/routes.js';
@@ -256,24 +257,22 @@ export async function registerWebKnowledgeRoutes(
       ...shares.access(req.params.token),
     };
   });
+  async function readSharePage(token: string, input: ReadInput = {}) {
+    const { n, p } = publicPrincipal(token);
+    try {
+      return readPublicProjection(config, db, p, publicProjection.project(token), input);
+    } catch (error) {
+      if ((error as any)?.code !== 'LARGE_FILE_MODE_REQUIRED') throw error;
+      return knowledge.snapshots.read(p, n.id, input, 'public');
+    }
+  }
   app.post<{ Params: { token: string } }>(
     '/api/public/shares/:token/read',
     { bodyLimit: 128 * 1024 },
     async (req, reply) => {
-      const { n, p } = publicPrincipal(req.params.token);
       reply.header('X-Robots-Tag', 'noindex, nofollow');
-      try {
-        return readPublicProjection(
-          config,
-          db,
-          p,
-          publicProjection.project(req.params.token),
-          (req.body || {}) as any,
-        );
-      } catch (error) {
-        if ((error as any)?.code !== 'LARGE_FILE_MODE_REQUIRED') throw error;
-        return knowledge.snapshots.read(p, n.id, (req.body || {}) as any, 'public');
-      }
+      return readSharePage(req.params.token, req.body || {});
     },
   );
+  return { readSharePage };
 }

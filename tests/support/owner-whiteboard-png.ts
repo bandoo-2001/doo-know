@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 /** Exercise the bundled owner UI, so preparations work with both Vite and release assets. */
 export async function exportOwnerWhiteboardPng(page: Page, noteId: string): Promise<Buffer> {
   await page.goto('/?note=' + noteId);
-  const workspace = page.getByTestId('whiteboard-workspace');
+  const workspace = page.getByTestId('diagram-document-workspace');
   await expect(workspace.locator('canvas.interactive')).toBeVisible({ timeout: 30000 });
   const exporting = workspace.getByRole('button', { name: '导出 PNG', exact: true });
   await expect(exporting).toBeEnabled();

@@ -1,11 +1,15 @@
 import { it, expect } from 'vitest';
-import { filenameResults, mergeSearchResults } from '../apps/web/search-results';
+import { filenameResults, mergeSearchResults, searchHighlightPattern } from '../apps/web/search-results';
 import type { TreeEntry } from '../shared/contracts';
 const entries: TreeEntry[] = [
   { type: 'folder', name: '方法', path: '30-Knowledge/方法' },
   { type: 'note', id: 'one', name: '部署方法.md', path: '30-Knowledge/方法/部署方法.md' },
   { type: 'note', id: 'two', name: 'DEPLOY.md', path: '30-Knowledge/方法2/DEPLOY.md' },
 ];
+it('highlights literal filenames and preserves quoted phrases', () => {
+  expect('A+B.md 迁移方法 AABxmd'.match(searchHighlightPattern('a+b.md 方法')!)).toEqual(['A+B.md', '方法']);
+  expect('这是 离线 同步 的例子'.match(searchHighlightPattern('"离线 同步"')!)).toEqual(['离线 同步']);
+});
 it('finds fresh notes and folders by filename without an index and respects directory boundaries', () => {
   expect(filenameResults(entries, '方法', '30-Knowledge/方法').map((item) => item.id)).toEqual([
     'folder:30-Knowledge/方法',

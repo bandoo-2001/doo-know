@@ -8,6 +8,8 @@ import {
   VISUAL_NOW,
   VISUAL_ORIGIN,
 } from '../support/to-doo-visual-fixture';
+import { expandToDooGroup } from '../support/to-doo-ant-controls';
+import { openToDooFocusHistory } from '../support/to-doo-navigation';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const phase = process.env.DOOKNOW_UI_COMPARE_PHASE || 'before';
@@ -57,10 +59,16 @@ const cases = [
   },
 ] as const;
 
+let preferenceKey: string;
 test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext({ baseURL: VISUAL_ORIGIN });
   try {
     await authenticateVisualContext(context);
+    const session = await context.request.get('/api/auth/get-session');
+    expect(session.ok()).toBe(true);
+    const { user } = await session.json();
+    expect(user.id).toBeTruthy();
+    preferenceKey = 'dooknow.preferences.v1:' + encodeURIComponent(user.id);
     await seedToDooVisual(await context.newPage());
   } finally {
     await context.close();
@@ -87,25 +95,35 @@ for (const device of [
         taskFilter: 'all',
         ...('query' in entry ? entry.query : {}),
       });
+      // Use the same owner-scoped theme preference in Vite and in the static build.
+      await page.addInitScript(
+        ({ key, theme, origin }) => {
+          if (location.origin !== origin || window !== window.top) return;
+          const preferences = JSON.parse(localStorage.getItem(key) || '{}');
+          localStorage.setItem(key, JSON.stringify({ ...preferences, theme }));
+        },
+        { key: preferenceKey, theme: device.theme, origin: VISUAL_ORIGIN },
+      );
       await page.goto('/?' + query);
       const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
       await expect(app).toBeVisible();
       await expect(app.locator('.todo-main')).toHaveAttribute('aria-busy', 'false');
       await expect(app.locator(entry.ready).first()).toBeVisible();
-      await page.evaluate(async (selected) => {
-        const modulePath = '/preferences.ts';
-        const preferences = await import(modulePath);
-        preferences.setEditorPreferences({ theme: selected });
-        await document.fonts.ready;
-      }, device.theme);
+      await page.evaluate(() => document.fonts.ready);
       await expect(page.locator('html')).toHaveAttribute('data-theme', device.theme);
       if ('tab' in entry) await app.getByRole('tab', { name: entry.tab, exact: true }).click();
-      if (entry.section === 'focus')
-        await expect(app.locator('.todo-focus-history-item')).toHaveCount(3);
+      if (entry.section === 'focus') {
+        const history = await openToDooFocusHistory(page);
+        await expect(history.locator('.todo-focus-history-item')).toHaveCount(3);
+      }
       if (entry.section === 'notifications')
         await expect(app.locator('.todo-notification')).toHaveCount(2);
-      if (entry.id === '11-recovery')
+      if (entry.id === '11-recovery') {
+        await app.getByRole('tab', { name: '进度与恢复', exact: true }).click();
+        await expandToDooGroup(app, '成果笔记恢复');
         await expect(app.getByText('正在读取成果进度…', { exact: true })).not.toBeVisible();
+        await expect(app.getByRole('button', { name: '刷新', exact: true })).toBeEnabled();
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(overflow, entry.label + ': horizontal overflow').toBeLessThanOrEqual(1);
       await page.mouse.move(1, 1);

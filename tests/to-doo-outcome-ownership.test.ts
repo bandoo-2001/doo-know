@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import * as workbench from '../apps/web/to-doo-workbench';
 import * as presentation from '../apps/web/to-doo-presentation';
 import * as contextNavigation from '../apps/web/to-doo-context-navigation';
+import * as reminders from '../apps/web/to-doo-reminders';
 import * as controls from '../apps/web/to-doo-controls';
 import * as actionGuards from '../apps/web/to-doo-action-guard';
 import * as clock from '../apps/web/to-doo-time';
@@ -98,6 +99,7 @@ function component(path: string, request: (...args: any[]) => Promise<any>) {
       if (id.endsWith('/to-doo-workbench')) return workbench;
       if (id.endsWith('/to-doo-presentation')) return presentation;
       if (id.endsWith('/to-doo-context-navigation')) return contextNavigation;
+      if (id.endsWith('/to-doo-reminders')) return reminders;
       if (id.endsWith('/to-doo-controls')) return controls;
       if (id.endsWith('/to-doo-action-guard')) return actionGuards;
       if (id.endsWith('/to-doo-time')) return clock;
@@ -365,4 +367,22 @@ test('an uncertain original outcome retries its fixed payload and preserves late
   expect(view.state.model.draft().occurrence.due.date).toBe('2026-12-01');
   expect(view.state.model.state.snapshot.occurrences.find((o: any) => o.id === 'occ-a').status).toBe('done');
   expect(view.state.model.dirty()).toBe(true);
+});
+
+test('keeps the outcome draft editable if the prior note changed and copies only by request', async () => {
+  const view = await workspace();
+  view.open('task-a', 'occ-a');
+  const outcome = view.retain();
+  outcome.form.content = '# 报告正文';
+  vi.spyOn(view.state.model, 'request').mockRejectedValueOnce(
+    Object.assign(Error('原成果已变更'), { status: 409, data: { code: 'OUTCOME_ALREADY_CHANGED' } }),
+  );
+  await outcome.save();
+  expect(outcome.submitted).toBeUndefined();
+  expect(outcome.error).toContain('原成果已变更');
+  expect(outcome.form.content).toBe('# 报告正文');
+  expect(outcome.form.saveCopy).toBe(false);
+  outcome.form.saveCopy = true;
+  await outcome.save();
+  expect(view.writes).toMatchObject([{ content: '# 报告正文', saveCopy: true }]);
 });

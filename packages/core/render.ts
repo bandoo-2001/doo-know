@@ -66,6 +66,7 @@ export function references(content: string): string[] {
 export function renderMarkdown(
   content: string,
   mapUrl: (url: string) => string | undefined = () => undefined,
+  options: { deferImages?: boolean } = {},
 ) {
   const tokens = markdown.parse(content, {});
   const headings: { id: string; text: string }[] = [];
@@ -94,7 +95,10 @@ export function renderMarkdown(
         const attr = t.type === 'image' ? 'src' : 'href',
           url = String(t.attrGet(attr) || '');
         const mapped = mapUrl(url);
-        if (mapped) t.attrSet(attr, mapped);
+        if (options.deferImages && t.type === 'image') {
+          t.attrs = t.attrs?.filter(([name]) => name !== 'src') ?? null;
+          if (mapped) t.attrSet('data-dooknow-image-src', mapped);
+        } else if (mapped) t.attrSet(attr, mapped);
         else if (url.startsWith('#') && t.type === 'link_open') {
         } else if (/^https?:\/\//i.test(url) && t.type === 'link_open') {
           t.attrSet('rel', 'noopener noreferrer');
@@ -110,7 +114,7 @@ export function renderMarkdown(
     allowedTags: [...sanitizeHtml.defaults.allowedTags, 'img'],
     allowedAttributes: {
       a: ['href', 'rel', 'target', 'id', 'class'],
-      img: ['src', 'alt', 'title'],
+      img: [options.deferImages ? 'data-dooknow-image-src' : 'src', 'alt', 'title'],
       td: ['style'],
       th: ['style'],
       div: ['style', 'class', 'data-diagram', 'data-code', 'data-math-source', 'data-math-display', 'data-source-line', 'data-preview-code-hash', 'data-preview-source-hash'],

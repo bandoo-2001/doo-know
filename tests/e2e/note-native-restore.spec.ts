@@ -1,3 +1,4 @@
+import {createBrowserBoard} from '../support/browser-primary-board';
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
 test.setTimeout(90000);
@@ -19,8 +20,8 @@ test('回收站单篇原生笔记恢复前准备最终链接与PNG并保留原�
   };
   const target = await create('trash-target-' + suffix + '.md', '# Target');
   const name = 'trash-note-native-' + suffix,
-    board = await create(
-      name + '.excalidraw',
+    board = await createBrowserBoard(page,
+      '00-Inbox/'+name + '.md',
       JSON.stringify({
         type: 'excalidraw',
         version: 2,
@@ -29,7 +30,7 @@ test('回收站单篇原生笔记恢复前准备最终链接与PNG并保留原�
             id: 'text',
             type: 'text',
             text: '恢复原生链接',
-            link: target.relativePath.split('/').at(-1),
+            link: '../'+target.relativePath.split('/').at(-1),
           },
         ],
         appState: {},
@@ -72,7 +73,7 @@ test('回收站单篇原生笔记恢复前准备最终链接与PNG并保留原�
   const row = page
     .locator('li.trash-item')
     .filter({
-      has: page.getByRole('heading', { name: board.relativePath.split('/').at(-1)!, exact: true }),
+      has: page.getByRole('heading', { name, exact: true }),
     });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: '恢复并打开', exact: true }).click();
@@ -96,7 +97,7 @@ test('回收站单篇原生笔记恢复前准备最终链接与PNG并保留原�
   const restored = await (await page.request.get('/api/notes/' + board.id + '/diagram')).json();
   expect(restored.noteId).toBe(board.id);
   expect(restored.preview.state).toBe('ready');
-  expect(JSON.parse(restored.source.content).elements[0].link).toBe(next);
+  expect(JSON.parse(restored.source.content).elements[0].link).toBe('../'+next);
   expect(snapshots).toHaveLength(1);
   expect(restoreRequests.length).toBeGreaterThan(0);
   for (const request of restoreRequests) expect(request).toEqual(restoreRequests[0]);

@@ -116,8 +116,8 @@ test('moving and importing use the selected directory path from the same tree', 
   await page.goto('/?note=' + note.id);
   await expect(page.locator('.cm-content')).toBeVisible();
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
-  await page.getByRole('button', { name: '移动或重命名', exact: true }).click();
-  const moveDialog = page.locator('.n-modal').filter({ hasText: '移动或重命名笔记' });
+  await page.getByRole('button', { name: '重命名或移动', exact: true }).click();
+  const moveDialog = page.locator('.n-modal').filter({ hasText: '重命名或移动笔记' });
   const directory = moveDialog.getByRole('combobox', { name: '目标目录', exact: true });
   await moveDialog.locator('[aria-label="目标目录"]').click();
   await directory.fill('30-Knowledge/个人知识管理/方法');

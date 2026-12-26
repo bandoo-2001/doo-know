@@ -94,6 +94,7 @@ function component(name: string): Vue.Component {
                 Vue.h('form', slots.default?.()),
           }),
         };
+      if (id.endsWith('ToDooDaySchedule.vue')) return { default: component('ToDooDaySchedule') };
       if (id.endsWith('ToDooTaskRow.vue')) return { default: component('ToDooTaskRow') };
       if (id.endsWith('ToDooTimeBlockFields.vue')) return { default: component('ToDooTimeBlockFields') };
       if (id.endsWith('ToDooDisclosure.vue')) return { default: component('ToDooDisclosure') };

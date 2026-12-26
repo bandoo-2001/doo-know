@@ -31,9 +31,10 @@ export async function api<T = any>(
   url: string,
   method = 'GET',
   body?: unknown,
-  options: { notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
+  options: { transcriptionOrigin?:string; notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
+  if (options.transcriptionOrigin && url==='/api/studio/transcription') headers['x-confirm-transcription']=options.transcriptionOrigin;
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
   if (options.uploadRequestId) headers['x-dooknow-upload-id'] = options.uploadRequestId;
   if (method !== 'GET') {

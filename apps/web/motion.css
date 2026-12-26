@@ -19,8 +19,6 @@
   .mode-tabs button,
   .format-toolbar button,
   .outline-branch button,
-  .collection-open,
-  .collection-more,
   .collection-refresh,
   .collection-create,
   .collection-load-more,
@@ -49,7 +47,7 @@
     opacity var(--motion-fast) var(--motion-ease);
 }
 
-.tree-context-menu > button {
+.tree-context-menu button {
   /* Never defer visibility: opening the menu must focus its first item immediately. */
   transition:
     background-color var(--motion-fast) var(--motion-ease),
@@ -57,7 +55,7 @@
     outline-color var(--motion-fast) var(--motion-ease);
 }
 
-:is(.tree-row, .note-collection li, .search-result, .folder-table tbody tr, .collection-card) {
+:is(.tree-row, .search-result, .folder-table tbody tr, .collection-card) {
   transition:
     background-color var(--motion-base) var(--motion-ease),
     border-color var(--motion-base) var(--motion-ease),
@@ -89,12 +87,11 @@
   opacity: 0.76;
 }
 
-:is(.tree-select, .collection-open, .folder-entry-open):active:not(:disabled) {
+:is(.tree-select, .folder-entry-open):active:not(:disabled) {
   color: var(--blue);
 }
 
 .search-result:focus-visible,
-.collection-open:focus-visible,
 .folder-entry-open:focus-visible {
   background-color: var(--blue-soft);
 }

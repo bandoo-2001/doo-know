@@ -1,8 +1,10 @@
+import {receiveClip} from './incoming-clip';
 import './browser-crypto';
 import { createApp } from 'vue';
 import App from './App.vue';
 import { installAntDesign } from './ant-design';
 import { bindImageRequests } from './image-requests';
+import { bindToDooFormViewport } from './to-doo-form-viewport';
 import './style.css';
 import './calm.css';
 import './ant-design.css';
@@ -15,9 +17,12 @@ import './scrollbars.css';
 import './workspace-tabbar.css';
 import './to-doo-tokens.css';
 import './platform-ui.css';
+import './share-reader.css';
+receiveClip();
 const app = createApp(App);
 installAntDesign(app);
 app.mount('#app');
+app.onUnmount(bindToDooFormViewport());
 const root = document.getElementById('app');
 if (root) app.onUnmount(bindImageRequests(root));
 

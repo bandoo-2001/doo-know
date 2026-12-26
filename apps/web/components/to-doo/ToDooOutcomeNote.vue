@@ -41,6 +41,7 @@ const form = reactive({
   content: props.operation?.content || '# ' + props.task.title + '\n\n## 成果\n\n\n## 验证依据\n\n',
   verification: props.operation?.verification || 'self_assessed',
   complete: props.operation?.complete || false,
+  saveCopy: false,
 });
 const baseline = JSON.stringify(form),
   requestId = props.operation?.requestId || crypto.randomUUID(),
@@ -114,6 +115,7 @@ async function save() {
         title: form.title, content: form.content, verification: form.verification, complete: form.complete,
         criteriaResults: (savedCriteria ?? props.task.criteria).split('\n').map(label => label.trim()).filter(Boolean).map(label => ({ label, passed: false })),
         ...(form.folderPath ? { folderPath: form.folderPath } : {}),
+        ...(form.saveCopy ? { saveCopy: true } : {}),
       };
     }
     // A retry must reconcile the exact original request, even if task input became dirty later.
@@ -123,11 +125,17 @@ async function save() {
     props.model.acceptSnapshot(response.snapshot, true);
     void props.model.loadPendingOperations();
     savedNoteId.value = response.noteId;
-    props.model.state.notice = '成果笔记已创建并关联';
+    props.model.state.notice = response.reused ? '已复用这次行动的成果笔记' : '成果笔记已创建并关联';
     if (owner.current()) emit('saved', response.noteId);
   } catch (cause) {
     const e = cause as Error & { status?: number; data?: Record<string, any> };
     error.value = e.message;
+    if (e.status === 409 && e.data?.code === 'OUTCOME_ALREADY_CHANGED') {
+      // No new operation was created. Keep the draft editable so the owner
+      // can review the earlier record or explicitly ask for a separate copy.
+      submitted.value = undefined;
+      return;
+    }
     savedNoteId.value = e.data?.noteId || savedNoteId.value;
     operationId.value =
       e.data?.needsReconciliation === false ? '' : e.data?.operationId || operationId.value;
@@ -265,6 +273,13 @@ defineExpose({ hasUnsavedChanges: () => dirty.value || busy.value });
               </ToDooSelect></label
             >
             <p class="todo-form-help">未调整时，保存到默认目录，验证方式为自评。</p>
+            <ACheckbox
+              class="todo-checkbox"
+              v-model:checked="form.saveCopy"
+              :disabled="busy || !!submitted"
+              >相同成果另存副本</ACheckbox
+            >
+            <p class="todo-form-help">默认复用这次行动中内容和保存选项相同的成果。勾选后会新增一篇笔记和一条成果记录。</p>
           </section>
         </ToDooDisclosure>
       </fieldset>

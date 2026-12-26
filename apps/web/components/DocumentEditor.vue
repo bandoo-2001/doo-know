@@ -9,6 +9,7 @@ import { convertClipboard, plainTextMarkdown } from '../editor/clipboard';
 import { contextAt, contextSlots } from '../editor/context-slot';
 import { textEdit, parseSource } from '../editor/source-codec';
 import { syncDOMTextSelection } from '../editor/dom-selection';
+import { paragraphTab } from '../editor/keyboard-shortcuts';
 import { CODE_BLOCK_ACTION, revealCodeBlockRange } from '../editor/code-block-view';
 import { isTableMoveAction, moveMarkdownTable, tableMoveActions, tableMoveAvailability, type TableMoveAction } from '../editor/table-move';
 import { documentMatches, documentSearchHighlightPlugin, documentSearchKey, type TextMatch } from '../editor/search';
@@ -229,13 +230,15 @@ function bookmark(): SelectionBookmark {
   const state = editor.state,
     at = state.selection.$from,
     index = at.index(0);
-  const unit = parseSource(props.session.snapshot().markdown).units[index];
+  const markdown = props.session.snapshot().markdown;
+  const unit = parseSource(markdown).units[index];
   const prefix = at.depth
     ? at.node(1).textBetween(0, Math.max(0, at.pos - at.before(1) - 1), '\n')
     : '';
   const needle = unit?.raw.includes('\r\n') ? prefix.replace(/\n/g, '\r\n') : prefix;
   const found = unit?.raw.indexOf(needle) ?? -1;
-  const offset = unit ? unit.from + (found >= 0 ? found + needle.length : 0) : 0;
+  // A new trailing paragraph has no Markdown block yet. Keep block inserts at the end.
+  const offset = unit ? unit.from + (found >= 0 ? found + needle.length : 0) : markdown.length;
   return {
     anchor: offset,
     head: offset + Math.max(0, state.selection.to - state.selection.from),
@@ -540,6 +543,30 @@ onMounted(() => {
       },
       handleKeyDown(view, event) {
         const key = event.key.toLowerCase();
+        // Align the browser caret with ProseMirror before the next key can
+        // restore a stale selection. Preserve visual lines and IME ownership.
+        if ((key === 'home'||key === 'end') && !event.altKey && !event.ctrlKey && !event.metaKey &&
+            !event.isComposing && !view.composing && !props.session.composing && view.hasFocus()) {
+          const range=view.dom.ownerDocument.getSelection();
+          if(range?.modify && range.anchorNode && range.focusNode &&
+              view.dom.contains(range.anchorNode) && view.dom.contains(range.focusNode)) {
+            range.modify(event.shiftKey?'extend':'move',key==='home'?'backward':'forward','lineboundary');
+            syncDOMTextSelection(view);
+            return true;
+          }
+        }
+        if (
+          key === 'tab' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+          view.editable && !props.session.composing && !event.isComposing && !view.composing
+        ) {
+          syncDOMTextSelection(view);
+          const tr = paragraphTab(view.state, event.shiftKey);
+          if (!tr) return false;
+          props.session.sealHistory();
+          view.dispatch(tr.scrollIntoView());
+          props.session.sealHistory();
+          return true;
+        }
         if (
           !props.readOnly &&
           !props.session.composing &&
@@ -1185,6 +1212,7 @@ onBeforeUnmount(() => {
             <Icon name="eye" :size="15" />预览图片
           </button>
           <button
+            v-if="!shareToken"
             type="button"
             aria-label="替换图片"
             :disabled="readOnly"

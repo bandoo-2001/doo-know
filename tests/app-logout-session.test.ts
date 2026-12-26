@@ -10,7 +10,7 @@ const mockApi = vi.fn(),
   clearDrafts = vi.fn(),
   disposePlugins = vi.fn();
 const cleanups: (() => void)[] = [];
-let state: any, workspaceEmit: (event: string) => void, compactLoginEmit: (event: string) => void;
+let state: any, workspaceEmit: (event: string) => void, confirmSession: () => Promise<boolean>;
 let workspaceMounts = 0,
   workspaceUnmounts = 0;
 let workspaceDraft: Vue.Ref<string>;
@@ -42,10 +42,9 @@ async function mount(authenticated = true) {
     },
   };
   const login = {
-    props: { compact: Boolean },
-    emits: ['login'],
-    setup(props: any, ctx: any) {
-      if (props.compact) compactLoginEmit = ctx.emit;
+    props: { compact: Boolean, confirmSession: Function },
+    setup(props: any) {
+      if (props.compact) confirmSession = props.confirmSession;
       return () => Vue.h('login-marker', { compact: !!props.compact });
     },
   };
@@ -65,6 +64,8 @@ async function mount(authenticated = true) {
   const output: { exports: any } = { exports: {} };
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
+      if (id === './offline-notes') return {clearOffline(){},confirmOfflineLogout:()=>true};
+      if (id === './components/OfflineNotes.vue') return {default:{}};
       if (id === 'vue') return Vue;
       if (id === 'naive-ui')
         return {
@@ -196,7 +197,7 @@ it('session expiry and same-owner reauthentication keep the mounted workspace an
   window.dispatchEvent(new Event('dooknow-session-expired'));
   await vi.waitFor(() => expect(view.count('dialog-marker')).toBe(1));
   expect(view.count('workspace-marker')).toBe(1);
-  compactLoginEmit('login');
+  await expect(confirmSession()).resolves.toBe(true);
   await vi.waitFor(() => expect(state.expired.value).toBe(false));
   expect(view.count('dialog-marker')).toBe(0);
   expect(workspaceMounts).toBe(1);

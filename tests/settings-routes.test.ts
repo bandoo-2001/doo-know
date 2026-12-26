@@ -7,13 +7,16 @@ it('reads every independent settings page and upgrades the maintenance alias', (
     'search',
     'status',
     'backup',
-    'plugins',
+    'mcp',
+    'git',
+    'ai',
     'account',
     'about',
   ])
     expect(readWorkspaceRoute('http://localhost/?view=settings&section=' + section).section).toBe(
       section,
     );
+  expect(readWorkspaceRoute('http://localhost/?view=settings&section=plugins').section).toBe('mcp');
   expect(readWorkspaceRoute('http://localhost/?view=settings&section=maintenance').section).toBe(
     'backup',
   );

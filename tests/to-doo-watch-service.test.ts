@@ -143,6 +143,22 @@ it('uses the same focus clock as the web client and rejects stale or unsupported
   expect(service.focusHistory().items[0].status).toBe('finished');
 });
 
+it('identifies skipped habits and rejects a watch check-in from the former unit', () => {
+  const fields = { startDate: '2026-11-01', timeZone: 'Asia/Shanghai' };
+  const skipped = save('habit', { ...fields, name: 'Skipped' });
+  const day = '2026-11-17';
+  write('checkin_habit', { habitId: skipped, localDate: day, amount: 0, skipped: true });
+  const changed = save('habit', { ...fields, name: 'Water', goalMode: 'quantity', target: 8, unit: '杯' });
+  const state = readWatchState(service);
+  expect(state.habits.find(habit => habit.id === skipped)).toMatchObject({ skipped: true, checked: false });
+  const before = state.habits.find(habit => habit.id === changed)!;
+  const current = service.getEntity('habit', changed)!;
+  write('save_entity', { kind: 'habit', entity: { ...current, unit: '升' }, expectedRevision: current.revision });
+  const tap = watch('checkin_habit', { habitId: changed, localDate: day, amount: 1, expectedHabitRevision: before.revision });
+  expect(() => runWatchCommand(service, tap)).toThrow(/版本/);
+  expect(readWatchState(service).habits.find(habit => habit.id === changed)).toMatchObject({ unit: '升', amount: 0 });
+});
+
 it('matches today by local scheduled dates, deadlines and timed plans, without adding unscheduled or tomorrow tasks', () => {
   const date = '2026-11-16';
   write('create_task', { title: '无日期' });

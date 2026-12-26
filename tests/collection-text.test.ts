@@ -18,3 +18,10 @@ it('caps parsing of supplied content and never searches the unseen tail for a ti
     summary: 'x'.repeat(240),
   });
 });
+
+it('summarizes tasks, note links and table cells without Markdown markers', () => {
+  expect(collectionText('# 计划\n\n- [x] 已完成条目\n- [ ] [[迁移文档|迁移计划]]\n\n| 环节 | 负责人 |\n| --- | --- |\n| 复核 | 林 |')).toEqual({
+    title: '计划',
+    summary: '已完成条目 迁移计划 环节 负责人 复核 林',
+  });
+});

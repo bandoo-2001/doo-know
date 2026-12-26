@@ -1,5 +1,5 @@
 import { test, expect } from '../support/browser-test';
-import { openDocumentNote, saveDocument } from '../support/document-editor';
+import { formatButton, openDocumentNote, saveDocument } from '../support/document-editor';
 
 test('基础格式、标题和列表可用按钮完成，每次操作可撤销', async ({ page, context }) => {
   await openDocumentNote(page, context, 'Alpha beta');
@@ -19,7 +19,7 @@ test('基础格式、标题和列表可用按钮完成，每次操作可撤销',
     await expect
       .poll(() => page.evaluate(() => window.getSelection()?.toString()))
       .toBe('Alpha beta');
-    await page.getByRole('button', { name, exact: true }).click();
+    await (await formatButton(page, name)).click();
     await expect(editor.locator(selector)).toContainText('Alpha beta');
     await page.getByRole('button', { name: '撤销', exact: true }).click();
     await expect(editor.locator(selector)).toHaveCount(0);
@@ -40,7 +40,7 @@ test('任务勾选和代码语言保存后在阅读与源码中保持含义', as
   const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
   await editor.getByRole('checkbox').check();
   await editor.locator('p').filter({ hasText: '代码示例' }).click();
-  await page.getByRole('button', { name: '代码块', exact: true }).click();
+  await (await formatButton(page, '代码块')).click();
   await expect(editor.locator('pre code')).toHaveText('代码示例');
   await page.getByRole('combobox', { name: '代码语言', exact: true }).fill('typescript');
   await page.keyboard.press('Tab');

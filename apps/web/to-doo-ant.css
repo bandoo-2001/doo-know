@@ -228,16 +228,33 @@
     top: var(--todo-space-12);
     max-width: calc(100vw - var(--todo-space-24));
   }
-  .todo-ant-popup .ant-picker-panel-container {
-    max-width: calc(100vw - var(--todo-space-24));
-    overflow-x: auto;
-  }
-  /* Calendar panels fit the viewport; combined date/time panels stack vertically. */
+}
+
+.todo-ant-popup:is(.ant-picker-dropdown, .ant-select-dropdown) {
+  translate: var(--todo-popup-translation, none);
+}
+/* These pickers are teleported to the document. Constrain the panel itself so Ant
+   measures the scrollable size when deciding which side of the input to use. */
+.todo-ant-popup.ant-picker-dropdown .ant-picker-panel-container {
+  max-width: calc(100vw - var(--todo-space-24));
+  max-height: calc(var(--todo-visible-height, 100dvh) - var(--todo-space-24));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: calc(var(--todo-touch-target) + var(--todo-space-16));
+}
+.todo-ant-popup .ant-picker-panel-container .ant-picker-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--todo-paper);
+}
+.todo-ant-popup .ant-picker-time-panel-column { overscroll-behavior: contain; }
+.todo-ant-popup .ant-picker-panel > .ant-picker-time-panel .ant-picker-content {
+  max-height: max(88px, calc(var(--todo-visible-height, 100dvh) - 104px));
+}
+@media (max-width: 600px) {
   .todo-ant-popup .ant-picker-panel-container:not(:has(.ant-picker-panel > .ant-picker-time-panel)) {
     width: min(364px, calc(100vw - var(--todo-space-24)));
-    max-height: calc(100dvh - var(--todo-space-24));
-    overflow-x: hidden;
-    overflow-y: auto;
   }
   .todo-ant-popup .ant-picker-panel-container:not(:has(.ant-picker-panel > .ant-picker-time-panel)) .ant-picker-panel,
   .todo-ant-popup .ant-picker-panel-container :is(.ant-picker-datetime-panel, .ant-picker-date-panel, .ant-picker-month-panel, .ant-picker-year-panel, .ant-picker-decade-panel) {
@@ -272,11 +289,33 @@
     padding-inline: 0;
     text-align: center;
   }
-  .todo-ant-popup .ant-picker-panel-container:has(.ant-picker-datetime-panel) .ant-picker-footer {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    background: var(--todo-paper);
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-cell-inner {
+    max-width: 100%;
+  }
+}
+@media (max-height: 520px) {
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-cell {
+    padding-block: 0;
+  }
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-body {
+    padding-block: var(--todo-space-4);
+  }
+  .todo-ant-popup .ant-picker-date-panel th {
+    height: var(--todo-space-24);
+  }
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-cell .ant-picker-cell-inner {
+    height: clamp(32px, calc((100dvh - 152px) / 6), var(--todo-touch-target));
+    line-height: clamp(32px, calc((100dvh - 152px) / 6), var(--todo-touch-target));
+  }
+}
+@media (max-height: 360px) {
+  .todo-ant-popup.ant-picker-dropdown .ant-picker-panel-container {
+    max-height: calc(var(--todo-visible-height, 100dvh) - var(--todo-space-8));
+  }
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-header button,
+  .todo-ant-popup .ant-picker-date-panel .ant-picker-header-view,
+  .todo-ant-popup .ant-picker-footer .ant-picker-today-btn {
+    line-height: var(--todo-compact-control-height);
   }
 }
 @media (pointer: coarse) {

@@ -180,7 +180,7 @@ test('mobile settings categories and contextual links open the selected page at 
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto('/?view=settings&section=library');
   const picker = page.getByRole('combobox', { name: '切换设置分类', exact: true });
-  await expect(picker.locator('option')).toHaveCount(9);
+  await expect(picker.locator('option')).toHaveCount(10);
   await page.getByRole('tab', { name: '分享', exact: true }).click();
   await expect(page.getByRole('heading', { name: '共享链接', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '资料管理', exact: true }).click();

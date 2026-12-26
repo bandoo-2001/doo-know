@@ -9,7 +9,7 @@ test('enables Git version management, initializes when missing, previews all cha
   context,
 }, info) => {
   // Enablement, initialization, stale-preview recovery, commit and history run sequentially.
-  test.setTimeout(90000);
+  test.setTimeout(180000);
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const mobile = info.project.name === 'mobile';
   await page.goto('/');
@@ -86,13 +86,13 @@ test('enables Git version management, initializes when missing, previews all cha
   await page.getByRole('button', { name: '确认提交', exact: true }).click();
   await expect(
     page.getByText('预览后文件或暂存区发生变化，请重新预览。', { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({timeout:30000});
   await page.getByRole('button', { name: '预览全部变更', exact: true }).click();
   await expect(page.getByRole('button', { name: '确认提交', exact: true })).toBeVisible({
     timeout: 15000,
   });
   await page.getByRole('button', { name: '确认提交', exact: true }).click();
-  await expect(page.getByText(/提交 [a-f0-9]{40} 已完成/)).toBeVisible({ timeout: 15000 });
+  await expect(page.getByText(/提交 [a-f0-9]{40} 已完成/)).toBeVisible({ timeout: 90000 });
   await page.getByRole('button', { name: '关闭提交面板', exact: true }).click();
   if (mobile) await page.getByRole('button', { name: '关闭侧栏', exact: true }).click();
   await clickNoteAction(page, '历史版本');

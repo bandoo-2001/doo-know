@@ -36,6 +36,7 @@ import {
   expandRecurrence,
   addDays,
   addMonths,
+  dateTimeInstant,
   localDate,
   scheduleTimeZone,
 } from './recurrence.js';
@@ -134,6 +135,7 @@ export function createToDooService(
     input: unknown,
     operation: (ctx: ReturnType<typeof context>) => string[],
     extra?: {
+      workspace?: ToDooCommandContext['workspace'];
       receipts?: ToDooCheckpoint['receipts'];
       transactions?: unknown[];
       adoptDatasetId?: string;
@@ -165,7 +167,7 @@ export function createToDooService(
       replayed: result.replayed,
       changed: result.receipt.changed,
       ids: result.receipt.ids,
-      snapshot: snapshot(),
+      snapshot: snapshot(extra?.workspace?.query, !!extra?.workspace),
     };
   }
   function context(state: ToDooState, requestId: string) {
@@ -302,9 +304,12 @@ export function createToDooService(
       const id = stableToDooId(task.id, cycleKey),
         existing = state.occurrence.get(id);
       if (existing) return existing;
-      const parent = [...state.occurrence.values()].find(
-        (o) => o.taskId === task.parentTaskId && o.cycleKey === cycleKey,
-      );
+      const parent = task.parentTaskId
+        ? state.occurrence.get(stableToDooId(task.parentTaskId, cycleKey)) ??
+          [...state.occurrence.values()].find(
+            (o) => o.taskId === task.parentTaskId && o.cycleKey === cycleKey,
+          )
+        : undefined;
       const exception = [...state.exception.values()].find(
         (e) => e.taskId === task.id && e.cycleKey === cycleKey && !e.deletedAt,
       );
@@ -341,6 +346,56 @@ export function createToDooService(
       return expandRecurrence(rule, from, to).map(
         (p) => occurrence(task, p.cycleKey, p.date, rule).id,
       );
+    }
+    function rollRecurringWindow(at: Date) {
+      const families = new Map<string, { rule: NonNullable<ToDooTask['recurrence']>; tasks: ToDooTask[] }>();
+      const active = (row: { deletedAt: string | null; archivedAt: string | null }) =>
+        !row.deletedAt && !row.archivedAt;
+      for (const task of state.task.values()) {
+        if (!active(task)) continue;
+        const list = task.listId ? state.list.get(task.listId) : undefined;
+        if (list && !active(list)) continue;
+        const owner = recurrenceOwner(task);
+        const rule = owner?.recurrence;
+        if (!owner || !active(owner) || !rule || rule.endedAt || rule.frequency === 'after_completion')
+          continue;
+        const family = families.get(owner.id) ?? { rule, tasks: [] };
+        family.tasks.push(task);
+        families.set(owner.id, family);
+      }
+      const ids: string[] = [];
+      let nextCheck = Infinity;
+      const days = new Map<string, string>();
+      for (const { rule, tasks } of families.values()) {
+        const zone = scheduleTimeZone(rule, workspaceTimeZone());
+        const day = days.get(zone) ?? localDate(at, zone);
+        if (!days.has(zone)) {
+          days.set(zone, day);
+          nextCheck = Math.min(nextCheck, dateTimeInstant({ date: addDays(day, 1), time: '00:00', timeZone: zone }).getTime());
+        }
+        let lookBack = 30, lookAhead = 90;
+        for (const task of tasks)
+          for (const reminder of task.reminders) {
+            lookBack = Math.max(lookBack, 30 + Math.ceil(reminder.offsetMinutes / 1440));
+            lookAhead = Math.max(lookAhead, 1 + Math.ceil(-reminder.offsetMinutes / 1440));
+          }
+        const depth = (task: ToDooTask) => {
+          let parent = task.parentTaskId, levels = 0;
+          while (parent && levels < 32) {
+            levels++;
+            parent = state.task.get(parent)?.parentTaskId ?? null;
+          }
+          return levels;
+        };
+        tasks.sort((a, b) => depth(a) - depth(b));
+        for (const { date, cycleKey } of expandRecurrence(rule, addDays(day, -lookBack), addDays(day, lookAhead)))
+          for (const task of tasks) {
+            if (state.occurrence.has(stableToDooId(task.id, cycleKey))) continue;
+            if (ids.length === 500) return { ids, nextCheck: at.getTime() };
+            ids.push(occurrence(task, cycleKey, date, rule).id);
+          }
+      }
+      return { ids, nextCheck };
     }
     function createTask(value: Record<string, unknown>): ToDooTask {
       const { due, plan, initialStatus, ...fields } = value;
@@ -879,6 +934,7 @@ export function createToDooService(
       setTaskDeleted,
       deletionTimestamp,
       materialize,
+      rollRecurringWindow,
       createTask,
       setStatus,
       statusSelection,
@@ -906,9 +962,31 @@ export function createToDooService(
           ),
       );
   }
-  function snapshot(query?: ToDooQuery) {
+  function snapshot(query?: ToDooQuery, workspace = false) {
     store.refresh();
-    return db.transaction(() => buildToDooSnapshot(store, query)).deferred();
+    return db.transaction(() => buildToDooSnapshot(store, query, workspace)).deferred();
+  }
+  function getVersion() {
+    store.refresh();
+    return db.transaction(() => {
+      const head = db.prepare('SELECT id FROM todo_transactions ORDER BY sequence DESC LIMIT 1')
+        .get() as { id: string } | undefined;
+      return JSON.stringify([store.datasetId, head?.id ?? 'empty']);
+    }).deferred();
+  }
+  let lastRoll: { version: string; at: number; nextCheck: number } | undefined;
+  function advanceRecurringOccurrences(at: Date) {
+    const version = getVersion(), time = at.getTime();
+    if (lastRoll?.version === version && time >= lastRoll.at && time < lastRoll.nextCheck) return;
+    const requestId = randomUUID();
+    let { ids, nextCheck } = context(store.state(), requestId).rollRecurringWindow(at);
+    if (ids.length)
+      store.execute(requestId, { action: 'advance_recurring_window', at: at.toISOString() }, state => {
+        const ctx = context(state, requestId);
+        ({ ids, nextCheck } = ctx.rollRecurringWindow(at));
+        return { ids, changes: [...ctx.changes.values()] };
+      });
+    lastRoll = { version: ids.length ? getVersion() : version, at: time, nextCheck };
   }
   function command(input: unknown, trustedContext: ToDooCommandContext = {}): ToDooCommandResult {
     const parsed = toDooCommandSchema.safeParse(input);
@@ -956,7 +1034,7 @@ export function createToDooService(
         changed: [],
         ids: [preview.id],
         preview,
-        snapshot: snapshot(),
+        snapshot: snapshot(trustedContext.workspace?.query, !!trustedContext.workspace),
       };
     }
     return mutate(cmd.requestId, input, (c) => {
@@ -1089,6 +1167,13 @@ export function createToDooService(
           return [c.save('task', { ...c.get('task', p.id), ...p.patch }, p.expectedRevision).id];
         case 'set_occurrence_status': {
           c.check('occurrence', p.id, p.expectedRevision);
+          if (trustedContext.workspace?.requireLeaf && !p.cascade && p.status === 'done') {
+            // A concurrent child must never be silently skipped by the fast path.
+            const taskId = c.get('occurrence', p.id).taskId;
+            for (const task of c.state.task.values())
+              if (task.parentTaskId === taskId && !task.deletedAt)
+                toDooError('子任务范围已变化，请刷新后重新确认');
+          }
           if (p.cascade) {
             const selection = c.statusSelection({
               occurrenceId: p.id,
@@ -1497,7 +1582,7 @@ export function createToDooService(
             return c.put(e.kind, entity, e.expectedRevision).id;
           });
       }
-    });
+    }, { workspace: trustedContext.workspace });
   }
   function exportCheckpoint() {
     return store.checkpoint();
@@ -1599,17 +1684,8 @@ export function createToDooService(
   }
   const service: ToDooService = {
     snapshot,
-    getVersion() {
-      store.refresh();
-      return db
-        .transaction(() => {
-          const head = db
-            .prepare('SELECT id FROM todo_transactions ORDER BY sequence DESC LIMIT 1')
-            .get() as { id: string } | undefined;
-          return JSON.stringify([store.datasetId, head?.id ?? 'empty']);
-        })
-        .deferred();
-    },
+    getVersion,
+    advanceRecurringOccurrences,
     reminderSource: (id) => resolveToDooReminderSource(snapshot({ all: true }), id),
     focusHistory(query, authorization) {
       store.refresh();

@@ -22,6 +22,7 @@ function initial() {
     updated: false,
     error: '',
     scrollTop: 0,
+    list: false,
     pending: undefined as Promise<void> | undefined,
     failedMore: false,
     generation: 0,
@@ -164,6 +165,10 @@ export function createCollectionFeed(request: Request = api) {
     updated: computed(() => state.value.updated),
     error: computed(() => state.value.error),
     scrollTop: computed(() => state.value.scrollTop),
+    list: computed({
+      get: () => state.value.list,
+      set: (list: boolean) => { state.value.list = list; },
+    }),
     select,
     refresh: () => load(kind.value, false),
     loadMore: () => load(kind.value, true),

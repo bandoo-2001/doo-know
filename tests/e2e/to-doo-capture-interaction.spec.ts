@@ -1,3 +1,4 @@
+import {revealToDooTask} from '../support/to-doo-navigation';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/browser-test';
@@ -116,7 +117,7 @@ test('quick capture beside an open task keeps its reader, URL and unsaved note',
   const input = form.getByRole('textbox', { name: '快速添加任务' });
   await input.fill(originalTitle);
   await input.press('Enter');
-  const row = page.getByRole('button', { name: originalTitle, exact: true });
+  const row = await revealToDooTask(page,originalTitle);
   await row.click();
   const reader = page.getByRole('complementary', { name: '任务详情', exact: true });
   const title = reader.getByRole('textbox', { name: '任务标题' });
@@ -129,7 +130,7 @@ test('quick capture beside an open task keeps its reader, URL and unsaved note',
   await input.fill(nextTitle);
   await input.press('Enter');
   await expect(form.locator('[aria-live="polite"]')).toContainText(`已添加「${nextTitle}」`);
-  await expect(page.getByRole('button', { name: nextTitle, exact: true })).toBeVisible();
+  await revealToDooTask(page,nextTitle);
   await expect(page).toHaveURL(openedUrl);
   await expect(title).toHaveValue(originalTitle);
   await expect(note).toHaveValue('等待财务核对后再保存');

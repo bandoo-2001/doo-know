@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page, BrowserContext } from '@playwright/test';
 import { expandFolderPath } from '../support/notebook-tree';
 import { clickNoteAction } from '../support/note-actions';
-import { insertTable } from '../support/document-editor';
+import { formatButton, insertTable, showMoreEditingTools } from '../support/document-editor';
 
 test.use({ sourceEditorPreference: true });
 
@@ -113,7 +113,7 @@ test('every formatting button and heading level survives undo, redo, preview and
           .getByRole('option', { name: item.level ? `标题 ${item.level}` : '正文', exact: true })
           .click();
       } else if (item.name === '插入表格') await insertTable(page, 2, 2);
-      else await toolbar(page).getByRole('button', { name: item.name, exact: true }).click();
+      else await (await formatButton(page, item.name)).click();
       await expect.poll(() => source(page)).toBe(item.expected);
       await button(page, '撤销').click();
       await expect.poll(() => source(page)).toBe(base);
@@ -128,14 +128,7 @@ test('every formatting button and heading level survives undo, redo, preview and
         await expect(rendered).toHaveAttribute('href', 'https://example.com');
       await expect(button(page, '撤销')).toBeDisabled();
       await expect(button(page, '重做')).toBeDisabled();
-      for (const control of await toolbar(page)
-        .locator(
-          'button:not([aria-label="查找替换"]):not([aria-label="反向引用"]):not([aria-label="导出 HTML"]):not([aria-label="打印笔记"]), select, input',
-        )
-        .all())
-        await expect(control).toBeDisabled();
-      for (const name of ['查找替换', '反向引用', '导出 HTML', '打印笔记'])
-        await expect(toolbar(page).getByRole('button', { name, exact: true })).toBeEnabled();
+      await expect(toolbar(page)).toBeHidden();
       expect(await disk(page, note.id)).toBe(lastSaved);
       await page.locator('.toolbar').getByRole('button', { name: '保存', exact: true }).click();
       await expect(page.locator('.save-state')).toContainText('已保存');
@@ -143,7 +136,7 @@ test('every formatting button and heading level survives undo, redo, preview and
       await button(page, 'Markdown 源码').click();
       await button(page, '撤销').click();
       await expect.poll(() => source(page)).toBe(base);
-      await expect(page.locator('.save-state')).toContainText('未保存');
+      await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
       expect(await disk(page, note.id)).toBe(item.expected);
       await button(page, '重做').click();
       await expect.poll(() => source(page)).toBe(item.expected);
@@ -245,24 +238,31 @@ test('toolbar arrow/Home/End navigation skips disabled code-context controls and
     bold = tools.getByRole('button', { name: '加粗', exact: true });
   await bold.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(tools.getByRole('button', { name: '斜体', exact: true })).toBeFocused();
+  await expect(tools.getByRole('button', { name: '文字颜色', exact: true })).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(bold).toBeFocused();
   await page.keyboard.press('Home');
   await expect(tools.getByRole('combobox', { name: '段落格式', exact: true })).toBeFocused();
   await bold.focus();
   await page.keyboard.press('End');
-  await expect(tools.getByRole('button', { name: '打印笔记', exact: true })).toBeFocused();
+  const more = tools.getByRole('button', { name: '更多编辑工具', exact: true });
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  const extra = page.getByRole('dialog', { name: '更多编辑工具', exact: true });
+  await expect(extra.getByRole('button', { name: '斜体', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(tools.getByRole('combobox', { name: '段落格式', exact: true })).toBeFocused();
   await replaceAndSelect(page, 'literal');
-  await tools.getByRole('button', { name: '行内代码', exact: true }).click();
+  await (await formatButton(page, '行内代码')).click();
   for (const name of ['加粗', '斜体', '删除线', '插入链接'])
-    await expect(tools.getByRole('button', { name, exact: true })).toBeDisabled();
-  const quote = tools.getByRole('button', { name: '引用', exact: true });
+    await expect(await formatButton(page, name)).toBeDisabled();
+  const panel = await showMoreEditingTools(page);
+  const quote = panel.getByRole('button', { name: '引用', exact: true });
   await quote.focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(tools.getByRole('button', { name: '行内代码', exact: true })).toBeFocused();
+  await expect(panel.getByRole('button', { name: '行内代码', exact: true })).toBeFocused();
   await button(page, '阅读').click();
   const before = await page.locator('.preview-panel .markdown').innerHTML();
   await page.keyboard.press('ControlOrMeta+b');
@@ -389,7 +389,7 @@ test('top navigation, share and more-actions preserve drafts and expose all buil
   await button(page, '取消分享').click();
   await page.getByRole('dialog').filter({ hasText: '分享笔记' }).getByRole('button', { name: '完成', exact: true }).click();
   await button(page, '更多操作').click();
-  for (const name of ['移动或重命名', '下载 Markdown', '历史版本', '插入图片或 PDF', '删除笔记'])
+  for (const name of ['重命名或移动', '下载 Markdown', '历史版本', '插入图片或 PDF', '移入回收站'])
     await expect(
       page
         .getByRole('dialog', { name: '笔记操作', exact: true })
@@ -413,14 +413,14 @@ test('top navigation, share and more-actions preserve drafts and expose all buil
   await expect(page.locator('.n-modal:visible')).toHaveCSS('opacity', '1');
   await page.keyboard.press('Escape');
   await expect(page.locator('.n-modal:visible')).toHaveCount(0);
-  await clickNoteAction(page, '移动或重命名');
+  await clickNoteAction(page, '重命名或移动');
   await expect(page.getByRole('textbox', { name: '文件名', exact: true })).toBeVisible();
   await button(page, '取消').click();
   await expect(page.locator('.n-modal:visible')).toHaveCount(0);
   const chooser = page.waitForEvent('filechooser');
   await clickNoteAction(page, '插入图片或 PDF');
   await (await chooser).setFiles([]);
-  await clickNoteAction(page, '删除笔记');
+  await clickNoteAction(page, '移入回收站');
   await expect(page.getByText('移入回收站？', { exact: true })).toBeVisible();
   await button(page, '取消').click();
   expect(await disk(page, b.id)).toBe('# Guarded draft');

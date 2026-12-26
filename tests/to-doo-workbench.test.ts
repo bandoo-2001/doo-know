@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   createToDooWorkbench,
   deriveToDooItems,
@@ -601,6 +601,11 @@ describe('completion feedback and undo', () => {
 });
 
 describe('To Doo workbench', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2026-11-01T13:00:00Z');
+  });
+  afterEach(() => vi.useRealTimers());
   test.each(['done', 'todo'] as const)(
     'changing status to %s preserves dirty detail edits without undoing the status on save',
     async (status) => {

@@ -5,6 +5,7 @@ type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const defaults: EditorPreferences = {
   editorKind: 'document',
   mode: 'edit',
+  autoSaveSeconds: 0,
   wrap: true,
   lineNumbers: false,
   fontSize: 15,
@@ -40,6 +41,7 @@ function normalize(value: Partial<EditorPreferences> | undefined): EditorPrefere
   return {
     editorKind: value?.editorKind === 'document' || value?.editorKind === 'source' ? value.editorKind : value ? 'source' : 'document',
     mode: value?.editorKind === 'document' && value.mode === 'split' ? 'edit' : ['edit', 'preview', 'split'].includes(value?.mode || '') ? value!.mode! : defaults.mode,
+    autoSaveSeconds: [5,15,30,60].includes(value?.autoSaveSeconds ?? 0) ? value!.autoSaveSeconds : 0,
     wrap: typeof value?.wrap === 'boolean' ? value.wrap : defaults.wrap,
     lineNumbers: typeof value?.lineNumbers === 'boolean' ? value.lineNumbers : defaults.lineNumbers,
     fontSize: [14, 15, 16, 18, 20].includes(value?.fontSize || 0)

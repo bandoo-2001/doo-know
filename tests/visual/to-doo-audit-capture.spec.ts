@@ -9,6 +9,7 @@ import {
   VISUAL_ORIGIN,
 } from '../support/to-doo-visual-fixture';
 import { expandToDooGroup } from '../support/to-doo-ant-controls';
+import { openToDooDetailProperty } from '../support/to-doo-detail-controls';
 import { openToDooFocusHistory } from '../support/to-doo-navigation';
 
 const phase = process.env.DOOKNOW_AUDIT_PHASE || 'after';
@@ -41,11 +42,17 @@ const scenes = [
   ['outcome-dialog', 'tasks'],
 ] as const;
 let seed: Awaited<ReturnType<typeof seedToDooVisual>>;
+let preferenceKey: string;
 test.beforeAll(async ({ browser }) => {
   await mkdir(output, { recursive: true });
   const context = await browser.newContext({ baseURL: VISUAL_ORIGIN });
   try {
     await authenticateVisualContext(context);
+    const session = await context.request.get('/api/auth/get-session');
+    expect(session.ok()).toBe(true);
+    const { user } = await session.json();
+    expect(user.id).toBeTruthy();
+    preferenceKey = 'dooknow.preferences.v1:' + encodeURIComponent(user.id);
     seed = await seedToDooVisual(await context.newPage());
   } finally {
     await context.close();
@@ -90,12 +97,14 @@ for (const device of devices) {
       const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
       await expect(app).toBeVisible();
       await expect(app.locator('.todo-main')).toHaveAttribute('aria-busy', 'false');
-      await page.evaluate(async (theme) => {
-        const modulePath = '/preferences.ts';
-        const preferences = await import(modulePath);
-        preferences.setEditorPreferences({ theme });
-        await document.fonts.ready;
-      }, device.theme);
+      await page.evaluate(
+        async ({ key, theme }) => {
+          const preferences = JSON.parse(localStorage.getItem(key) || '{}');
+          localStorage.setItem(key, JSON.stringify({ ...preferences, theme }));
+          await document.fonts.ready;
+        },
+        { key: preferenceKey, theme: device.theme },
+      );
       // Load the persisted theme from the first frame. Live provider transitions can
       // leave a compositor screenshot partially painted despite correct DOM bounds.
       await page.reload();
@@ -126,8 +135,8 @@ for (const device of devices) {
       if (id === 'outcome-dialog') {
         const detail = app.getByRole('complementary', { name: '任务详情', exact: true });
         await expect(detail).toBeVisible();
-        await expandToDooGroup(detail, '完成标准与成果');
-        await detail.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
+        const results = await openToDooDetailProperty(page, 'results');
+        await results.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
       }
       const operationNames: Record<string, string> = {
         'habit-dialog': '新建习惯',
@@ -203,7 +212,9 @@ for (const device of devices) {
       );
       await assertOperation();
       if (device.width <= 700 && !operation)
-        await expect(page.locator('.workspace-tabbar')).toBeInViewport();
+        await expect(
+          app.getByRole('navigation', { name: 'To Doo 快捷导航', exact: true }),
+        ).toBeInViewport();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(overflow, id + ' outer page overflow').toBeLessThanOrEqual(1);
       await page.mouse.move(1, 1);
@@ -227,7 +238,9 @@ for (const device of devices) {
       await writeFile(resolve(output, file), stableCapture!);
       await assertOperation();
       if (device.width <= 700 && !operation)
-        await expect(page.locator('.workspace-tabbar')).toBeInViewport();
+        await expect(
+          app.getByRole('navigation', { name: 'To Doo 快捷导航', exact: true }),
+        ).toBeInViewport();
       captures.push({
         consecutiveCapturePixelsStable: true,
         operation: operation

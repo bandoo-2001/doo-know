@@ -26,6 +26,7 @@ export function resetToDooLocalConnections(db: AppDatabase) {
     'to_doo_calendar_connections',
     'to_doo_import_previews',
     'to_doo_import_jobs',
+    'to_doo_json_import_chunks',
     'todo_instance_state',
   ];
   db.transaction(() => {

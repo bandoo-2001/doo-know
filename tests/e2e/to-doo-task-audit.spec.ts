@@ -119,8 +119,8 @@ test('mobile task tools and dates stay readable with board jumps and four visibl
   await command(page, 'create_task', {
     title: '手机双日期行动 ' + info.project.name,
     listId: list.ids[0],
-    plan: { date: '2026-11-03', time: '14:00', timeZone: 'UTC' },
-    due: { date: '2026-11-04', time: '08:30', timeZone: 'UTC' },
+    plan: { date: new Date().toISOString().slice(0, 10), time: '14:00', timeZone: 'UTC' },
+    due: { date: new Date(Date.now() + 86400000).toISOString().slice(0, 10), time: '08:30', timeZone: 'UTC' },
   });
   await page.goto('/?view=apps&app=to-doo&appSection=board&list=' + list.ids[0]);
   const tools = app(page).getByRole('button', { name: '搜索任务', exact: true });

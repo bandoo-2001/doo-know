@@ -1,3 +1,4 @@
+import { clickNoteAction } from '../support/note-actions';
 import { test, expect } from '../support/browser-test';
 import { openDocumentNote } from '../support/document-editor';
 
@@ -20,7 +21,7 @@ test('Wiki链接可打开目标，目标笔记也能查找并返回引用来源'
   await page.getByRole('button', { name: '文档编辑', exact: true }).click();
   await page.getByRole('link', { name: '打开目标', exact: true }).click();
   await expect(page).toHaveURL(new RegExp('note=' + target.id));
-  await page.getByRole('button', { name: '反向引用', exact: true }).click();
+  await clickNoteAction(page, '反向引用');
   const dialog = page.getByRole('dialog', { name: '提及此笔记', exact: true });
   const match = dialog
     .getByRole('button')

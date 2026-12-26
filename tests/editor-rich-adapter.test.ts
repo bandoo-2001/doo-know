@@ -167,3 +167,17 @@ it('前文修改后保留块的源码范围跟随当前正文，撤回原文后�
   expect(p.serialize(p.json)).toMatchObject({ ok: true, markdown });
   expect(p.sourceRange(id)?.from).toBe(markdown.indexOf('<!-- 保留原文 -->'));
 });
+it('手输列表标记的中间状态和小数都按普通段落保存', () => {
+  for (const text of ['1.', '1. ', '1.5', '12)', '-', '+', '1.\u3000\u3000正文', '\u3000\u30001. 正文']) {
+    const projection = createRichProjection('');
+    const doc = structuredClone(projection.json);
+    doc.content![0].content = [{ type: 'text', text }];
+    const result = projection.serialize(doc);
+    expect(result.ok, text).toBe(true);
+    if (!result.ok) continue;
+    if (text === '1.5') expect(result.markdown).toBe(text);
+    expect(createRichProjection(result.markdown).json.content).toMatchObject([
+      { type: 'paragraph', content: [{ type: 'text', text }] },
+    ]);
+  }
+});

@@ -133,7 +133,9 @@ test('native scrollbars share the active appearance while directory and settings
     await expect(page.locator('.folder-view')).toBeVisible();
     await expect(page.locator('.main-content')).toHaveAttribute('aria-busy', 'false');
     await showSidebar(page);
-    await page.getByRole('button', { name: '展开 长目录', exact: true }).click();
+    if (theme === 'light') await page.getByRole('button', { name: '展开 长目录', exact: true }).click();
+    // The second visit keeps the expanded directory across theme changes.
+    await expect(page.getByRole('button', { name: '收起 长目录', exact: true })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const tree = page.locator('.tree-scroll'),
       folder = page.locator('.folder-view');

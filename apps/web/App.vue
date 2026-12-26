@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OfflineNotes from './components/OfflineNotes.vue';
+import {clearOffline,confirmOfflineLogout} from './offline-notes';
 import { computed, ref, watch, provide, onMounted, onBeforeUnmount, defineAsyncComponent, defineComponent, h } from 'vue';
 import { NConfigProvider, NModal, NAlert, NButton, darkTheme } from 'naive-ui';
 import { ConfigProvider as AConfigProvider, theme as antAlgorithms } from 'ant-design-vue';
@@ -67,6 +69,7 @@ const loadWorkspace = () => import('./components/Workspace.vue');
 const Workspace = defineAsyncComponent({ ...asyncPageOptions, loader: loadWorkspace });
 const ShareReader = defineAsyncComponent({
   ...asyncPageOptions,
+  loadingComponent: typeof document !== 'undefined' && document.getElementById('share-ssr') ? undefined : PageLoading,
   loader: () => import('./components/ShareReader.vue'),
 });
 const SetupWizard = defineAsyncComponent({
@@ -82,6 +85,7 @@ const token = location.pathname.startsWith('/s/') ? location.pathname.slice(3) :
   mountedWorkspace = ref(false),
   expired = ref(false),
   ready = ref(false);
+const offlineAtStartup=ref<InstanceType<typeof OfflineNotes>>();
 const sessionCheckBusy = ref(false),
   sessionCheckError = ref('');
 const platform = ref<PlatformStatus>();
@@ -171,7 +175,7 @@ async function refreshPlatform() {
   await completePlatformRead();
 }
 async function logoutPlatform() {
-  if (platformBusy.value || platformLogoutBusy.value) return;
+  if (platformBusy.value || platformLogoutBusy.value || !confirmOfflineLogout()) return;
   platformLogoutBusy.value = true;
   platformLogoutError.value = '';
   try {
@@ -184,6 +188,7 @@ async function logoutPlatform() {
   }
 }
 function completeLogout() {
+  clearOffline();
   discardEditorSettingsDraft();
   clearMcpSettings();
   clearFeatures();
@@ -226,10 +231,17 @@ async function acceptSession(
   await completePlatformRead(preparedPlatform);
 }
 async function login() {
-  await acceptSession(await api('/api/auth/get-session'));
+  const session = await api('/api/auth/get-session');
+  if (!session?.user?.id) return false;
+  await acceptSession(session);
+  return true;
 }
 async function checkInitialSession() {
   if (sessionCheckBusy.value) return;
+  if(offlineAtStartup.value?.hasUnsavedChanges()){
+    sessionCheckError.value='离线笔记尚未保存或正在处理，请先完成本机保存，再重试连接。';
+    return;
+  }
   sessionCheckBusy.value = true;
   startupPhase('正在验证登录状态…');
   try {
@@ -308,6 +320,7 @@ onBeforeUnmount(() => {
             @click="checkInitialSession"
             >重试连接</NButton
           >
+          <OfflineNotes v-if="sessionCheckError" ref="offlineAtStartup" :paused="sessionCheckBusy" />
         </section>
         <OAuthConsent
           v-else-if="
@@ -337,7 +350,7 @@ onBeforeUnmount(() => {
           :username="username"
           :service-unavailable="workspaceServiceUnavailable"
           @retry-service="refreshPlatform"
-          @logout="completeLogout" /><Login v-else-if="!loggedIn" @vue:mounted="pageMounted" @login="login" />
+          @logout="completeLogout" /><Login v-else-if="!loggedIn" @vue:mounted="pageMounted" :confirm-session="login" />
         <section
           v-else-if="platformError || !platform"
           @vue:mounted="pageMounted"
@@ -384,7 +397,7 @@ onBeforeUnmount(() => {
           preset="card"
           class="dialog-card"
           :closable="false"
-          ><Login compact @login="login" /></NModal
+          ><Login compact :confirm-session="login" /></NModal
       ></template>
       <LoadingState v-else variant="page" label="正在打开知识空间…" /></NConfigProvider
     ></AConfigProvider

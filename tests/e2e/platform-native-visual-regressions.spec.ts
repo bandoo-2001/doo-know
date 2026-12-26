@@ -132,7 +132,10 @@ test('deep legal mindmap opens at a readable root and lets the user pan to level
   const deepest = workspace.locator('me-tpc').filter({ hasText: labels[23] });
   const clip = (await canvas.boundingBox())!, target = (await deepest.boundingBox())!;
   await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height - 20);
-  await page.mouse.wheel(target.x + target.width / 2 - clip.x - clip.width / 2, target.y + target.height / 2 - clip.y - clip.height / 2);
+  // Chromium mobile emulation delivers CDP wheel deltas in device pixels.
+  // Bounding rectangles are CSS pixels on both projects.
+  const scale = info.project.use.isMobile ? await page.evaluate(() => window.devicePixelRatio) : 1;
+  await page.mouse.wheel(scale * (target.x + target.width / 2 - clip.x - clip.width / 2), scale * (target.y + target.height / 2 - clip.y - clip.height / 2));
   await expect.poll(() => deepest.evaluate(element => {
     const box = element.getBoundingClientRect(), clip = element.closest('.map-container')!.getBoundingClientRect();
     return box.left >= clip.left - 1 && box.right <= clip.right + 1 && box.top >= clip.top - 1 && box.bottom <= clip.bottom + 1;

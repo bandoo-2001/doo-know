@@ -22,7 +22,7 @@ type Editor = {
   markClean(): void;
   readonly element?: { commitEdit?(): boolean };
 };
-const props = defineProps<{ doc: OfficeDocument }>();
+const props = defineProps<{ doc: OfficeDocument; initialPage?:number }>();
 const emit = defineEmits<{ close: []; saved: [doc: OfficeDocument] }>();
 const OfficeSlides = defineAsyncComponent(() => import('./OfficeSlides.vue'));
 const OfficePdf = defineAsyncComponent(() => import('./OfficePdf.vue'));
@@ -34,6 +34,7 @@ const bytes = shallowRef<ArrayBuffer>();
 const editing = ref(false);
 const loading = ref(true);
 const saving = ref(false);
+const pdfView = ref<InstanceType<typeof OfficePdf>>();
 const dirty = ref(false);
 const loadError = ref('');
 const saveError = ref('');
@@ -88,7 +89,7 @@ async function open() {
   }
 }
 function requestLeave() {
-  if (saving.value) return false;
+  if (saving.value || pdfView.value?.requestLeave?.() === false) return false;
   return !dirty.value || window.confirm('修改尚未保存，确定离开吗？');
 }
 function changed() {
@@ -155,7 +156,7 @@ function editorError(error: unknown) {
 function editorWarning(messages: string | string[]) {
   warning.value = Array.isArray(messages) ? messages.join(' · ') : messages;
 }
-defineExpose({ hasUnsavedChanges: () => dirty.value || saving.value, requestLeave, save });
+defineExpose({ hasUnsavedChanges: () => dirty.value || saving.value || !!pdfView.value?.hasUnsavedChanges?.(), requestLeave, save });
 onErrorCaptured((error) => {
   editorError(error);
   return false;
@@ -222,7 +223,8 @@ onBeforeUnmount(() => {
         @ready="loading = false"
         @error="failed"
       />
-      <OfficePdf
+      <OfficePdf ref="pdfView"
+        :initial-page="initialPage" :title="doc.name" :id="doc.id" :source-version="doc.updatedAt"
         v-else-if="doc.fileType === 'pdf' && bytes"
         :bytes="bytes"
         @ready="loading = false"

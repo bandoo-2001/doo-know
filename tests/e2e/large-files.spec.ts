@@ -17,7 +17,7 @@ test('resends an undelivered patch with its original ID and immutable payload', 
   const original = '# Original\nFIRST\n' + 'unchanged line\n'.repeat(160000) + 'UNLOADED_SENTINEL';
   await writeFile(path, original);
   await page.goto('/');
-  await page.getByRole('button', { name: '00-Inbox', exact: true }).first().click();
+  await page.getByRole('button', { name: '进入文件夹 00-Inbox', exact: true }).click();
   await page.locator('.folder-view').getByRole('button', { name, exact: true }).click();
   await expect(page.locator('.large-workspace .cm-content')).toContainText('FIRST');
   await page.locator('.large-workspace .cm-content').fill('# Retry\nUNCHANGED_REQUEST_ID\n');
@@ -49,6 +49,7 @@ test('large document loads a fragment and saving preserves the unloaded tail', a
 }, info) => {
   // Two PATCH operations and history recovery share this explicit multi-stage scenario budget.
   test.setTimeout(120000);
+  await page.setViewportSize({ width: 320, height: 568 });
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8')),
     name = `大文件-${info.project.name}.md`,
@@ -60,10 +61,18 @@ test('large document loads a fragment and saving preserves the unloaded tail', a
     if (r.method() === 'GET' && /\/api\/notes\/[^/?]+$/.test(r.url())) fullReads.push(r.url());
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '00-Inbox', exact: true }).first().click();
+  await page.getByRole('button', { name: '进入文件夹 00-Inbox', exact: true }).click();
   await page.locator('.folder-view').getByRole('button', { name, exact: true }).click();
   await expect(page.getByText('大文件模式', { exact: true })).toBeVisible();
   await expect(page.locator('.large-workspace .cm-content')).toContainText('FIRST');
+  const chapter = page.locator('.large-chapters summary');
+  await expect(chapter).toBeInViewport();
+  await expect(page.getByRole('navigation', { name: '大文件目录', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: '保存片段', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.large-workspace .cm-line').filter({ hasText: 'FIRST' })).toBeInViewport();
+  await chapter.click();
+  await expect(page.getByRole('navigation', { name: '大文件目录', exact: true })).toBeVisible();
+  await chapter.click();
   expect(fullReads).toEqual([]);
   await page.locator('.large-workspace .cm-content').fill('# Large\nCHANGED\n');
   await page.getByRole('button', { name: '预览当前片段', exact: true }).click();

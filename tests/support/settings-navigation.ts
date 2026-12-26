@@ -2,10 +2,15 @@ import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
 async function closeMainMenu(page: Page) {
-  const trigger = page.locator('.workspace-tabbar [aria-label="更多导航"]');
-  if ((await trigger.isVisible()) && (await trigger.getAttribute('aria-expanded')) === 'true') {
-    await trigger.click();
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  const open = page.locator('.workspace-tabbar [aria-label="更多导航"][aria-expanded="true"]:visible');
+  if (await open.count()) {
+    try {
+      await open.click({ timeout: 2000 });
+    } catch (error) {
+      // Entering To Doo can replace the host tab bar during this click.
+      if (await open.count()) throw error;
+    }
+    await expect(open).toHaveCount(0);
   }
 }
 
@@ -70,10 +75,12 @@ export async function openFeatureSettings(page: Page, title: FeatureTitle) {
 
 export async function setFeatureSwitch(page: Page, title: FeatureTitle, enabled: boolean) {
   const control = page.getByRole('switch', { name: '启用 ' + title, exact: true });
-  await expect(control).toBeEnabled();
+  // Git checks the repository and author before enabling the switch.
+  const options = title === 'Git 版本管理' ? { timeout: 30000 } : undefined;
+  await expect(control).toBeEnabled(options);
   if (await control.getAttribute('aria-checked') !== String(enabled)) await control.click();
-  await expect(control).toHaveAttribute('aria-checked', String(enabled));
-  await expect(control).toBeEnabled();
+  await expect(control).toHaveAttribute('aria-checked', String(enabled), options);
+  await expect(control).toBeEnabled(options);
 }
 export async function returnToNotes(page: Page) {
   await page

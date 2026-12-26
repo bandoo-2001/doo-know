@@ -14,7 +14,8 @@ const open = ref(false),
 const notes = computed(() =>
   props.entries.filter(
     (e): e is TreeEntry & { id: string } =>
-      e.type === 'note' && !!e.id && (!e.documentType || e.documentType === 'markdown'),
+      (e.type === 'office' && !!e.id?.startsWith('file-')) ||
+      (e.type === 'note' && !!e.id && (!e.documentType || e.documentType === 'markdown')),
   ),
 );
 const names = computed(() => new Map(notes.value.map((n) => [n.id, n.name.replace(/\.md$/i, '')])));
@@ -83,7 +84,9 @@ defineExpose({ show });
           ><Icon name="close" :size="13" />
         </button>
       </div>
-      <small>{{ query.trim() ? '匹配的笔记' : '最近修改' }} · 最多选择 8 篇</small>
+      <small
+        >{{ query.trim() ? '匹配的资料' : '最近修改' }} · 最多选择 8 份笔记、PDF 或办公文档</small
+      >
       <div class="ai-matches">
         <label
           v-for="entry in results"
@@ -100,7 +103,7 @@ defineExpose({ show });
             >{{ entry.name.replace(/\.md$/i, '') }}<small>{{ entry.path }}</small></span
           >
         </label>
-        <p v-if="!results.length">没有匹配的 Markdown 笔记</p>
+        <p v-if="!results.length">没有匹配的 Markdown 或办公文档</p>
       </div>
       <footer>
         <AButton type="text" :disabled="!picked.length" @click="picked = []">清空</AButton

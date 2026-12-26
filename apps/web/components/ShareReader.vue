@@ -1,20 +1,16 @@
 <script setup lang="ts">
 import ShareReadingTools from './ShareReadingTools.vue';
-import {diagramFences} from '../../../shared/diagram-fences';
 import {syncDiagrams,clearDiagrams} from '../whiteboards/diagrams';
 import {watch, defineAsyncComponent} from 'vue';
-import type { PublicShareAccess } from '../../../shared/share-contracts';
+import type { PublicShareAccess, SharePageState } from '../../../shared/share-contracts';
 const PublicShareEditor = defineAsyncComponent(() => import('./PublicShareEditor.vue'));
-import { deferImageSource, deferRenderedImages } from '../image-requests';
-import {markdownTasks} from '../../../shared/markdown-tasks';
-import {knowledgeMarkdown} from '../../../shared/knowledge-markdown';
+import { renderShareMarkdown } from '../share-markdown';
+import { deferRenderedImages } from '../image-requests';
 
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import DOMPurify from 'dompurify';
 import { api, ApiError } from '../api';
 import Icon from './Icon.vue';
-import MarkdownIt from 'markdown-it';
-import { markdownStyles } from '../../../shared/markdown-styles';
 import { Button as AButton, Alert as AAlert, Spin as ASpin } from 'ant-design-vue';
 const props = defineProps<{ token: string }>();
 const access = ref<PublicShareAccess>({ permission: 'view', expiresAt: null, canEdit: false });
@@ -30,6 +26,22 @@ const doc = ref<any>(),
 const large = ref(false),
   nextCursor = ref<string>(),
   loading = ref(false);
+const serverReader = document.getElementById('share-ssr');
+const initial: SharePageState | undefined = serverReader?.dataset.page
+  ? JSON.parse(serverReader.dataset.page)
+  : undefined;
+if (initial?.kind === 'ready') {
+  access.value = initial;
+  large.value = !!initial.large;
+  nextCursor.value = initial.nextCursor;
+  doc.value = {
+    ...initial,
+    html: DOMPurify.sanitize(serverReader!.querySelector('.markdown')!.innerHTML),
+  };
+} else if (initial?.kind === 'missing' || initial?.kind === 'error') {
+  missing.value = initial.kind === 'missing';
+  error.value = missing.value ? '分享不存在或已取消' : '暂时无法读取分享笔记';
+}
 const headings = computed(() =>
   (doc.value?.headings || []).filter(
     (heading: { text: string }, index: number) => index !== 0 || heading.text !== doc.value.title,
@@ -66,37 +78,11 @@ async function readPage(cursor?: string) {
     }
     if (result.kind !== 'ready') throw new Error();
     if (disposed) return;
-    const page = result.data,
-      md = new MarkdownIt({ html: false, linkify: true }).use(markdownStyles).use(markdownTasks).use(knowledgeMarkdown).use(diagramFences);
-    const tokens = md.parse(page.content, {});
-    const visit = (items: typeof tokens) => {
-      for (const token of items) {
-        if (token.type === 'image' || token.type === 'link_open') {
-          const attr = token.type === 'image' ? 'src' : 'href',
-            url = String(token.attrGet(attr) || '');
-          if (
-            !url.startsWith('/') &&
-            !url.includes('\\') &&
-            !/^[a-z][a-z0-9+.-]*:/i.test(url) &&
-            !url.startsWith('#')
-          ) {
-            const mapped = `/api/public/shares/${encodeURIComponent(props.token)}/asset?source=${encodeURIComponent(url)}`;
-            if (token.type === 'image') deferImageSource(token, mapped);
-            else token.attrSet(attr, mapped);
-          }
-          else if (token.type === 'link_open' && /^https?:\/\//i.test(url)) {
-            token.attrSet('rel', 'noopener noreferrer');
-            token.attrSet('target', '_blank');
-          } else if (!(token.type === 'link_open' && url.startsWith('#'))) token.attrSet(attr, '');
-        }
-        if (token.children) visit(token.children);
-      }
-    };
-    visit(tokens);
+    const page = result.data;
     doc.value = {
       title: doc.value?.title || page.content.match(/^#\s+(.+)$/m)?.[1] || '分享笔记',
       updatedAt: new Date(Number(BigInt(page.modifiedAt) / 1000000n)).toISOString(),
-      html: DOMPurify.sanitize(md.renderer.render(tokens, md.options, {})),
+      html: renderShareMarkdown(page.content, props.token),
       headings: [],
     };
     nextCursor.value = page.nextCursor;
@@ -145,7 +131,8 @@ onMounted(() => {
   robotsMeta.name = 'robots';
   robotsMeta.content = 'noindex, nofollow';
   document.head.append(robotsMeta);
-  void loadShare();
+  serverReader?.remove();
+  if (!initial || initial.kind === 'preparing') void loadShare();
 });
 onUnmounted(() => {
   disposed = true;
@@ -172,7 +159,7 @@ onUnmounted(() => {
     <div v-else-if="doc" class="reader-layout" :class="{ 'has-toc': headings.length }">
       <article ref="article">
         <h1 class="reader-title">{{ doc.title }}</h1>
-        <p v-if="access.expiresAt" class="reader-expiry">有效期至 {{ new Date(access.expiresAt).toLocaleString('zh-CN') }}</p>
+        <p v-if="access.expiresAt" class="reader-expiry">有效期至 {{ new Date(access.expiresAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }}</p>
         <p v-if="access.editUnavailableReason" class="reader-edit-limitation" role="note">{{ access.editUnavailableReason }}</p>
         <p v-if="doc.updatedAt" class="reader-meta">
           更新于
@@ -224,350 +211,3 @@ onUnmounted(() => {
     <footer>由 DooKnow 分享　｜　内容随原笔记保存同步更新</footer>
   </div>
 </template>
-<style scoped>
-.share-page {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  color: var(--text);
-}
-.reader-header {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  flex-wrap:wrap;
-  min-height: 56px;
-  padding: 12px max(24px, calc((100vw - 1160px) / 2));
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-}
-.reader-header .brand {
-  gap: 9px;
-  color: var(--blue);
-  font-size: 22px;
-  letter-spacing: -0.6px;
-}
-.reader-header .brand svg {
-  width: 26px;
-  height: 26px;
-}
-.reader-header > span {
-  padding-left: 20px;
-  border-left: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-}
-.reader-header > .read-only {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  padding: 4px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.reader-expiry,.reader-edit-limitation { color:var(--muted);font-size:12px;line-height:1.8; }
-.reader-layout {
-  display: block;
-  width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 40px 36px 56px;
-  flex: 1 0 auto;
-}
-.reader-layout.has-toc {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 180px;
-  gap: 52px;
-  max-width: 1100px;
-}
-.reader-layout article {
-  min-width: 0;
-}
-.reader-title {
-  margin: 0 0 14px;
-  color: var(--text);
-  font-size: 32px;
-  font-weight: 650;
-  line-height: 1.5;
-  letter-spacing: -0.7px;
-  overflow-wrap: anywhere;
-}
-.reader-meta {
-  margin: 0;
-  padding-bottom: 24px;
-  border-bottom: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.8;
-}
-.reader-layout article > .markdown {
-  padding: 24px 0 0;
-  color: var(--text);
-  font-size: 16px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-}
-.markdown :deep(h1),
-.markdown :deep(h2),
-.markdown :deep(h3),
-.markdown :deep(h4) {
-  color: var(--text);
-  font-weight: 650;
-  line-height: 1.55;
-  scroll-margin-top: 24px;
-}
-.markdown :deep(h1:first-child) {
-  display: none;
-}
-.markdown :deep(h2) {
-  margin: 34px 0 14px;
-  font-size: 23px;
-}
-.markdown :deep(h3) {
-  margin: 28px 0 12px;
-  font-size: 19px;
-}
-.markdown :deep(p) {
-  margin: 14px 0;
-}
-.markdown :deep(a) {
-  color: var(--blue);
-  text-decoration-color: var(--border);
-  text-underline-offset: 3px;
-}
-.markdown :deep(blockquote) {
-  margin: 24px 0;
-  padding: 2px 0 2px 18px;
-  border-left: 3px solid var(--border);
-  background: transparent;
-  color: var(--muted);
-}
-.markdown :deep(blockquote p) {
-  margin: 5px 0;
-}
-.markdown :deep(img) {
-  max-width: 100%;
-  height: auto;
-  border-radius: var(--ui-radius);
-}
-.markdown :deep(pre) {
-  max-width: 100%;
-  margin: 20px 0;
-  padding: 16px 18px;
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.8;
-}
-.markdown :deep(table) {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-  font-size: 14px;
-}
-.markdown :deep(th),
-.markdown :deep(td) {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-}
-.markdown :deep(th) {
-  background: var(--surface-soft);
-  font-weight: 500;
-}
-.markdown :deep(hr) {
-  margin: 30px 0;
-  border: 0;
-  border-top: 1px solid var(--border);
-}
-.reader-toc {
-  position: sticky;
-  top: 28px;
-  display: flex;
-  align-self: start;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 8px;
-  padding-left: 20px;
-  border-left: 1px solid var(--border);
-  font-size: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  max-height: calc(100dvh - 56px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.reader-mobile-toc {
-  display: none;
-}
-.reader-toc b {
-  margin-bottom: 4px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-.reader-toc a {
-  color: var(--muted);
-  text-decoration: none;
-}
-.reader-toc a:hover,
-.reader-mobile-toc a:hover {
-  color: var(--blue);
-}
-.reader-fragment {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.reader-fragment-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 28px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border);
-}
-.reader-fragment-error {
-  margin-top: 24px;
-}
-.reader-toc a:focus-visible,
-.reader-mobile-toc a:focus-visible,
-.reader-mobile-toc summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 3px;
-  border-radius: 2px;
-}
-.share-page footer {
-  margin: auto 32px 0;
-  padding: 20px;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.9;
-  text-align: center;
-}
-.share-error,
-.reader-loading {
-  width: 100%;
-  max-width: 560px;
-  margin: auto;
-  padding: 80px 24px;
-  color: var(--muted);
-  text-align: center;
-}
-.share-error h1 {
-  margin: 24px 0 10px;
-  color: var(--text);
-  font-size: 23px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.share-error p,
-.reader-loading p {
-  font-size: 13px;
-  line-height: 1.9;
-}
-.reader-state-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin: 0 auto;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius);
-  background: var(--surface-soft);
-  color: var(--muted);
-}
-@media (max-width: 720px) {
-  .reader-header {
-    min-height: 56px;
-    padding: 12px 16px;
-    gap: 14px;
-  }
-  .reader-header .brand {
-    font-size: 20px;
-  }
-  .reader-header .brand svg {
-    width: 24px;
-    height: 24px;
-  }
-  .reader-header > span {
-    padding-left: 14px;
-    font-size: 11px;
-  }
-  .reader-header > .read-only {
-    display: flex;
-  }
-  .reader-layout,
-  .reader-layout.has-toc {
-    display: block;
-    padding: 24px 16px 40px;
-  }
-  .reader-title {
-    font-size: 26px;
-  }
-  .reader-toc {
-    display: none;
-  }
-  .reader-mobile-toc {
-    display: block;
-    margin-top: 20px;
-    border: 1px solid var(--border);
-    border-radius: var(--ui-radius);
-    background: var(--surface-soft);
-    font-size: 12px;
-    line-height: 1.7;
-  }
-  .reader-mobile-toc summary {
-    padding: 11px 13px;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .reader-mobile-toc summary span {
-    margin-left: 8px;
-    color: var(--muted);
-    font-size: 11px;
-  }
-  .reader-mobile-toc nav {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    max-height: 32dvh;
-    padding: 0 16px 13px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    overflow-wrap: anywhere;
-  }
-  .reader-mobile-toc a {
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .reader-layout article > .markdown {
-    font-size: 16px;
-    line-height: 1.8;
-  }
-  .markdown :deep(h2) {
-    font-size: 21px;
-  }
-  .markdown :deep(h3) {
-    font-size: 18px;
-  }
-  .share-page footer {
-    margin: auto 22px 0;
-    padding: 16px 0;
-    font-size: 10px;
-  }
-}
-</style>

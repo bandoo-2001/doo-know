@@ -205,15 +205,16 @@ test('long import card keeps its title and close control while scrolling to the 
   await expect(page.getByRole('button', { name: '创建与导入', exact: true })).toBeEnabled();
   await closeSidebar(page);
   await page.locator('.workspace-empty').getByRole('button', { name: '导入 Markdown', exact: true }).click();
-  const dialog = page.getByRole('dialog').filter({
-    has: page.getByRole('heading', { name: '导入 Markdown', exact: true }),
-  });
+  const dialog = page.getByRole('dialog', { name: '导入 Markdown', exact: true });
   await expect(dialog).toBeVisible();
-  await dialog.locator('summary').filter({ hasText: '批量导入文件或目录' }).click();
+  await dialog.getByRole('button', { name: '批量导入文件或目录', exact: true }).click();
+  await expect(dialog.getByRole('combobox', { name: '导入目录', exact: true })).toBeHidden();
   const complete = dialog.getByRole('button', { name: '完成', exact: true });
-  await complete.scrollIntoViewIfNeeded();
+  await insideWindow(page, complete);
   await expect(dialog).toHaveCSS('border-radius', '8px');
-  expect(await dialog.locator(':scope > .n-card-content').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  const body = dialog.locator(':scope > .n-card-content');
+  await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   const header = dialog.locator(':scope > .n-card-header');
   await insideWindow(page, header);
   const close = header.getByRole('button', { name: /^(close|关闭)$/ });

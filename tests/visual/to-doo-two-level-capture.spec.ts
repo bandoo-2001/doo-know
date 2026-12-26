@@ -9,6 +9,7 @@ import {
   VISUAL_NOW,
 } from '../support/to-doo-visual-fixture';
 import { expandToDooGroup, selectToDooOption } from '../support/to-doo-ant-controls';
+import { openToDooDetailProperty } from '../support/to-doo-detail-controls';
 import { openToDooTaskTools } from '../support/to-doo-navigation';
 
 const output = resolve('docs/design/to-doo/two-level-implementation-2026-11-04/screenshots');
@@ -108,6 +109,7 @@ for (const width of widths)
       if ([2, 3, 4, 17, 18, 24].includes(n)) params.set('taskFilter', 'upcoming');
       if (n === 5) params.set('calendarView', 'month');
       if (n === 6 || n === 21) params.set('calendarView', 'week');
+      if (section === 'anniversaries' || section === 'notifications') params.set('appPage', 'all');
       if (n >= 13 && n <= 16)
         params.set('appPage', ['preferences', 'connections', 'data', 'lists'][n - 13]);
       if (n === 26 || n === 28) params.set('appPage', 'lists');
@@ -120,11 +122,80 @@ for (const width of widths)
       await expect(app.locator('.todo-main')).toHaveAttribute('aria-busy', 'false');
       await expect(app.locator('.todo-content')).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
+      const sidebar = app.locator(':scope > .todo-sidebar');
+      const taskSection = ['tasks', 'board', 'matrix', 'timeline'].includes(section);
+      if (width > 1000) {
+        // Inspect the active module and page controls before a modal traps focus.
+        const rail = sidebar.getByRole('navigation', { name: 'To Doo 主菜单', exact: true });
+        const directory = sidebar.getByRole('navigation', { name: 'To Doo 任务导航', exact: true });
+        await expect(rail).toBeVisible();
+        expect((await rail.boundingBox())!.width).toBe(56);
+        await expect(page.locator('.workspace-main-menu[data-menu-id="to-doo"]')).toHaveCount(0);
+        if (taskSection) {
+          await expect(directory).toBeVisible();
+          const border = await sidebar.evaluate((element) => {
+            const style = getComputedStyle(element);
+            return parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+          });
+          expect((await directory.boundingBox())!.width + border).toBe(200);
+          const current = directory.locator('[aria-current="page"]');
+          await expect(current).toHaveCount(1);
+          await expect(current).toBeVisible();
+          await expect(current).toHaveAccessibleName(
+            section === 'timeline' ? '所有任务' : scene.secondary,
+          );
+          if (section === 'board') await expect(app.locator('.todo-board')).toBeVisible();
+          if (section === 'matrix') await expect(app.locator('.todo-quadrants')).toBeVisible();
+          if (section === 'timeline') await expect(app.locator('.todo-timeline')).toBeVisible();
+        } else {
+          await expect(directory).toHaveCount(0);
+        }
+        const extraModules: Record<string, string> = {
+          overview: '目标总览',
+          anniversaries: '纪念日',
+          stats: '统计与复盘',
+        };
+        if (extraModules[section]) {
+          const more = rail.getByRole('button', { name: '更多模块', exact: true });
+          await expect(more).toHaveClass(/\bactive\b/);
+          await more.click();
+          const menu = page.getByRole('group', { name: '更多模块', exact: true });
+          const current = menu.locator('[aria-current="page"]');
+          await expect(current).toHaveCount(1);
+          await expect(current).toBeVisible();
+          await expect(current).toHaveAccessibleName(extraModules[section]);
+          await more.click();
+          await expect(menu).not.toBeVisible();
+          await page.mouse.move(width - 1, 0);
+        } else {
+          const current = rail.locator('[aria-current="page"]');
+          await expect(current).toHaveCount(1);
+          await expect(current).toBeVisible();
+          await expect(current).toHaveAccessibleName(taskSection ? '任务' : scene.primary);
+        }
+        if (section === 'settings' || section === 'notifications' || section === 'stats') {
+          const tab = section === 'stats' ? '概览' : scene.secondary;
+          await expect(app.getByRole('tab', { name: tab, exact: true })).toHaveAttribute(
+            'aria-selected',
+            'true',
+          );
+        } else if (['calendar', 'habits', 'anniversaries'].includes(section)) {
+          const label =
+            section === 'calendar' ? scene.secondary.replace('视图', '') : scene.secondary;
+          await expect(app.getByRole('radio', { name: label, exact: true })).toBeChecked();
+        } else if (section === 'focus') {
+          await expect(app.getByRole('region', { name: '专注项目', exact: true })).toBeVisible();
+        } else if (section === 'overview') {
+          await expect(app.locator('.todo-page-heading h1')).toHaveText(scene.secondary);
+        }
+      }
       if (n === 8) await expect(app.locator('.todo-focus-workspace')).toBeVisible();
       if (n === 9)
         await expect(app.locator('.todo-habit-cards')).toHaveAttribute('aria-busy', 'false');
       if (n === 13) await expandToDooGroup(app, '日期与提醒');
       if (n === 15) {
+        await app.getByRole('tab', { name: '导入', exact: true }).click();
+        await app.getByRole('button', { name: '粘贴文件内容', exact: true }).click();
         await expandToDooGroup(app, '导入选项');
         await selectToDooOption(app, '格式', '滴答 CSV');
         await app
@@ -142,22 +213,31 @@ for (const width of widths)
       }
       if (n === 17) {
         await openToDooTaskTools(page);
-        await app
-          .getByRole('textbox', { name: '搜索任务', exact: true })
-          .fill('不会匹配的筛选验证内容');
-        await expect(app.getByText('没有符合当前筛选的任务', { exact: true })).toBeVisible();
+        const search = page.getByRole('textbox', { name: '搜索任务', exact: true });
+        await search.fill('不会匹配的筛选验证内容');
+        await page.getByRole('button', { name: '执行搜索', exact: true }).click();
+        await expect(
+          app.getByRole('heading', { name: '没有符合条件的任务', exact: true }),
+        ).toBeVisible();
+        await search.press('Escape');
+        await expect(search).not.toBeVisible();
+        await expect(app.locator('.todo-task-row')).toHaveCount(0);
       }
       const actions: Record<number, string> = {
         18: '新建任务',
         19: '＋ 新建习惯',
-        21: '＋ 时间安排',
+        21: '＋ 预留时间',
         22: '＋ 新建纪念日',
         23: '＋ 写一篇复盘',
         25: '新建目标',
         26: '新建清单',
-        27: '新建专注项目',
         28: '新建标签',
       };
+      if (n === 27) {
+        await app.getByRole('button', { name: '专注项目更多', exact: true }).click();
+        await page.getByRole('menuitem', { name: '新建项目', exact: true }).click();
+      }
+      if (n === 28) await app.getByRole('tab', { name: '标签与分组', exact: true }).click();
       if (actions[n])
         await (n === 26 || n === 28 ? app.locator('.todo-content') : app)
           .getByRole('button', { name: actions[n], exact: true })
@@ -171,9 +251,8 @@ for (const width of widths)
         await page.getByRole('menuitem', { name: '查看当天记录', exact: true }).click();
       }
       if (n === 24) {
-        const detail = app.getByRole('complementary', { name: '任务详情', exact: true });
-        await expandToDooGroup(detail, '完成标准与成果');
-        await detail.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
+        const results = await openToDooDetailProperty(page, 'results');
+        await results.getByRole('button', { name: '创建成果笔记并关联', exact: true }).click();
       }
       const names: Record<number, string> = {
         19: '新建习惯',
@@ -211,8 +290,9 @@ for (const width of widths)
             exact: true,
           });
         } else if (n !== 2 && n !== 20) {
+          const field = n === 21 ? '安排标题' : n === 25 || n === 26 ? '清单名称' : '名称';
           await operation
-            .getByLabel(n === 21 ? '安排标题' : '名称', { exact: true })
+            .getByLabel(field, { exact: true })
             .fill(
               n === 22 ? '中秋团圆' : n === 23 ? '本周行动复盘' : scene.title.replace('新建', ''),
             );
@@ -246,14 +326,8 @@ for (const width of widths)
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       ).toBeLessThanOrEqual(1);
       if (width > 1000) {
-        const sidebar = app.locator(':scope > .todo-sidebar');
         await expect(sidebar).toBeVisible();
-        expect((await sidebar.boundingBox())!.width).toBe(208);
-        await expect(sidebar.locator('[aria-current="page"]')).toHaveCount(1);
-        await expect(sidebar.locator('[aria-current="page"]')).toContainText(scene.secondary);
-        await expect(
-          page.locator('.workspace-main-menu[data-menu-id="to-doo"] [aria-current="page"]'),
-        ).toContainText(scene.primary);
+        expect((await sidebar.boundingBox())!.width).toBe(taskSection ? 256 : 56);
       }
       const file = `${width}-${scene.file}`;
       let bytes: Buffer | undefined;

@@ -72,6 +72,7 @@ const commandSchema = z.discriminatedUnion('action', [
           habitId: toDooId,
           localDate: toDooDate,
           amount: z.number().positive().max(1_000_000),
+          expectedHabitRevision: toDooId.optional(),
         })
         .strict(),
     })
@@ -108,7 +109,7 @@ function taskRows(state: ToDooSnapshot, listIds: Set<string>, query: Query, date
       const listId = task.listId ?? 'inbox';
       if (!listIds.has(listId) || (query.listId && query.listId !== listId)) return [];
       const dueDate = o.due ? scheduleDisplayDate(o.due, zone) : o.scheduledDate;
-      if (query.today && dueDate !== date && o.scheduledDate !== date && !plannedToday.has(o.id))
+      if (query.today && dueDate !== date && !plannedToday.has(o.id))
         return [];
       return [
         {
@@ -146,11 +147,13 @@ function habitRows(state: ToDooSnapshot, listIds: Set<string>, now: Date) {
       return [
         {
           id: habit.id,
+          revision: habit.revision,
           name: clipped(habit.name),
           date,
           mode: getHabitGoalMode(summary.rule),
           unit: summary.rule.unit,
           checked: recorded.some((e) => e.localDate === date && !e.skipped && e.amount > 0),
+          skipped: recorded.some((e) => e.localDate === date && e.skipped),
           amount: summary.amount,
           target: summary.target,
         },

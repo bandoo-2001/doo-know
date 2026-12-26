@@ -16,7 +16,7 @@ test('list range checkboxes keep parent, child and inbox scopes independent', as
   });
   // Exercise the reusable control independently of any one page's filtering behavior.
   await page.evaluate(async () => {
-    const runtimePath = '/plugin-runtime.ts';
+    const runtimePath = '/e2e-vue.ts';
     const multiPath = '/components/to-doo/ToDooListTreeMultiSelect.vue';
     const singlePath = '/components/to-doo/ToDooListTreeSelect.vue';
     const { createApp, h, ref } = await import(runtimePath);

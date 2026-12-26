@@ -51,6 +51,7 @@ export default {
     this.listName = '全部待办'
     this.loaded = false
     this.busy = false
+    this.reminderPollAt = 0
   },
   onShow() {
     this.refresh()
@@ -58,6 +59,11 @@ export default {
     this.timer = setInterval(() => {
       if (!this.ready && this.session.pair && Date.now() >= this.nextPoll) this.refresh()
       if (this.screen === 'focus' && this.ready) this.updateRows()
+      if (this.ready && !this.pending && !this.busy && this.snapshot && this.snapshot.reminders &&
+          (this.screen === 'home' || this.screen === 'reminders') && Date.now() >= this.reminderPollAt) {
+        this.reminderPollAt = Date.now() + 30000
+        this.refresh()
+      }
     }, 1000)
   },
   onHide() { this.stopClock() },
@@ -70,7 +76,7 @@ export default {
   },
   goBack() {
     if (this.busy) return
-    const parent = { tasks: 'lists', task: 'tasks', habit: 'habits' }
+    const parent = { tasks: 'lists', task: 'tasks', habit: 'habits', reminder: 'reminders' }
     this.screen = parent[this.screen] || 'home'
     this.updateRows()
   },
@@ -175,6 +181,8 @@ export default {
       '&habitOffset=' + this.offsets.habit + (this.listId ? '&listId=' + encodeURIComponent(this.listId) : '') + (this.todayOnly ? '&today=1' : '')
     this.snapshot = await request('state?' + query, this.session.token)
     this.receivedAt = Date.now()
+    this.reminderPollAt = this.receivedAt + 30000
+    if (!this.snapshot.reminders && (this.screen === 'reminders' || this.screen === 'reminder')) this.screen = 'home'
     this.ready = true
     this.fresh = true
     this.notice = ''
@@ -193,7 +201,7 @@ export default {
     try {
       await request('command', this.session.token, command)
     } catch (error) {
-      if ([400, 403, 404, 409, 422].indexOf(error.status) < 0) throw error
+      if ([400, 403, 404, 409, 410, 422].indexOf(error.status) < 0) throw error
       await this.persist({ token: this.session.token })
       this.screen = 'home'
       await this.sync()
@@ -201,6 +209,7 @@ export default {
       return
     }
     await this.persist({ token: this.session.token })
+    if (command.action === 'acknowledge_reminder') this.screen = 'reminders'
     if (command.action === 'checkin_habit') this.screen = 'habits'
     if (command.action === 'set_occurrence_status') this.screen = 'tasks'
     if (command.action === 'start_focus' || command.action === 'control_focus') this.screen = 'focus'
@@ -224,6 +233,16 @@ export default {
       this.heading = '今天'
       rows = [row('lists', '清单', '', '›'), row('focus', '专注', s.focus ? s.focus.title : '', '›'),
         row('habits', '习惯打卡', '', '›'), row('sync', '刷新', s.date, '↻')]
+      if (s.reminders) rows.unshift(row('reminders', '到期提醒', s.reminders.length ? s.reminders.length + ' 条待确认' : '暂无提醒', '›'))
+    } else if (screen === 'reminders') {
+      this.heading = '到期提醒'
+      rows = (s.reminders || []).map(item => row('reminder:' + item.id, item.title, item.time, '›'))
+      rows.push(row('sync', rows.length ? '刷新' : '暂无提醒', '同步最新状态', '↻'))
+    } else if (screen === 'reminder') {
+      const item = (s.reminders || []).find(item => item.id === this.selected)
+      if (!item) { this.screen = 'reminders'; this.updateRows(); return }
+      this.heading = item.type === 'task' ? '任务提醒' : '习惯提醒'
+      rows = [row('info', item.title, item.time), row('ack', '确认收到', '不改变任务和打卡状态', '✓')]
     } else if (screen === 'lists') {
       this.heading = '清单'
       if (!this.offsets.list) rows.push(row('today', '今日待办', '', '›'), row('all', '全部待办', '', '›'))
@@ -243,7 +262,7 @@ export default {
     } else if (screen === 'habits') {
       this.heading = '习惯打卡'
       rows = s.habits.map(item => row('habit:' + item.id, item.name,
-        item.mode === 'quantity' ? item.amount + ' / ' + item.target + ' ' + (item.unit || '') :
+        item.skipped ? '今天已跳过' : item.mode === 'quantity' ? item.amount + ' / ' + item.target + ' ' + (item.unit || '') :
         item.checked ? '今天已打卡' : '今天待打卡', item.checked ? '✓' : '›'))
       if (!rows.length) rows.push(row('sync', '今天没有待办习惯', '点击刷新'))
       this.addPages(rows, 'habit', s.hasMore.habits)
@@ -252,7 +271,8 @@ export default {
       if (!habit) { this.screen = 'habits'; this.updateRows(); return }
       this.heading = '习惯'
       rows = [row('info', habit.name, habit.date)]
-      if (habit.mode === 'quantity') {
+      if (habit.skipped) rows.push(row('info', '今天已跳过', '在网页撤销跳过后可以打卡'))
+      else if (habit.mode === 'quantity') {
         rows.push(row('add', '记录 1 ' + (habit.unit || '次'), '本周期已记录 ' + habit.amount, '+'))
         if (habit.target - habit.amount > 1) rows.push(row('remaining', '记录剩余 ' + (habit.target - habit.amount) + ' ' + (habit.unit || ''), '', '+'))
       } else {
@@ -306,6 +326,11 @@ export default {
         this.updateRows()
       })
     }
+    if (type === 'ack') {
+      const item = (s.reminders || []).find(item => item.id === this.selected)
+      if (!item || this.screen !== 'reminder') return this.refresh()
+      return this.act('acknowledge_reminder', { id: item.id, expectedRevision: item.revision })
+    }
     if (type === 'complete' || type === 'taskfocus') {
       const task = s.tasks.find(item => item.id === this.selected)
       if (!task) return this.refresh()
@@ -323,8 +348,9 @@ export default {
     }
     if (type === 'add' || type === 'remaining') {
       const habit = s.habits.find(item => item.id === this.selected)
-      if (!habit || (habit.mode !== 'quantity' && habit.checked)) return this.refresh()
-      return this.act('checkin_habit', { habitId: habit.id, localDate: habit.date, amount: type === 'add' ? 1 : habit.target - habit.amount })
+      if (!habit || habit.skipped || (habit.mode !== 'quantity' && habit.checked)) return this.refresh()
+      return this.act('checkin_habit', { habitId: habit.id, localDate: habit.date,
+        expectedHabitRevision: habit.revision, amount: type === 'add' ? 1 : habit.target - habit.amount })
     }
     this.selected = id
     this.screen = type

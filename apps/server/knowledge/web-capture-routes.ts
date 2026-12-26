@@ -18,7 +18,7 @@ const previewInput = z.object({ url: urlInput }).strict();
 const saveInput = z
   .object({
     title: z.string().trim().min(1).max(240),
-    sourceUrl: urlInput,
+    sourceUrl: z.union([urlInput,z.literal('')]),
     markdown: z.string(),
     requestId: z.uuid(),
   })
@@ -68,14 +68,14 @@ export function registerWebCaptureRoutes(
     const input = saveInput.parse(req.body);
     const title = input.title.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
     const markdown = input.markdown.trimEnd();
-    const source = normalizeWebCaptureUrl(input.sourceUrl);
+    const source = input.sourceUrl ? normalizeWebCaptureUrl(input.sourceUrl) : '';
     if (!title || !markdown.trim() || markdown.includes('\0'))
       fail(400, 'WEB_CAPTURE_INVALID_NOTE', '请填写有效的笔记标题和正文');
     if (Buffer.byteLength(markdown, 'utf8') > maxMarkdownBytes)
       fail(413, 'WEB_CAPTURE_TOO_LARGE', '正文超过 256 KiB，请缩短后保存');
 
     const heading = title.replace(/[\\`*_~\[\]<>#!&$]/g, '\\$&');
-    const content = `# ${heading}\n\n原网页：<${source}>\n\n${markdown}\n`;
+    const content = source ? `# ${heading}\n\n原网页：<${source}>\n\n${markdown}\n` : `# ${heading}\n\n${markdown}\n`;
     const stem = fileStem(title);
     ensureInbox(knowledgeRoot(), notes);
     try {

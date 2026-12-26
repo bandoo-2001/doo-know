@@ -1,3 +1,4 @@
+export { useTaskWindow, useBlockWindow } from './to-doo-task-window';
 import type { ToDooEntityMap } from '../../shared/to-doo-contracts';
 import type { ToDooItem, ToDooWorkbench } from './to-doo-workbench';
 
@@ -81,9 +82,15 @@ export function groupTaskItems(
 export function boardTaskCards(items: ToDooItem[]) {
   const byKey = new Map(items.map((item) => [item.key, item]));
   const parents = new Map<string, string>();
+  const byTask = new Map<string, ToDooItem[]>();
+  for (const item of items) {
+    const bucket = byTask.get(item.task.id) ?? [];
+    bucket.push(item);
+    byTask.set(item.task.id, bucket);
+  }
   for (const item of items) {
     if (!item.task.parentTaskId) continue;
-    let candidates = items.filter((parent) => parent.task.id === item.task.parentTaskId);
+    let candidates = byTask.get(item.task.parentTaskId) ?? [];
     if (item.occurrence?.parentOccurrenceId)
       candidates = candidates.filter(
         (parent) => parent.occurrence?.id === item.occurrence!.parentOccurrenceId,

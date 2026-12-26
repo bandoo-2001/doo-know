@@ -195,3 +195,93 @@
     min-height: calc(var(--todo-icon-button-size) + 6 * (2 * var(--todo-touch-target) + 2 * var(--todo-space-4)));
   }
 }
+
+/* A day count stays reachable even when a short month cell hides its last entry. */
+.to-doo-workspace.todo-page-calendar .todo-month-day {
+  position: relative;
+}
+.to-doo-workspace .todo-month-day.is-today {
+  background: color-mix(in srgb, var(--todo-tint) 48%, var(--todo-paper));
+  box-shadow: inset 0 2px var(--todo-accent);
+}
+.to-doo-workspace .todo-month-day .todo-day-count {
+  position: absolute;
+  inset-block-start: var(--todo-space-4);
+  inset-inline-end: var(--todo-space-4);
+  max-width: calc(100% - 48px);
+  min-height: 24px;
+  padding-inline: var(--todo-space-8);
+  font-size: var(--todo-caption-size);
+  line-height: var(--todo-caption-line-height);
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+  border: 0;
+  border-radius: var(--todo-control-radius);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.to-doo-workspace .todo-day-count:is(:focus-visible, :hover) {
+  color: var(--todo-on-accent);
+  background: var(--todo-accent);
+}
+.todo-day-schedule {
+  max-height: min(60dvh, 540px, max(100px, 100dvh - 180px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.todo-page-calendar .todo-agenda-day .todo-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--todo-space-8) var(--todo-space-12);
+  background: var(--todo-soft);
+}
+.todo-page-calendar .todo-agenda-day.is-today .todo-panel-header {
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+}
+.todo-page-calendar .todo-agenda-day .todo-panel-header small {
+  font-size: var(--todo-caption-size);
+  font-weight: 400;
+}
+.todo-page-calendar .todo-agenda-day > .todo-link.ant-btn {
+  width: 100%;
+  min-height: var(--todo-touch-target);
+}
+.to-doo-workspace .todo-calendar-tools .todo-button.ant-btn {
+  display: inline-block;
+}
+@container (max-width: 650px) {
+  .to-doo-workspace.todo-page-calendar .todo-calendar-toolbar {
+    gap: var(--todo-space-8) var(--todo-space-4);
+    margin-bottom: var(--todo-space-4);
+  }
+  .todo-page-calendar .todo-calendar-toolbar .todo-mobile-calendar-choice {
+    margin: 0;
+  }
+  .todo-page-calendar .todo-calendar-toolbar .todo-calendar-tools {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+  .todo-page-calendar .todo-calendar-tools .todo-calendar-long-label { display: none; }
+  .to-doo-workspace.todo-page-calendar .todo-calendar-tools .ant-btn {
+    min-width: var(--todo-touch-target);
+    min-height: var(--todo-touch-target);
+    padding-inline: var(--todo-space-8);
+  }
+  .todo-page-calendar .todo-calendar-toolbar > .todo-actions:first-child .ant-btn {
+    padding-inline: var(--todo-space-8);
+  }
+  .to-doo-workspace.todo-page-calendar .todo-calendar-grid-scroll.is-mobile-grid > .todo-month {
+    min-width: 728px;
+  }
+  .todo-page-calendar .todo-mobile-agenda:not(.is-mobile-grid) {
+    gap: var(--todo-space-8);
+  }
+}
+@media (max-height: 460px) {
+  .to-doo-workspace.todo-page-calendar .todo-content {
+    min-height: 320px;
+  }
+}

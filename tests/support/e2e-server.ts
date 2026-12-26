@@ -273,6 +273,16 @@ async function initialize() {
   diagnostics.attach(frontend, 'frontend');
   vite = await createServer({
     configFile: 'vite.config.ts',
+    // Component cases must use the same optimized Vue runtime as the mounted app.
+    plugins: [{
+      name: 'dooknow-e2e-vue',
+      resolveId(id) {
+        if (id === '/e2e-vue.ts') return resolve('apps/web/e2e-vue.ts');
+      },
+      load(id) {
+        if (id === resolve('apps/web/e2e-vue.ts')) return "export { createApp, h, ref } from 'vue';";
+      },
+    }],
     cacheDir: join(root, 'vite-cache'),
     server: {
       middlewareMode: { server: frontend },
@@ -281,6 +291,7 @@ async function initialize() {
       host: '127.0.0.1',
       ws: { server: frontend },
       proxy: {
+        '/s/': backendOrigin,
         '/api/': backendOrigin,
         '^/mcp(?:/|\\?|$)': backendOrigin,
         '/.well-known/': backendOrigin,

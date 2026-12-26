@@ -201,6 +201,7 @@ test('all-day schedule hides irrelevant controls, restores the timed draft and p
 }, info) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await page.goto('/?view=apps&app=to-doo&appSection=calendar');
+  await expect(page.locator('.todo-calendar-toolbar')).toBeVisible();
   await page.evaluate(async () => {
     const modulePath = '/preferences.ts';
     const preferences = await import(modulePath);

@@ -35,7 +35,7 @@ test('first login binds an empty knowledge base and creates its first root note,
   await page.getByText('高级设置', { exact: true }).click();
   await page.getByLabel('服务器上的知识库目录', { exact: true }).fill(config.dataRoot);
   await page.getByRole('button', { name: '确认并继续', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('换一个保存位置');
+  await expect(page.getByRole('alert')).toContainText('超出了允许的保存范围');
   await page.getByRole('button', { name: '创建新知识库', exact: true }).click();
   await page.getByRole('button', { name: '确认并继续', exact: true }).click();
   await expect(page.getByRole('heading', { name: '选择需要的功能' })).toBeVisible();

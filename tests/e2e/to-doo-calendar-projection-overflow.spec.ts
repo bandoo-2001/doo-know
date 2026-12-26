@@ -64,7 +64,13 @@ test('a calendar-created task remains visible and clickable beyond 520 long-ID e
   await card.click();
   await expect(detail.getByLabel('任务标题', { exact: true })).toHaveValue(title);
   await expect(detail.getByRole('button', { name: '编辑计划日期', exact: true })).toBeEnabled();
-  expect(metadataReads.length).toBeGreaterThan(2);
+  // A workspace command now embeds the changed task and related definitions.
+  // Verify that the title is delivered even when no separate ID lookup is necessary.
+  if(!metadataReads.length){
+    const definitions=[...receipt.snapshot.tasks,...receipt.snapshot.workspace?.relatedTasks||[]];
+    expect(definitions.find(t=>t.id===taskId)?.title).toBe(title);
+    expect(receipt.snapshot.occurrences.some(o=>o.taskId===taskId)).toBe(true);
+  }
   expect(metadataStatuses.every(status => status === 200)).toBe(true);
   for (const url of metadataReads) {
     const parsed = new URL(url);

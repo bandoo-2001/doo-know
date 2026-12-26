@@ -108,6 +108,27 @@ describe('workspace reminder controller', () => {
     expect(model.state.cards[0]?.occurrenceId).toBe('occurrence1');
     expect(request).toHaveBeenCalledWith('/api/to-doo/reminders/rem_1');
   });
+  it('allows an explicit notification to reopen a read delivery without reviving it on polls', async () => {
+    const current = card();
+    const read = { ...current, event: { ...current.event, revision: 'r2', userState: 'read' } };
+    const request = vi.fn(async (url: string, method?: string) => {
+      if (method) return {};
+      return url.endsWith('/pending') ? feed([current]) : read;
+    });
+    const model = createToDooReminderController(request);
+    await model.refresh();
+    await model.act(model.state.cards[0]!, 'read');
+    await model.refresh();
+    expect(model.state.cards).toEqual([]);
+    expect(await model.open(current.event.id)).toBe(true);
+    await model.refresh();
+    expect(model.state.cards).toEqual([read]);
+    expect(await model.act(model.state.cards[0]!, 'snooze')).toBe(true);
+    expect(model.state.cards).toEqual([]);
+    expect(await model.open(current.event.id)).toBe(false);
+    await model.refresh();
+    expect(model.state.cards).toEqual([]);
+  });
   it('ignores pending responses after workspace disposal', async () => {
     let resolve!: (value: any) => void;
     const model = createToDooReminderController(
@@ -130,6 +151,8 @@ describe('workspace reminder controller', () => {
     current = { ...current, event: { ...current.event, revision: 'r2', userState: 'read' } };
     await model.refresh();
     expect(model.state.cards).toHaveLength(0);
+    expect(await model.open('rem_1')).toBe(true);
+    expect(model.state.cards[0]?.event.revision).toBe('r2');
   });
 });
 

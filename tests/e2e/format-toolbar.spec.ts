@@ -1,5 +1,6 @@
 import { test, expect } from '../support/browser-test';
 import { readFile } from 'node:fs/promises';
+import { formatButton } from '../support/document-editor';
 
 test.use({ sourceEditorPreference: true });
 
@@ -50,10 +51,12 @@ test('the document formatting toolbar preserves selections, undo history, and ex
   );
   await page.keyboard.press('ControlOrMeta+i');
   await expect(editor).toContainText('***需要排版的文字***');
-  await expect(tools.getByRole('button', { name: '斜体', exact: true })).toHaveAttribute(
+  await expect(await formatButton(page, '斜体')).toHaveAttribute(
     'aria-pressed',
     'true',
   );
+  await page.keyboard.press('Escape');
+  await editor.focus();
   await page.keyboard.press('ControlOrMeta+z');
   await expect(editor).not.toContainText('***需要排版的文字***');
   await page.getByRole('button', { name: '撤销', exact: true }).click();
@@ -61,7 +64,7 @@ test('the document formatting toolbar preserves selections, undo history, and ex
   await page.getByRole('button', { name: '重做', exact: true }).click();
   await expect(editor).toContainText('**需要排版的文字**');
   await page.getByRole('button', { name: '阅读', exact: true }).click();
-  await expect(tools.getByRole('button', { name: '加粗', exact: true })).toBeDisabled();
+  await expect(tools).toBeHidden();
   await expect(page.locator('.preview-panel strong')).toContainText('需要排版的文字');
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
   await page.getByRole('button', { name: '撤销', exact: true }).click();
@@ -71,7 +74,7 @@ test('the document formatting toolbar preserves selections, undo history, and ex
   await page.getByRole('option', { name: '标题 2', exact: true }).click();
   await expect(editor).toContainText('## 需要排版的文字');
   expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toBe(original);
-  await expect(page.locator('.save-state')).toContainText('未保存');
+  await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.screenshot({ path: info.outputPath('two-row-toolbar.png'), animations: 'disabled' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.locator('.toolbar').getByRole('button', { name: /^保存/ }).click();

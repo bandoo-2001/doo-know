@@ -1,3 +1,4 @@
+import * as workspaceLayout from '../apps/web/workspace-layout';
 import * as storagePaths from '../shared/storage-paths';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -35,6 +36,7 @@ async function mount() {
     (id: string) =>
       id === 'vue'
         ? Vue
+        : id === '../workspace-layout' ? workspaceLayout
         : id === '../diagrams/operation-previews'
           ? operationPreviews
         : id === '../api'

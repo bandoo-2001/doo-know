@@ -1,3 +1,4 @@
+import { clickNoteAction } from '../support/note-actions';
 import { test, expect } from '../support/browser-test';
 import { openDocumentNote, saveDocument } from '../support/document-editor';
 
@@ -22,7 +23,7 @@ test('文档查找替换可撤销且不直接保存服务器', async ({ page, co
 test('笔记属性更新保留未知YAML字段及正文原文', async ({ page, context }) => {
   const raw = '---\ntitle: 原标题\ntags: [旧标签]\ncustom: keep-me\n---\n\n# 正文\n\n保留文字。\n';
   const note = await openDocumentNote(page, context, raw);
-  await page.getByRole('button', { name: '笔记属性', exact: true }).click();
+  await clickNoteAction(page, '笔记属性');
   const dialog = page.getByRole('dialog', { name: '笔记属性', exact: true });
   await dialog.getByLabel('标题', { exact: true }).fill('新标题');
   await dialog.getByLabel('标签', { exact: true }).fill('标签一, 标签二');

@@ -1,3 +1,4 @@
+import * as visiblePoll from '../apps/web/visible-poll';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc';
@@ -41,6 +42,8 @@ function component(name: string, realChildren: string[] = []): any {
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
       if (id === 'vue') return Vue;
+      if (id === '../../visible-poll') return visiblePoll;
+      if (id === '../../async-panel') return { asyncPanel: (load: () => Promise<{default: Vue.Component}>) => Vue.defineAsyncComponent(async () => (await load()).default) };
       if (id === '../../api') return { api: mockApi };
       if (id === '../../settings') return settings;
       if (id === '../../diagrams/portable-previews') return portablePreviews;
@@ -136,6 +139,8 @@ const task = (id: string, state = 'queued') => ({
 });
 const backup = (id: string) => ({ id, createdAt: '2026-10-19', bytes: 1, encrypted: true });
 beforeEach(() => {
+  vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false }));
+  vi.stubGlobal('window', new EventTarget());
   mockApi.mockReset();
   childEmits.clear();
   states.clear();
@@ -143,6 +148,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const close of cleanups.splice(0)) close();
+  vi.unstubAllGlobals();
 });
 it('uses a rerendered folder prop for preview and submission and invalidates the old preview', async () => {
   mockApi.mockImplementation(async (url: string) =>
@@ -204,6 +210,7 @@ it('forwards actual task completion through TransferPanel, LibrarySettings and S
     'SettingsTabs',
     'TransferPanel',
   ]);
+  await vi.waitFor(() => expect(childEmits.has('TransferTasks')).toBe(true));
   childEmits.get('TransferTasks')!('changed');
   await Vue.nextTick();
   expect(f.events).toEqual(['changed']);

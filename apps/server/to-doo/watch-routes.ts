@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { remoteAuthGeneration } from '../../../packages/core/auth/remote-auth.js';
 import type { AppDatabase } from '../../../packages/core/db.js';
 import { HttpError } from '../../../packages/core/errors.js';
+import { createToDooReminders } from '../../../packages/core/to-doo/reminders.js';
+import type { ToDooNotifications } from '../../../packages/core/to-doo/notifications.js';
 import type { ToDooService } from '../../../shared/to-doo-contracts.js';
 import { readWatchState, runWatchCommand } from '../../../packages/core/to-doo/watch.js';
 
@@ -23,7 +25,8 @@ const limited = (max: number) => ({
 export function registerWatchRoutes(
   app: FastifyInstance,
   db: AppDatabase,
-  runtime: () => { toDoo: ToDooService },
+  runtime: () => { toDoo: ToDooService; toDooNotifications: ToDooNotifications },
+  ownerOrigin: string,
 ) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS to_doo_watch_devices (
@@ -36,6 +39,10 @@ export function registerWatchRoutes(
       auth_generation INTEGER,
       root_identity TEXT,
       token_hash TEXT UNIQUE
+    );
+    CREATE TABLE IF NOT EXISTS to_doo_watch_reminder_access (
+      device_id TEXT PRIMARY KEY REFERENCES to_doo_watch_devices(id) ON DELETE CASCADE,
+      last_request TEXT, last_action TEXT
     )
   `);
   const cleanup = () =>
@@ -44,15 +51,89 @@ export function registerWatchRoutes(
     const token = /^Bearer (dkw_[A-Za-z0-9_-]{43})$/i.exec(header ?? '')?.[1];
     const bound =
       token &&
-      db
+      (db
         .prepare(
-          `SELECT 1 FROM to_doo_watch_devices
+          `SELECT id,device_id,last_request,last_action FROM to_doo_watch_devices
+        LEFT JOIN to_doo_watch_reminder_access ON device_id=id
         WHERE token_hash=? AND auth_generation=?
         AND root_identity=(SELECT value FROM index_meta WHERE key='root_identity')`,
         )
-        .get(hash(token), remoteAuthGeneration(db));
+        .get(hash(token), remoteAuthGeneration(db)) as
+        | {
+            id: string;
+            device_id: string | null;
+            last_request: string | null;
+            last_action: string | null;
+          }
+        | undefined);
     if (!bound) throw new HttpError(401, '手表未配对或授权已失效');
-    return runtime().toDoo;
+    return { device: bound, service: runtime().toDoo };
+  }
+
+  // Reuse the same overdue, quiet-hour and occurrence checks as the web client.
+  // Only the visible, current task/habit title and delivery identity reach the watch.
+  function watchReminders(service: ToDooService) {
+    const feed = createToDooReminders(service, { db }).pending();
+    const formatter = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: feed.timeZone,
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    const snapshot = service.snapshot({
+      all: true,
+      kinds: ['task', 'occurrence', 'list', 'habit'],
+    });
+    const lists = new Set(
+      snapshot.lists.filter((l) => !l.archivedAt && !l.deletedAt).map((l) => l.id),
+    );
+    const names = new Map(
+      snapshot.habits
+        .filter((h) => !h.deletedAt && (!h.listId || h.listId === 'inbox' || lists.has(h.listId)))
+        .map((h) => [h.id, h.name]),
+    );
+    const tasks = new Map(
+      snapshot.tasks
+        .filter(
+          (t) =>
+            !t.deletedAt &&
+            !t.archivedAt &&
+            (!t.listId || t.listId === 'inbox' || lists.has(t.listId)),
+        )
+        .map((t) => [t.id, t.title]),
+    );
+    const periods = new Map(
+      snapshot.occurrences
+        .filter((o) => !o.deletedAt && ['todo', 'doing', 'blocked'].includes(o.status))
+        .map((o) => [o.id, o]),
+    );
+    const seen = new Set<string>();
+    return feed.reminders
+      .flatMap((card) => {
+        const event = card.event;
+        if (seen.has(event.id)) return [];
+        seen.add(event.id);
+        const period = card.occurrenceId ? periods.get(card.occurrenceId) : undefined;
+        const title =
+          event.sourceType === 'habit'
+            ? names.get(event.sourceId)
+            : event.sourceType === 'task' && period && tasks.has(period.taskId)
+              ? period.titleOverride || tasks.get(period.taskId)
+              : undefined;
+        if (!title) return [];
+        return [
+          {
+            id: event.id,
+            revision: event.revision,
+            title: Array.from(title).slice(0, 80).join(''),
+            type: event.sourceType,
+            time: formatter.format(new Date(event.snoozedUntil || event.scheduledAt)),
+          },
+        ];
+      })
+      .slice(0, 12);
   }
 
   app.post(deviceApi + '/pair/start', limited(8), async (req) => {
@@ -116,6 +197,7 @@ export function registerWatchRoutes(
   });
 
   app.post(ownerApi + '/approve', limited(10), async (req) => {
+    if (req.headers.origin !== ownerOrigin) throw new HttpError(403, '请在当前站点确认手表配对');
     const { userCode } = z
       .object({
         userCode: z
@@ -139,15 +221,43 @@ export function registerWatchRoutes(
   });
   app.get(ownerApi, async (req) => {
     cleanup();
-    return {
-      devices: db
-        .prepare(
-          `SELECT id, created_at AS createdAt FROM to_doo_watch_devices
+    const devices = db
+      .prepare(
+        `SELECT id, created_at AS createdAt, device_id FROM to_doo_watch_devices
+          LEFT JOIN to_doo_watch_reminder_access ON device_id=id
       WHERE owner_id=? AND auth_generation=?
         AND root_identity=(SELECT value FROM index_meta WHERE key='root_identity') ORDER BY created_at DESC`,
-        )
-        .all((req as { ownerId?: string }).ownerId, remoteAuthGeneration(db)),
+      )
+      .all((req as { ownerId?: string }).ownerId, remoteAuthGeneration(db)) as {
+      id: string;
+      createdAt: string;
+      device_id: string | null;
+    }[];
+    return {
+      devices: devices.map(({ id, createdAt, device_id }) => ({
+        id,
+        createdAt,
+        ...(device_id ? { reminders: true } : {}),
+      })),
     };
+  });
+  app.put<{ Params: { id: string } }>(ownerApi + '/:id/reminders', async (req) => {
+    if (req.headers.origin !== ownerOrigin) throw new HttpError(403, '请在当前站点确认手表提醒');
+    const id = z.uuid().parse(req.params.id),
+      { enabled } = z.strictObject({ enabled: z.boolean() }).parse(req.body);
+    const allowed = db
+      .prepare(
+        `SELECT 1 FROM to_doo_watch_devices WHERE id=? AND owner_id=? AND token_hash IS NOT NULL
+      AND auth_generation=? AND root_identity=(SELECT value FROM index_meta WHERE key='root_identity')`,
+      )
+      .get(id, (req as { ownerId?: string }).ownerId, remoteAuthGeneration(db));
+    if (!allowed) throw new HttpError(404, '请先完成手表配对，再刷新设备列表');
+    if (enabled)
+      db.prepare('INSERT OR IGNORE INTO to_doo_watch_reminder_access(device_id) VALUES (?)').run(
+        id,
+      );
+    else db.prepare('DELETE FROM to_doo_watch_reminder_access WHERE device_id=?').run(id);
+    return { enabled };
   });
   app.delete<{ Params: { id: string } }>(ownerApi + '/:id', async (req) => {
     const { changes } = db
@@ -156,10 +266,40 @@ export function registerWatchRoutes(
     if (!changes) throw new HttpError(404, '未找到这台手表');
     return { ok: true };
   });
-  app.get(deviceApi + '/state', limited(90), async (req) =>
-    readWatchState(authorize(req.headers.authorization), req.query),
-  );
-  app.post(deviceApi + '/command', limited(60), async (req) =>
-    runWatchCommand(authorize(req.headers.authorization), req.body),
-  );
+  app.get(deviceApi + '/state', limited(90), async (req) => {
+    const { device, service } = authorize(req.headers.authorization);
+    const state = readWatchState(service, req.query);
+    if (!device.device_id) return state;
+    return { ...state, reminders: watchReminders(service) };
+  });
+  app.post(deviceApi + '/command', limited(60), async (req) => {
+    const { device, service } = authorize(req.headers.authorization);
+    if ((req.body as { action?: string } | null)?.action !== 'acknowledge_reminder')
+      return runWatchCommand(service, req.body);
+    if (!device.device_id) throw new HttpError(403, '当前设备未开启提醒');
+    const identity = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+    const command = z
+      .strictObject({
+        action: z.literal('acknowledge_reminder'),
+        requestId: identity,
+        payload: z.strictObject({ id: identity, expectedRevision: identity }),
+      })
+      .parse(req.body);
+    const { id, expectedRevision } = command.payload;
+    const requestId = 'watch_rem_' + hash(device.id + ':' + command.requestId);
+    const fingerprint = hash(JSON.stringify([id, expectedRevision]));
+    if (device.last_request === requestId) {
+      if (device.last_action !== fingerprint) throw new HttpError(409, '请求内容有变，请刷新手表');
+      return { ok: true, replayed: true };
+    }
+    if (
+      !watchReminders(service).some((item) => item.id === id && item.revision === expectedRevision)
+    )
+      throw new HttpError(409, '提醒已变化，请刷新手表');
+    runtime().toDooNotifications.action(id, { action: 'acknowledge', requestId, expectedRevision });
+    db.prepare(
+      'UPDATE to_doo_watch_reminder_access SET last_request=?,last_action=? WHERE device_id=?',
+    ).run(requestId, fingerprint, device.id);
+    return { ok: true, replayed: false };
+  });
 }

@@ -1,3 +1,5 @@
+import { registerApprovals } from './approvals.js';
+import { registerKnowledgeReview } from './knowledge-review.js';
 import { PassThrough } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -5,6 +7,7 @@ import { aiJobs, type AiPacket, type AiSchedule } from '../../../shared/ai-contr
 import type { AppDatabase } from '../../../packages/core/db.js';
 import { fail, KnowledgeError } from '../../../packages/core/knowledge/errors.js';
 import { calendarDay, type Models } from './models.js';
+import { registerOfficeCitations } from './citations.js';
 import { aiHistory } from './history.js';
 import { assistant } from './assistant.js';
 import type { Runtime } from './evidence.js';
@@ -21,9 +24,13 @@ export function registerAi(
   db: AppDatabase,
   runtime: () => Runtime,
   models: Models,
+  studioBinding?: () => string,
 ) {
+  const sweepApprovals = registerApprovals(app, db, runtime, studioBinding, owner);
+  registerKnowledgeReview(app, db, runtime);
+  registerOfficeCitations(app, db, runtime);
   const history = aiHistory(db, () => runtime().config.knowledgeRoot);
-  const ai = assistant(db, runtime, models, history);
+  const ai = assistant(db, runtime, models, history, studioBinding);
   const options = {
     bodyLimit: 256 * 1024,
     config: { rateLimit: { max: 40, timeWindow: '1 minute' } },
@@ -150,6 +157,7 @@ export function registerAi(
     return { ok: true };
   });
   async function tick(now = new Date()) {
+    sweepApprovals();
     ai.sweep();
     if (
       stop.signal.aborted ||

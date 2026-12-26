@@ -172,13 +172,17 @@ test('a missing search component can be prepared and the original filtered searc
   await page.locator('.directory-tree-popup:visible').getByTitle('方法', { exact: true }).click();
   const result = page.locator('.search-result').filter({ hasText: note.path });
   await expect(result).toBeVisible();
+  const scope = page.locator('.tree-scroll .search-scope');
+  await expect(scope).toHaveText('仅文件名与路径');
+  await expect(result.locator('b mark')).toHaveText(query);
+  expect((await scope.boundingBox())!.y).toBeLessThan((await result.boundingBox())!.y);
   await expect(page.locator('.tree-scroll').getByRole('alert')).toContainText(
     '内容搜索组件还未准备好，文件名搜索仍可使用。',
   );
   await page.getByRole('button', { name: '检查搜索设置', exact: true }).click();
   await expect(page.locator('.settings-workspace')).toBeVisible();
   await page.getByRole('button', { name: '准备本地检索', exact: true }).click();
-  await expect(page.locator('.runtime-components .component-status').first()).toHaveText('可用');
+  await expect(page.locator('.runtime-component').filter({ hasText: '文本检索' }).locator('.component-status')).toHaveText('可用');
   await page
     .locator('.settings-workspace')
     .getByRole('button', { name: '返回笔记', exact: true })

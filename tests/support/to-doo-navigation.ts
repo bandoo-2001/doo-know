@@ -185,6 +185,16 @@ export async function revealToDooTask(page: Page, title: string) {
   await page.locator('.todo-main[aria-busy="false"]').waitFor({ state: 'visible' });
   await page.locator('.todo-load-more button:disabled').first().waitFor({ state: 'hidden' });
   for (let pageNumber = 0; pageNumber < 50 && !(await task.isVisible()); pageNumber++) {
+    // Virtualised pages keep off-screen blocks as spacers. Reveal their rows
+    // through real scrolling before requesting the next collection window.
+    const blocks=page.locator('.todo-task-list-panel [data-task-block]');
+    for(let i=0,count=await blocks.count();i<count&&!(await task.isVisible());i++){
+      const block=blocks.nth(i);
+      if(await block.locator('.todo-task-body').count())continue;
+      await block.scrollIntoViewIfNeeded();
+      await expect(block.locator('.todo-task-body').first()).toBeAttached();
+    }
+    if(await task.isVisible())break;
     let advanced = false;
     for (const [kind, label] of [
       ['task', '任务'],

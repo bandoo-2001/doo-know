@@ -23,6 +23,7 @@ import { rewriteLibraryReferences } from './references.js';
 import { planDiagramRelocation, type DiagramRelocation } from '../knowledge/diagram-relocation.js';
 import { organizationResponseFits, assertOrganizationReceiptFits } from './response-budget.js';
 import { stageOrganization, commitOrganization, journalDirectory, outputInventory } from './journal.js';
+import { verifyMoveApproval, type MoveApproval } from './move-approval.js';
 export function organizationService(config: AppConfig, db: AppDatabase, notes: NoteService) {
   migrateOrganization(db);
   let tail = Promise.resolve(),
@@ -662,10 +663,12 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
         checkRunning(id, epoch);
         const current = live(payload.principal, callbacks.get(id));
         revalidate(current, m);
+        if (payload.moveApproval) verifyMoveApproval(config, db, m, payload.moveApproval);
         stageOrganization(config, db, m);
         checkRunning(id, epoch);
         revalidate(live(payload.principal, callbacks.get(id)), m);
         db.transaction(() => {
+          if (payload.moveApproval) verifyMoveApproval(config, db, m, payload.moveApproval);
           db.prepare(
             "UPDATE organization_jobs SET status='committing',manifest=? WHERE id=? AND lease_epoch=?",
           ).run(JSON.stringify(m), id, epoch);
@@ -687,6 +690,7 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
     p: Principal,
     input: OrganizeInput,
     recheck?: () => Principal,
+    moveApproval?: MoveApproval,
   ): Promise<OrganizationReply> {
     p = projected(p);
     requireOrganization(p);
@@ -706,11 +710,12 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
             libraryId: input.libraryId,
             expectedStructureRevision: input.expectedStructureRevision,
             actions: input.actions,
+            ...(moveApproval ? { moveApproval } : {}),
           });
           if (op.fresh) {
             db.prepare(
               'INSERT INTO organization_jobs(id,status,payload,created_at) VALUES(?,?,?,?)',
-            ).run(op.operation.id, 'queued', JSON.stringify({ principal: p, input }), Date.now());
+            ).run(op.operation.id, 'queued', JSON.stringify({ principal: p, input, moveApproval }), Date.now());
             db.prepare("UPDATE operations SET status='queued' WHERE id=?").run(op.operation.id);
           }
           return op;
@@ -739,12 +744,17 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
             operationId: input.operationId,
           });
           if (op.fresh) {
+            // AI-initiated moves keep their publication and scope checks when
+            // undone through the normal operation history as well.
+            const previous = db.prepare('SELECT payload FROM organization_jobs WHERE id=?')
+              .pluck().get(input.operationId) as string;
+            const { moveApproval } = JSON.parse(previous);
             db.prepare(
               'INSERT INTO organization_jobs(id,status,payload,created_at,undo_of) VALUES(?,?,?,?,?)',
             ).run(
               op.operation.id,
               'queued',
-              JSON.stringify({ principal: p, undoOf: input.operationId }),
+              JSON.stringify({ principal: p, undoOf: input.operationId, moveApproval }),
               Date.now(),
               input.operationId,
             );

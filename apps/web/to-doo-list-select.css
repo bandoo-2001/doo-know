@@ -54,7 +54,7 @@
 .todo-list-tree-popup .todo-list-tree-dropdown {
   display: flex;
   flex-direction: column;
-  max-height: min(560px, calc(100dvh - 24px));
+  max-height: min(560px, calc(var(--todo-visible-height, 100dvh) - 24px));
   color: var(--todo-ink);
   background: var(--todo-paper);
 }
@@ -70,7 +70,7 @@
   color: var(--todo-ink);
 }
 .todo-list-tree-popup .ant-select-tree-list {
-  max-height: min(260px, calc(100dvh - 230px));
+  max-height: clamp(88px, calc(var(--todo-visible-height, 100dvh) - 230px), 260px);
   overflow: auto;
 }
 .todo-list-tree-popup .ant-select-tree-treenode {

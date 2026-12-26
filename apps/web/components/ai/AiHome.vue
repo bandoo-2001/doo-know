@@ -225,4 +225,17 @@ function keyboard(e: KeyboardEvent) {
     font-size: 14px;
   }
 }
+@media (max-height: 740px) {
+  @container notebook (max-width: 710px) {
+    .ai-home {
+      margin-top: 10px;
+    }
+    .ai-home-form {
+      padding-block: 8px;
+    }
+    .ai-home textarea {
+      min-height: 36px;
+    }
+  }
+}
 </style>

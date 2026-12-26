@@ -25,6 +25,12 @@ export function registerReferenceReview(
     const config = getConfig();
     const target = text(req.query.path, '文件路径', 2001);
     const subtree = req.query.subtree === '1';
+    return reviewReferences(config,db,notes,target,subtree,()=>req.raw.aborted||reply.raw.destroyed);
+  });
+}
+
+export async function reviewReferences(config:AppConfig,db:AppDatabase,notes:NoteService,target:string,subtree=false,cancelled=()=>false){
+
     assertRoot(config, db);
     safePath(config.knowledgeRoot, target, 'asset');
     notes.scan();
@@ -55,7 +61,7 @@ export function registerReferenceReview(
     }
 
     for (const candidate of candidates.slice(0, 1000)) {
-      if (req.raw.aborted || reply.raw.destroyed) break;
+      if (cancelled()) { incomplete = true; break; }
       if (bytes > 64 * 1024 * 1024) {
         incomplete = true;
         break;
@@ -95,5 +101,4 @@ export function registerReferenceReview(
       await yieldToRequests();
     }
     return { matches, incomplete };
-  });
 }

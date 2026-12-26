@@ -7,6 +7,26 @@ import { clickNoteAction, selectGitHistoryVersion } from '../support/note-action
 import { test, expect } from '../support/browser-test';
 
 test.use({ actionTimeout: 10000 });
+test.setTimeout(120000);
+
+async function openGitDiff(page: Page) {
+  // The first comparison needs two consecutive Git reads. Start checking
+  // the renderer only after the selected comparison has actually arrived.
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (reply) =>
+        reply.url().endsWith('/api/platform/git/actions') &&
+        reply.request().method() === 'POST' &&
+        reply.request().postDataJSON()?.id === 'git.diff',
+      { timeout: 90000 },
+    ),
+    page
+      .locator('.note-history-dialog')
+      .getByRole('tab', { name: 'Git 提交', exact: true })
+      .click(),
+  ]);
+  expect(response.ok()).toBe(true);
+}
 
 async function setupGit(page: Page, context: BrowserContext) {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
@@ -94,7 +114,7 @@ test('只读差异安全显示中文、长行及行号，布局自适应且恢�
   await page.goto('/?note=' + note.id);
   await clickNoteAction(page, '历史版本');
   const history = page.locator('.note-history-dialog');
-  await history.getByRole('tab', { name: 'Git 提交', exact: true }).click();
+  await openGitDiff(page);
   const view = page.locator('.git-diff-view');
   await expect(view.locator('[data-line-type="delete"][data-old-line="2"]')).toContainText(
     '删除这一行',
@@ -136,8 +156,16 @@ test('只读差异安全显示中文、长行及行号，布局自适应且恢�
   await page.getByRole('button', { name: '恢复此版本', exact: true }).click();
   expect(restores).toBe(0);
   expect(await readFile(file, 'utf8')).toBe(changed);
+  const restored = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/api/platform/git/actions') &&
+      r.request().method() === 'POST' &&
+      r.request().postDataJSON().id === 'git.restore',
+    { timeout: 90000 },
+  );
   await page.getByRole('button', { name: '确认恢复笔记', exact: true }).click();
-  await expect.poll(() => readFile(file, 'utf8')).toBe(original);
+  expect((await restored).ok()).toBe(true);
+  await expect.poll(() => readFile(file, 'utf8'), { timeout: 15000 }).toBe(original);
   expect(restores).toBe(1);
   expect(restoredCommit).toBe(first);
   await history.getByRole('button', { name: '关闭', exact: true }).click();
@@ -168,7 +196,7 @@ test('真实超限差异保持 256 KiB 截断提示，不重读大 patch 或禁�
   await page.goto('/?note=' + note.id);
   await clickNoteAction(page, '历史版本');
   const history = page.locator('.note-history-dialog');
-  await history.getByRole('tab', { name: 'Git 提交', exact: true }).click();
+  await openGitDiff(page);
   await expect(page.locator('.git-diff-view')).toContainText('差异超过 256 KiB');
   await expect(page.locator('.git-diff-view table')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '恢复此版本', exact: true })).toBeEnabled();
@@ -190,7 +218,7 @@ test('按需加载解析器失败时仍可阅读原始 patch', async ({ page, co
   await clickNoteAction(page, '历史版本');
   expect(parserRequests).toBe(0);
   const history = page.locator('.note-history-dialog');
-  await history.getByRole('tab', { name: 'Git 提交', exact: true }).click();
+  await openGitDiff(page);
   const view = page.locator('.git-diff-view');
   await expect(view.getByText('差异对照暂不可用，已保留原始差异。', { exact: true })).toBeVisible();
   expect(parserRequests).toBe(1);

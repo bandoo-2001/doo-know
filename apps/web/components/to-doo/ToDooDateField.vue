@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, h, ref, useAttrs, watch, type VNode } from 'vue';
+import { computed, h, inject, ref, useAttrs, watch, type VNode } from 'vue';
 import { DatePicker as ADatePicker, TimePicker as ATimePicker } from 'ant-design-vue';
-import { normalizeToDooDateValue, validateToDooDateInput } from '../../to-doo-controls';
+import { toDooPickerLocale } from '../../to-doo-picker-locale';
+import { normalizeToDooDateValue, toDooWeekStart, validateToDooDateInput } from '../../to-doo-controls';
 defineOptions({ inheritAttrs: false });
 const props = withDefaults(
   defineProps<{
@@ -23,6 +24,8 @@ const emit = defineEmits<{
   input: [value: string];
 }>();
 const attrs = useAttrs();
+const weekStart = inject(toDooWeekStart, undefined);
+const locale = computed(() => toDooPickerLocale(weekStart?.value ?? 1));
 function pickerAttrs() {
   const forwarded = { ...attrs };
   for (const key of ['aria-label', 'aria-labelledby', 'aria-describedby', 'aria-required'])
@@ -118,6 +121,7 @@ function disabledDate(day: { format(format: string): string }) {
   />
   <ADatePicker
     v-else
+    :locale="locale"
     v-bind="pickerAttrs()"
     class="todo-ant-date"
     :value="value"
