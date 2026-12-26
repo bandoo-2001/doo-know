@@ -627,7 +627,9 @@ test('dark share reading and editing keep readable contrast', async ({ page }) =
     })
   ).json();
   await page.goto(origin + share.url);
-  await expect(page.locator('.reader-title')).toBeVisible();
+  // Vue replaces the server-rendered title. Detached nodes have no computed color.
+  await expect(page.locator('#app .share-page .reader-title')).toBeVisible();
+  await expect(page.locator('#share-ssr')).toHaveCount(0);
   // Exercise the shared dark CSS contract without importing development-only
   // modules. Public preference initialization is outside this contrast test.
   await page.evaluate(() => {
@@ -637,7 +639,7 @@ test('dark share reading and editing keep readable contrast', async ({ page }) =
   async function contrast(selector: string) {
     return page.locator(selector).evaluate((element) => {
       const fg = getComputedStyle(element).color,
-        bg = getComputedStyle(document.querySelector('.share-page')!).backgroundColor;
+        bg = getComputedStyle(element.closest('.share-page')!).backgroundColor;
       const luminance = (color: string) => {
         const values = color
           .match(/[\d.]+/g)!
@@ -654,7 +656,7 @@ test('dark share reading and editing keep readable contrast', async ({ page }) =
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     });
   }
-  expect(await contrast('.reader-title')).toBeGreaterThanOrEqual(4.5);
+  expect(await contrast('#app .share-page .reader-title')).toBeGreaterThanOrEqual(4.5);
   await page.getByRole('button', { name: '编辑笔记', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '文档正文', exact: true })).toBeVisible();
   expect(await contrast('.public-share-editor .tiptap')).toBeGreaterThanOrEqual(4.5);
