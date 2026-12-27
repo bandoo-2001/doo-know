@@ -5,11 +5,17 @@ import { startVisiblePoll } from '../visible-poll';
 import { syncMessage } from './sync';
 import type { AiThread } from '../../../shared/ai-contracts';
 import type { WriteConflictList } from '../../../shared/knowledge-contracts';
-import type { ToDooReminderFeed } from '../../../shared/to-doo-reminders';
+import type { ToDooReminderCard, ToDooReminderFeed } from '../../../shared/to-doo-reminders';
 import type { FlowItem } from '../../../shared/light-apps';
 const props = defineProps<{ scope: string }>();
-const emit = defineEmits<{ thread: [id: string]; action: [key: string] }>();
-const alerts = ref<{ key: string; title: string; route: string }[]>([]),
+const emit = defineEmits<{
+  thread: [id: string];
+  action: [key: string, id?: string];
+  reminder: [card: ToDooReminderCard];
+}>();
+const alerts = ref<
+    { key: string; title: string; route: string; target?: string; card?: ToDooReminderCard }[]
+  >([]),
   seen = ref<string[]>([]),
   error = ref('');
 const key = 'dooknow.notice.read:' + props.scope;
@@ -41,7 +47,11 @@ async function refresh() {
             : 'id' in conflict
               ? conflict.id
               : 'unknown'),
-        title: '有待核对的写入或同步冲突',
+        title:
+          'relativePath' in conflict
+            ? '核对写入 · ' + conflict.relativePath
+            : '有待核对的写入或同步冲突',
+        target: 'operationId' in conflict ? conflict.operationId : conflict.id,
         route: 'status',
       });
   }
@@ -51,6 +61,7 @@ async function refresh() {
         key: 'task:' + card.event.id + ':' + card.event.deliveryGeneration,
         title: '到期 · ' + card.event.title,
         route: 'notifications',
+        card,
       });
     }
   if (apps.status === 'fulfilled')
@@ -59,6 +70,7 @@ async function refresh() {
         key: 'flow:' + flow.id + ':' + flow.done.length,
         title: flow.title + ' · 待处理' + flow.steps[flow.done.length],
         route: 'flow',
+        target: flow.id,
       });
   if (threads.status === 'fulfilled')
     for (const thread of threads.value.slice(0, 4))
@@ -80,8 +92,9 @@ function mark(keys: string[]) {
 }
 function open(item: (typeof alerts.value)[number]) {
   mark([item.key]);
-  if (item.route.startsWith('ai:')) emit('thread', item.route.slice(3));
-  else emit('action', item.route);
+  if (item.card) emit('reminder', item.card);
+  else if (item.route.startsWith('ai:')) emit('thread', item.route.slice(3));
+  else emit('action', item.route, item.target);
 }
 </script>
 <template>

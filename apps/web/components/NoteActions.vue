@@ -107,7 +107,7 @@ function action(kind: 'history' | 'upload' | 'delete' | 'move' | 'download' | 'p
       </section>
       <section v-if="$slots.organize">
         <h3>组织</h3>
-        <div @click="close"><slot name="organize" /></div>
+        <div><slot name="organize" :close="close" /></div>
       </section>
       <section v-if="$slots.tasks">
         <h3>关联任务</h3>

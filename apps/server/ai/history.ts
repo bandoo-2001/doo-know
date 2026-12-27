@@ -135,6 +135,7 @@ export function aiHistory(db: AppDatabase, root: () => string) {
     expected: number,
     context: string,
     message: AiTurn,
+    onCommit?: (id: string) => void,
   ) {
     const id = target ?? randomUUID();
     db.transaction(() => {
@@ -160,6 +161,7 @@ export function aiHistory(db: AppDatabase, root: () => string) {
         context,
         JSON.stringify(message),
       );
+      onCommit?.(id);
     }).immediate();
     return id;
   }

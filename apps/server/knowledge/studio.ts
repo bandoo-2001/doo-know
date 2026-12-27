@@ -1,3 +1,7 @@
+import { queryTable } from '../../../shared/mini-query.js';
+import { applyChanges, studioDelta } from '../../../shared/studio-changes.js';
+import { deletionIssue, studioLimit } from '../../../shared/studio-integrity.js';
+import { studioDependencies, studioCatalog } from './studio-integrity.js';
 import { miniDataIssue } from '../../../shared/mini-fields.js';
 import { registerLightApps, type LightActions } from './light-apps.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -37,33 +41,74 @@ export function registerStudio(
       data: row ? studioSchema.parse(JSON.parse(row.payload)) : emptyStudio(),
     };
   });
+  const tableQuery = z.strictObject({
+    scope: z.string().max(128),
+    version: z.int().nonnegative(),
+    table: z.uuid(),
+    view: studioSchema.shape.databases.element.shape.tables.element.shape.views.element,
+    limit: z.int().min(1).max(10000),
+  });
+  app.post('/api/studio/query', { bodyLimit: 8192 }, async (req) => {
+    const key = getScope(req);
+    const input = tableQuery.parse(req.body);
+    const row = db.prepare('SELECT version,payload FROM personal_studio WHERE scope=?').get(key) as
+      | { version: number; payload: string }
+      | undefined;
+    if (!row || key !== input.scope || row.version !== input.version)
+      throw new HttpError(409, '表格已更新，请刷新后重新查询');
+    const table = studioSchema
+      .parse(JSON.parse(row.payload))
+      .databases.flatMap((d) => d.tables)
+      .find((t) => t.id === input.table);
+    if (!table) throw new HttpError(404, '找不到数据表');
+    if (input.view.group || table.fields.some((f) => f.kind === '关联' || f.kind === '附件'))
+      throw new HttpError(400, '关联展示、附件和分组视图需使用工作台当前的数据');
+    return queryTable(table, input.view, row.version, input.limit);
+  });
+  app.get('/api/studio/catalog', async (req) => studioCatalog(db, getScope(req)));
+  app.get('/api/studio/dependencies', async (req) => studioDependencies(db, getScope(req)));
+  const writeState = z.strictObject({ scope: z.string(), version: z.int().nonnegative() });
+  const writeSchema = z.union([
+    writeState.extend({ data: studioSchema }),
+    writeState.extend({ changes: studioDelta }),
+  ]);
   app.put('/api/studio', async (req) => {
     const scope = getScope(req);
-    const input = z
-      .strictObject({
-        scope: z.string(),
-        version: z.number().int().nonnegative(),
-        data: studioSchema,
-      })
-      .parse(req.body);
-    const issue = miniDataIssue(input.data.databases);
-    if (issue) throw new HttpError(400, issue);
-    const payload = JSON.stringify(input.data);
-    if (Buffer.byteLength(payload) > 1800000)
-      throw new HttpError(413, '工作台资料超过 1.8 MB，请精简后保存');
-    const stale = () =>
-      new HttpError(409, '工作台已在其他页面更新，请先导出当前编辑副本再重新载入');
+    const input = writeSchema.parse(req.body);
+    const stale = () => new HttpError(409, '工作台已在其他页面更新，请核对最新内容');
     if (input.scope !== scope) throw stale();
-    const result =
-      input.version === 0
-        ? db.prepare('INSERT OR IGNORE INTO personal_studio VALUES (?,1,?)').run(scope, payload)
-        : db
-            .prepare(
-              'UPDATE personal_studio SET payload=?,version=version+1 WHERE scope=? AND version=?',
-            )
-            .run(payload, scope, input.version);
-    if (!result.changes) throw stale();
-    return { scope, version: input.version + 1 };
+    return db
+      .transaction(() => {
+        const current = db
+          .prepare('SELECT version,payload FROM personal_studio WHERE scope=?')
+          .get(scope) as { version: number; payload: string } | undefined;
+        if ((current?.version ?? 0) !== input.version) throw stale();
+        const before = current ? studioSchema.parse(JSON.parse(current.payload)) : emptyStudio();
+        let data;
+        try {
+          data = 'data' in input ? input.data : applyChanges(before, input.changes);
+        } catch {
+          throw new HttpError(400, '工作台变更无效，请检查修改内容');
+        }
+        const issue = miniDataIssue(data.databases);
+        if (issue) throw new HttpError(400, issue);
+        const impact = deletionIssue(before, data, studioDependencies(db, scope));
+        if (impact) throw new HttpError(409, impact);
+        const payload = JSON.stringify(data);
+        if (Buffer.byteLength(payload) > studioLimit)
+          throw new HttpError(413, '工作台资料超过 1.8 MB，已保留本页修改，请精简后保存');
+        const result =
+          input.version === 0
+            ? db.prepare('INSERT OR IGNORE INTO personal_studio VALUES (?,1,?)').run(scope, payload)
+            : db
+                .prepare(
+                  'UPDATE personal_studio SET payload=?,version=version+1 WHERE scope=? AND version=?',
+                )
+                .run(payload, scope, input.version);
+        if (!result.changes) throw stale();
+        return { scope, version: input.version + 1 };
+      })
+      .immediate();
   });
   function readingTarget(req: FastifyRequest) {
     const source = z

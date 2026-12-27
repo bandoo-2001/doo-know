@@ -27,6 +27,8 @@ const props = defineProps<{
   ready: boolean;
   busy: boolean;
   quantity: number | '';
+  shortcut?: number | null;
+  remaining?:number;
   error?: string;
   list?: ToDooEntityMap['list'];
   selected?: boolean;
@@ -37,6 +39,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:quantity': [value: number | ''];
   record: [];
+  complete: [];
+  'set-shortcut': [value:number|null];
   edit: [];
   skip: [];
   undo: [];
@@ -63,6 +67,8 @@ const disabled = computed(
     props.summary.status === 'inactive',
 );
 const progress = computed(() => Math.min(100, (100 * props.summary.amount) / props.summary.target));
+const increment = computed(() => typeof props.quantity === 'number' && props.quantity>0 && props.quantity<=1000000 ? props.quantity : null);
+const stepLabel = computed(()=> increment.value ? '+' + increment.value + ' ' + props.summary.rule.unit : '记录数量');
 const ordinary = computed(() => getHabitGoalMode(props.summary.rule) === 'checkin');
 const periodic = computed(() => props.summary.rule.frequency !== 'daily');
 const planCaption = computed(() => {
@@ -257,7 +263,7 @@ const progressTitle = computed(
       </AButton>
       <template v-else>
         <label class="todo-habit-addition"
-          ><span>本次新增</span
+          ><span>{{shortcut?'快捷增量':'本次新增'}}</span
           ><AInputNumber
             :value="quantity"
             :min="0"
@@ -274,18 +280,23 @@ const progressTitle = computed(
           :type="summary.status === 'achieved' ? 'default' : 'primary'"
           :disabled="disabled"
           :aria-label="'记录数量 ' + habit.name"
-          :title="summary.status === 'achieved' ? '追加记录' : '记录'"
+          :title="stepLabel" :aria-description="'本次新增 '+stepLabel"
           @click="emit('record')"
         >
-          <ToDooIcon name="plus" :size="16" /><span class="todo-habit-action-text">{{
-            summary.status === 'achieved' ? '追加记录' : '记录'
-          }}</span>
+          <span class="todo-habit-action-text">{{increment ? '+'+increment : summary.status === 'achieved' ? '追加记录' : '记录'}}</span>
         </AButton>
       </template>
     </div>
     <ADropdown :trigger="['click']" placement="bottomRight">
       <template #overlay
         ><AMenu>
+          <AMenuItem v-if="!ordinary && !periodic && remaining" :disabled="disabled" @click="emit('complete')">
+            补足{{isToday===false?'当日':'今日'}}目标 · +{{remaining}} {{summary.rule.unit}}
+          </AMenuItem>
+          <AMenuItem v-if="!ordinary" :disabled="!increment || disabled || shortcut===increment" @click="increment && emit('set-shortcut',increment)">
+            {{shortcut===increment && increment?'本机每次新增':'在本机设为每次'}} {{stepLabel}}
+          </AMenuItem>
+          <AMenuItem v-if="!ordinary && shortcut" @click="emit('set-shortcut',null)">重置快捷增量</AMenuItem>
           <AMenuItem @click="emit('edit')"><ToDooIcon name="edit" :size="14" /> 编辑习惯</AMenuItem>
           <AMenuItem @click="emit('statistics')"
             ><ToDooIcon name="trend" :size="14" /> 连续记录</AMenuItem
@@ -610,6 +621,10 @@ const progressTitle = computed(
 }
 .todo-habit-card .todo-habit-card-record .todo-habit-action-text {
   margin-inline-start: 0;
+  font-variant-numeric:tabular-nums;
+}
+.todo-habit-card .todo-habit-quantity-button .todo-habit-action-text {
+  max-width:8em; overflow:hidden; text-overflow:ellipsis;
 }
 .todo-habit-card > .todo-error {
   margin: 0;

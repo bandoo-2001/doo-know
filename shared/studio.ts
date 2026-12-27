@@ -41,6 +41,8 @@ const table = z.strictObject({
 const database = z.strictObject({ id, name, tables: z.array(table).max(60) });
 const project = z.strictObject({
   id,
+  completedAt: z.iso.datetime().optional(),
+  archivedAt: z.iso.datetime().optional(),
   name,
   notes: z.array(z.string().max(256)).max(1000),
   tasks: z.array(z.string().max(256)).max(1000),

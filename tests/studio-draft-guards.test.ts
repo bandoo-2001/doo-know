@@ -4,6 +4,8 @@ import * as Vue from 'vue';
 import ts from 'typescript';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { ApiError } from '../apps/web/api';
+import * as mediaKinds from '../apps/web/studio/media-kinds';
+import * as publications from '../apps/web/studio/publication-catalog';
 import { sha256Hex } from '../shared/sha256';
 
 const api = vi.fn();
@@ -26,6 +28,8 @@ function mount(name: 'Media' | 'LibraryReview', props: Record<string, string> = 
   new Function('require', 'module', 'exports', scripts.get(name)!)(
     (id: string) => {
       if (id === 'vue') return Vue;
+      if (id === './media-kinds') return mediaKinds;
+      if (id === './publication-catalog') return publications;
       if (id === '../api') return { api, ApiError };
       if (id === '../../../shared/sha256') return { sha256Hex };
       if (id === './mini') return { uuid: () => crypto.randomUUID(), download: vi.fn() };
@@ -286,4 +290,56 @@ it('stops issuing writes after the application unmounts', async () => {
   wait.resolve({});
   await moving;
   expect(api.mock.calls.filter(([url]) => url === '/api/library-files/move')).toHaveLength(1);
+});
+
+it('loads a selected library image with attribution and never contacts transcription', async () => {
+  const file = { id: 'test', path: '00-Inbox/日期 (示例).png', name: '日期 (示例).png' };
+  const { state } = mount('Media', { mode: 'ocr' });
+  const fetch = vi.fn().mockResolvedValue(new Response(new Blob(['bytes'], { type: 'image/png' })));
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 24, height: 24, close: vi.fn() }));
+  vi.stubGlobal('document', {
+    createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage() {} }),
+      toDataURL: () => 'data:image/png;base64,AA==',
+    }),
+  });
+  api.mockResolvedValue({ text: '可核对文字' });
+  await state.loadLibrary(file);
+  expect(fetch.mock.calls[0][0]).toContain('/api/library-files/download?');
+  expect(api.mock.calls.map(([url]) => url)).toEqual(['/api/studio/ocr']);
+  expect(state.attributed.value).toContain('可核对文字');
+  expect(state.attributed.value).toContain('%28');
+  expect(state.attributed.value).toContain('.png)');
+});
+it('links current original paths across independently public channels and shows expiring access', () => {
+  const now = Date.now();
+  const entries = [{ id: 'n', type: 'note' as const, path: '资料/原笔记.md', name: '原笔记.md' }];
+  const rows = publications.publicationRows(
+    {
+      entries,
+      shares: [{ id: 'n', permission: 'edit', path: entries[0].path, expires: now + 5000 }],
+      sites: [
+        {
+          id: 's',
+          title: '站',
+          enabled: true,
+          articles: 1,
+          nextExpiry: null,
+          needsApproval: false,
+          pages: [{ id: 'a', sourceNoteId: 'n', title: '副本', section: '简介', end: null }],
+        },
+      ],
+      blog: {
+        settings: { enabled: true },
+        posts: [{ id: 'p', title: '博客文章', sourceNoteId: 'n', state: 'published' }],
+      } as any,
+      forms: [{ id: 'f', title: '报名', changed: false, published: true }],
+    },
+    now,
+  );
+  expect(rows.filter((item) => item.sourceNoteId === 'n')).toHaveLength(3);
+  expect(rows.find((item) => item.target === 'sites')?.source).toContain('资料/原笔记.md');
+  expect(rows.filter((r) => publications.expiring(r, now))).toHaveLength(1);
+  expect(rows.filter((r) => r.editable)).toHaveLength(1);
 });

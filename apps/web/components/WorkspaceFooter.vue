@@ -8,6 +8,7 @@ import {
   type WorkspaceMainMenuDefinition,
 } from '../workspace-main-menu';
 import { mobileFavorite, workspaceApps, type AppTool, type WorkspaceAppId } from '../app-shortcuts';
+import { useShortcuts, targetIcon } from '../object-shortcuts';
 import type { SettingsSection } from '../../../shared/settings-contracts';
 const props = defineProps<{
   username: string;
@@ -24,6 +25,7 @@ const shortcuts = computed(() =>
 const favorite = computed(
   () => props.compact && workspaceApps.find((app) => app.id === mobileFavorite.value),
 );
+const objects = useShortcuts();
 const saved = { id: 'favorites', label: '收藏', icon: 'star' };
 const emit = defineEmits<{
   tool: [tool: AppTool];
@@ -71,12 +73,26 @@ const defaultMenu = computed<WorkspaceMainMenuDefinition>(() => ({
     ...shortcuts.value
       .filter((item) => !favorite.value || favorite.value.id !== item.id)
       .map((app) => ({ id: 'app:' + app.id, label: app.name, icon: app.icon })),
+    ...(objects?.pinned.value || []).map((item) => ({
+      id: 'object:' + item.id,
+      icon: targetIcon(item),
+      title: item.kind + ' · ' + item.title,
+      label:
+        !props.compact && Array.from(item.title).length > 5
+          ? Array.from(item.title).slice(0, 4).join('') + '…'
+          : item.title,
+    })),
   ],
   utilities: [
     { id: 'trash', label: '回收站', icon: 'trash' },
     { id: 'settings', label: '设置', icon: 'settings' },
   ],
   onSelect(id) {
+    if (id.startsWith('object:')) {
+      const item = objects?.pinned.value.find((t) => t.id === id.slice(7));
+      if (item) objects?.open(item.destination);
+      return;
+    }
     if (id === 'notes') emit('notes');
     else if (id === 'recent' || id === 'favorites') emit('collection', id);
     else if (id === 'today') emit('tool', 'today');

@@ -499,3 +499,32 @@
     padding-inline: 8px;
   }
 }
+
+/* The workspace header already names the app on phones and portrait tablets. */
+@media (max-width: 960px) {
+  .graph-hosted .graph-header .graph-heading {display:none}
+  .graph-hosted .graph-header {align-items:center; margin-bottom:10px}
+  .graph-hosted .graph-back {min-height:40px}
+}
+.graph-canvas-card .graph-canvas-tools {flex-wrap:wrap;gap:4px}
+.graph-projection {display:flex;flex-wrap:wrap;gap:3px;max-width:100%}
+.graph-projection button, .graph-source-link, .graph-isolated button {
+  border:0; color:var(--muted); background:transparent; border-radius:var(--ui-radius); font:inherit;
+  font-size:13px; cursor:pointer; padding:6px 9px; min-height:34px; overflow-wrap:anywhere;
+}
+.graph-projection button:hover,.graph-projection button[aria-pressed=true],.graph-isolated button:hover{
+  color:var(--blue); background:var(--blue-soft);
+}
+.graph-canvas-card .graph-focus-label { min-width:0;max-width:100%;gap:8px;line-height:1.5 }
+.graph-canvas-card .graph-focus-label > :first-child { min-width:0;flex:1 }
+.graph-source-link { color:var(--blue);max-width:38%; overflow:hidden; text-overflow:ellipsis; }
+.graph-isolated { border-top:1px solid var(--border);padding:10px var(--ui-pad);font-size:var(--ui-caption);color:var(--muted) }
+.graph-isolated summary {cursor:pointer;color:var(--blue)}
+.graph-isolated > div {display:flex;flex-wrap:wrap;gap:6px;max-height:184px;overflow:auto;padding-block:8px}
+.graph-isolated button {color:var(--text);background:var(--surface)}
+@media (max-width:560px) {
+  .graph-projection {flex:1 0 100%;display:grid;grid-template-columns:1.3fr 1fr .7fr}
+  .graph-projection button {padding-inline:4px; min-height:40px}
+  .graph-canvas-card .graph-focus-label {flex-wrap:wrap}
+  .graph-source-link {max-width:100%;min-height:40px;padding-inline:0}
+}

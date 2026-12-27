@@ -12,6 +12,7 @@ import {
   type AiScope,
   type AiTurn,
   type AiState,
+  type AiScheduleRun,
   type AiCitation,
   type AiOrganization,
   type AiLaunch,
@@ -98,14 +99,36 @@ const available = computed(() =>
   modelOptions(config.value?.connections ?? []).filter((m) => m.enabled),
 );
 const busy = computed(() => pending.value || waiting.value);
-const scheduleTitles = new Set(
-  (['plan', 'weekly', 'organize', 'review'] as const).map((key) => '定时生成' + aiJobs[key]),
-);
-const displayedThreads = computed(() =>
-  view.value === 'scheduled'
-    ? threads.value.filter((t) => scheduleTitles.has(t.title))
-    : threads.value,
-);
+const scheduledRuns = ref<AiScheduleRun[]>([]);
+const retried = computed(()=>new Set(scheduledRuns.value.map(item=>item.retryOf).filter(Boolean)));
+function planFor(id:string){
+  return config.value?.preferences.schedules.find(s=>s.id===id);
+}
+function runLabel(item:AiScheduleRun) {
+  const job=item.job??planFor(item.id)?.job;
+  return job?aiJobs[job]:'已移除的计划';
+}
+async function loadScheduled(append=false) {
+  if(!append)config.value=await api<AiState>('/api/ai/settings');
+  const results = append ? await api<AiScheduleRun[]>('/api/ai/schedule-results?offset='+scheduledRuns.value.length) : config.value!.runs;
+  const prior = append ? scheduledRuns.value : [];
+  const seen = new Set(prior.map(item => item.runId || item.id + ':' + item.day));
+  scheduledRuns.value = [...prior, ...results.slice(0,30).filter(item=>!seen.has(item.runId||item.id+':'+item.day))];
+  more.value=results.length>30;
+}
+function retryScheduled(item:AiScheduleRun) {
+  const plan = planFor(item.id);
+  if (!plan || !item.runId || busy.value) return;
+  if (!confirm('将按当前计划重新生成一次「'+aiJobs[plan.job]+'」 · '+(plan.folder||'整个知识库')+(plan.includeTasks?' · 含 To Doo':'')+'，不会改变定时安排。确认继续？')) return;
+  void run(async()=>{
+    try {
+      await api('/api/ai/schedules/'+item.id+'/run','POST',{version:config.value!.version,retryOf:item.runId},{timeoutMs:150000});
+    } finally {
+      await loadScheduled();
+      if(body.value)body.value.scrollTop=0;
+    }
+  });
+}
 const canPick = computed(
   () => !!available.value.length && !project.value && !preview.value && !compare.value,
 );
@@ -402,13 +425,15 @@ function newChat() {
 }
 function list(target: LibraryView, append = false) {
   void run(async () => {
-    const offset = append ? threads.value.length : 0;
-    if (target === 'scheduled' && !append) config.value = await api('/api/ai/settings');
-    const result = await api<AiThread[]>(
-      '/api/ai/' + (target === 'archives' ? 'archives' : 'conversations') + '?offset=' + offset,
-    );
-    threads.value = [...(append ? threads.value : []), ...result.slice(0, 30)];
-    more.value = result.length > 30;
+    if (target==='scheduled') await loadScheduled(append);
+    else {
+      const offset = append ? threads.value.length : 0;
+      const result = await api<AiThread[]>(
+        '/api/ai/' + (target === 'archives' ? 'archives' : 'conversations') + '?offset=' + offset,
+      );
+      threads.value = [...(append ? threads.value : []), ...result.slice(0, 30)];
+      more.value = result.length > 30;
+    }
     view.value = target;
     if (!append && body.value) body.value.scrollTop = 0;
   });
@@ -680,14 +705,32 @@ defineExpose({
               </small>
             </div>
           </div>
-          <p class="ai-meta ai-schedule-hint">
-            以下按会话标题筛选「定时生成」的结果，可在会话历史查看全部。
-          </p>
+          <h3 class="ai-schedule-hint">执行记录</h3>
+          <p v-if="!scheduledRuns.length" class="ai-meta">暂无执行记录</p>
+          <article v-for="item in scheduledRuns" :key="item.runId||item.id+item.day" class="ai-result">
+            <div class="ai-line">
+              <strong>{{runLabel(item)}}</strong>
+              <small>{{item.day}} · {{item.mode==='retry'?'重试':item.mode==='manual'?'手动运行':item.mode==='scheduled'?'定时运行':'历史记录'}}</small>
+            </div>
+            <small v-if="item.startedAt">{{new Date(item.startedAt).toLocaleString('zh-CN')}}（本机时间） · {{item.folder||'整个知识库'}} · 计划 {{item.time}} · {{item.id.slice(0,8)}}</small>
+            <div class="ai-line">
+              <span :class="{'ai-result-failed':item.state==='failed'}">{{item.status}}</span>
+              <button type="button" v-if="item.threadId" class="ai-link" :disabled="busy" @click="selectThread(item.threadId)">打开结果</button>
+              <small v-else-if="item.state==='success'">原会话已删除</small>
+              <small v-else-if="!item.runId">旧记录未关联会话，可在会话历史中核对</small>
+              <template v-else-if="item.state==='failed'">
+                <small v-if="retried.has(item.runId)">已重试</small>
+                <button type="button" v-else-if="planFor(item.id)" class="ai-link" :disabled="busy" @click="retryScheduled(item)">重新执行</button>
+                <small v-else>计划已移除</small>
+              </template>
+            </div>
+          </article>
         </template>
-        <p v-if="!displayedThreads.length" class="ai-meta">
+        <template v-else>
+        <p v-if="!threads.length" class="ai-meta">
           {{ more ? '已加载的会话中暂无匹配结果' : '暂无记录' }}
         </p>
-        <div v-for="t in displayedThreads" :key="t.id" class="ai-thread">
+        <div v-for="t in threads" :key="t.id" class="ai-thread">
           <strong>{{ t.title }}</strong>
           <div class="ai-line">
             <small>{{ t.updated.slice(0, 10) }} · {{ t.count }} 轮</small>
@@ -713,6 +756,7 @@ defineExpose({
             >
           </div>
         </div>
+        </template>
         <button v-if="more" class="ai-link" :disabled="busy" @click="list(view, true)">
           加载更多
         </button>

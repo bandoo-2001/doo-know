@@ -33,10 +33,31 @@ export const lightSchema = z
     html: z.string().max(65536),
     rule: condition,
     tool: toolProfileSchema.optional(),
+    // Private tool columns are never part of visitor, sandbox or webhook input.
+    privateFields: z.array(z.uuid()).max(24).optional(),
   })
   .refine((spec) => new Set(spec.fields).size === spec.fields.length);
 export type LightSpec = z.infer<typeof lightSchema>;
-export type LightConfig = { id: string; version: number; spec: LightSpec };
+export type LightConfig = { id: string; version: number; designVersion?: number; spec: LightSpec };
+export function appearanceOnly(prior: LightSpec, next: LightSpec) {
+  const permissions = (spec: LightSpec) =>
+    JSON.stringify({
+      ...lightSchema.parse(spec),
+      title: undefined,
+      tool: undefined,
+      privateFields: undefined,
+      sandboxAppend: !!spec.sandboxAppend,
+    });
+  return (
+    (next.title !== prior.title ||
+      JSON.stringify(next.tool) !== JSON.stringify(prior.tool) ||
+      JSON.stringify(next.privateFields ?? []) !== JSON.stringify(prior.privateFields ?? [])) &&
+    permissions(prior) === permissions(next)
+  );
+}
+export function ownerColumns(spec: LightSpec) {
+  return [...spec.fields, ...(spec.privateFields || [])];
+}
 export type FlowItem = {
   id: string;
   app: string;
@@ -45,6 +66,7 @@ export type FlowItem = {
   row: string;
   title: string;
   done: string[];
+  paused?: string;
   /** Only exposed to the owner in the full inbox, never in summaries or public forms. */
   analysis?: string;
 };
@@ -86,7 +108,9 @@ export function targetTable(data: Studio, spec: LightSpec) {
 export function formIssue(t: MiniTable, spec: LightSpec) {
   if (!lightSchema.safeParse(spec).success) return '请填写名称，选择 1 至 40 个字段并核对步骤';
   try {
-    const fields = formFields(t, spec);
+    const ids = ownerColumns(spec);
+    if (ids.length > 40 || ids.length !== new Set(ids).size) return '工具字段重复或超过 40 个';
+    const fields = formFields(t, { ...spec, fields: ids });
     if (spec.tool) {
       const issue = profileIssue(spec.tool, fields);
       if (issue) return issue;

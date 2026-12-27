@@ -426,6 +426,8 @@ it('executes a scheduled local report as a new read-only conversation, scoped to
       includeTasks: false,
     },
   ];
+  const other = randomUUID();
+  p.schedules.push({ ...p.schedules[0], id: other, time: '14:00' });
   expect((await req('settings', { version: 2, preferences: p }, 'PUT')).statusCode).toBe(200);
   fake.mockResolvedValueOnce(
     new Response(JSON.stringify({ message: { content: '报告 [1]' }, done: true })),
@@ -436,6 +438,25 @@ it('executes a scheduled local report as a new read-only conversation, scoped to
   expect(fake.mock.calls[0][1].body).toContain('凌晨同步');
   expect(fake.mock.calls[0][1].body).not.toContain('不得用于定时任务');
   expect((await req('conversations')).json()[0].title).toContain('周报');
+  const thread=(await req('conversations')).json()[0];
+  expect((await settings()).runs[0]).toMatchObject({id,runId:result.json().runId,threadId:thread.id,state:'success',mode:'manual'});
+  fake.mockRejectedValueOnce(new Error('internal'));
+  const failed=await req('schedules/'+other+'/run',{version:3});
+  expect(failed.statusCode).toBeGreaterThanOrEqual(400);
+  const results=(await req('schedule-results')).json<AiState['runs']>();
+  const failure=results.find(run=>run.id===other)!;
+  expect(failure).toMatchObject({state:'failed',threadId:null});
+  expect(failure.status).not.toContain('internal');
+  expect((await req('schedules/'+id+'/run',{version:3,retryOf:failure.runId})).statusCode).toBe(409);
+  fake.mockResolvedValueOnce(new Response(JSON.stringify({message:{content:'另一个周报 [1]'},done:true})));
+  expect((await req('schedules/'+other+'/run',{version:3,retryOf:failure.runId})).statusCode).toBe(200);
+  expect((await req('schedules/'+other+'/run',{version:3,retryOf:failure.runId})).statusCode).toBe(409);
+  const retry=(await settings()).runs.find(run=>run.retryOf===failure.runId)!;
+  expect(retry).toMatchObject({id:other,mode:'retry',state:'success'});
+  expect(retry.threadId).not.toBe(thread.id);
+  expect((await req('conversations/'+retry.threadId)).json().turns[0].answer).toContain('另一个周报');
+  await req('conversations/'+thread.id,undefined,'DELETE');
+  expect((await settings()).runs.find(run=>run.id===id)?.threadId).toBeNull();
   expect((await req('schedules/' + id + '/run', { version: 2 })).statusCode).toBe(409);
 });
 

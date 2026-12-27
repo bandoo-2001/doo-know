@@ -167,7 +167,7 @@ export function preparePlan(raw: unknown): ToolPlan {
   if (problem) throw Error(problem);
   return plan;
 }
-export function readGeneratedPlan(text: string) {
+function readObject(text: string): unknown {
   if (text.length > 60000) throw Error('方案过长，请减少字段或图表数量');
   const json = text
     .trim()
@@ -179,5 +179,107 @@ export function readGeneratedPlan(text: string) {
   } catch {
     throw Error('模型没有返回完整的工具方案，请精简需求后重试');
   }
-  return preparePlan(parsed);
+  return parsed;
+}
+export function readGeneratedPlan(text: string) {
+  return preparePlan(readObject(text));
+}
+
+// Only this explicitly selected projection may accompany a model request.
+// Exclude row IDs, contents, defaults, enum options, HTML, credentials and grants.
+export const toolContextSchema = z
+  .strictObject({
+    mode: z.enum(['bind', 'adjust']),
+    fields: z
+      .array(z.strictObject({ name: label, kind: z.enum(writableFieldKinds) }))
+      .min(1)
+      .max(24),
+  })
+  .refine((v) => new Set(v.fields.map((f) => f.name)).size === v.fields.length);
+export type ToolContext = z.infer<typeof toolContextSchema>;
+export const toolDeltaSchema = z.strictObject({
+  title: label.max(100).optional(),
+  description: z.string().trim().max(180).optional(),
+  theme: z.enum(toolThemes).optional(),
+  icon: z.enum(toolIcons).optional(),
+  layout: z.enum(['表格', '卡片']).optional(),
+  primary: label.optional(),
+  fields: z.array(fieldSchema).max(24).optional(),
+  metrics: z.array(measure).max(3).optional(),
+  charts: z.array(chart).max(4).optional(),
+});
+export type ToolDelta = z.infer<typeof toolDeltaSchema>;
+export function readToolDelta(text: string, context: ToolContext): ToolDelta {
+  const raw = readObject(text);
+  const result = toolDeltaSchema.safeParse(raw);
+  if (!result.success)
+    throw Error('请核对新增字段、图表和指标。增量方案不能包含代码、授权或原始记录。');
+  const delta = result.data;
+  const existing = new Map(context.fields.map((f) => [f.name, f]));
+  for (const f of delta.fields || []) {
+    if (existing.has(f.name) && existing.get(f.name)?.kind !== f.kind)
+      throw Error('不能修改原有字段类型，请在数据库核对。');
+    if (f.required || f.initial) throw Error('新增列只支持留空的可选字段，避免改写历史记录。');
+  }
+  delta.fields = delta.fields?.filter((f) => !existing.has(f.name));
+  const names = [...context.fields, ...(delta.fields || [])];
+  if (new Set(names.map((f) => f.name)).size !== names.length || names.length > 24)
+    throw Error('字段重复或超过 24 个');
+  const columns = names.map((f) => ({ ...f, options: '' }));
+  for (const m of [...(delta.charts || []), ...(delta.metrics || [])]) {
+    if (
+      m.operation !== '计数' &&
+      !names.some((f) => f.name === m.value && numericKinds.has(f.kind))
+    )
+      throw Error('请让模型使用已勾选的数值字段');
+    if (
+      m.where &&
+      !existing.has(m.where.field) &&
+      !delta.fields?.some((f) => f.name === m.where!.field)
+    )
+      throw Error('筛选条件引用了未勾选字段');
+  }
+  for (const c of delta.charts || []) {
+    if (!columns.some((f) => f.name === c.group && (c.period === '原值' || f.kind === '日期')))
+      throw Error('图表使用了未选择的分组字段或日期');
+  }
+  if (delta.primary && !columns.some((f) => f.name === delta.primary))
+    throw Error('记录标题需使用已勾选的字段');
+  if (
+    !delta.fields?.length &&
+    !delta.metrics?.length &&
+    !delta.charts?.length &&
+    !delta.theme &&
+    !delta.icon &&
+    !delta.description &&
+    !delta.layout &&
+    !delta.primary
+  )
+    throw Error('没有可用的设计变更，请补充需求');
+  return delta;
+}
+function applyByName<T extends { title: string }>(base: T[], patch: T[], max: number) {
+  const next = base.slice();
+  for (const item of patch) {
+    const index = next.findIndex((m) => m.title === item.title);
+    if (index < 0) next.push(item);
+    else next[index] = item;
+  }
+  if (next.length > max) throw Error('工具最多包含 3 个指标和 4 张图表，请先移除不需要的统计项。');
+  return next;
+}
+export function extendTool(base: ToolPlan, delta: ToolDelta, adjust: boolean): ToolPlan {
+  const { fields, charts, metrics, title, ...display } = delta;
+  const merged = toolPlanSchema.safeParse({
+    ...base,
+    ...display,
+    title: adjust ? base.title : title || base.title,
+    fields: [...base.fields, ...(fields || [])],
+    metrics: applyByName(adjust || !metrics?.length ? base.metrics : [], metrics ?? [], 3),
+    charts: applyByName(adjust || !charts?.length ? base.charts : [], charts ?? [], 4),
+  });
+  if (!merged.success) throw Error('无法应用此设计，请核对勾选字段、统计数量和名称');
+  const issue = planIssue(merged.data);
+  if (issue) throw Error(issue);
+  return merged.data;
 }

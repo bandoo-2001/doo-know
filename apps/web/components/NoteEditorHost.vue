@@ -102,6 +102,7 @@ const emit = defineEmits<{
   'upload-files': [files: File[]];
   'insert-menu': [];
   'replace-image': [target: ImageReplacementTarget];
+  'recognize-image': [src:string];
   composing: [value: boolean];
 }>();
 const session = createEditorSession({
@@ -473,6 +474,7 @@ onBeforeUnmount(() => {
         @upload-files="emit('upload-files', $event)"
         @stats-change="editorStats=$event"
         @replace-image="emit('replace-image', $event)"
+        @recognize-image="emit('recognize-image',$event)"
         @composing="emit('composing', $event)"
         @state-change="report"
         @line-change="emit('line-change', $event)"

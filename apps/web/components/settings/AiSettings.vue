@@ -14,6 +14,7 @@ import Icon from '../Icon.vue';
 import AiConnectionEditor from './AiConnectionEditor.vue';
 import SettingsTabs from './SettingsTabs.vue';
 
+const emit=defineEmits<{'open-thread':[id:string]}>();
 const tabs = [
   { key: 'models', label: '模型连接' },
   { key: 'policy', label: '用途与隐私' },
@@ -131,13 +132,18 @@ function addSchedule() {
 }
 function runSchedule(id: string) {
   void work(async () => {
-    await api(
-      '/api/ai/schedules/' + id + '/run',
-      'POST',
-      { version: state.value!.version },
-      { timeoutMs: 150000 },
-    );
-    state.value!.usage = (await api<AiState>('/api/ai/settings')).usage;
+    try {
+      await api(
+        '/api/ai/schedules/' + id + '/run',
+        'POST',
+        { version: state.value!.version },
+        { timeoutMs: 150000 },
+      );
+    } finally {
+      const latest=await api<AiState>('/api/ai/settings');
+      state.value!.usage=latest.usage;
+      state.value!.runs=latest.runs;
+    }
     message.value = '已生成一次，结果可在助手的会话历史中查看。定时计划未改变。';
   });
 }
@@ -344,6 +350,7 @@ function save() {
             </div>
             <p v-for="run in state.runs.filter((r) => r.id === s.id).slice(0, 1)" :key="run.day">
               {{ run.day }} · {{ run.status }}
+              <AButton v-if="run.threadId" type="link" :disabled="dirty || busy" @click="emit('open-thread',run.threadId)">打开结果</AButton>
             </p>
           </div>
         </template>

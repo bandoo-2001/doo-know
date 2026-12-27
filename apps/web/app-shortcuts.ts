@@ -57,3 +57,4 @@ function persistPins() {
     return false;
   }
 }
+export { provideShortcuts } from './object-shortcuts';

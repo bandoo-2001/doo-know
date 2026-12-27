@@ -66,12 +66,15 @@ test('切换工作台页面会保留被取消的离开操作，摘录和发布�
   const leave = page.waitForEvent('dialog').then((dialog) => dialog.dismiss());
   await studioCommand(page, '阅读中心');
   await leave;
-  await expectStudio(page, '统一收集箱');
+  await expectStudio(page, '统一收集箱', '正在编辑');
   await expect(idea).toHaveValue('临时草稿 ' + key);
   await idea.fill('');
   await switchStudio(page, '图片识别');
   await expect(a.locator('.media-choice input[type=file]')).toHaveCount(1);
-  await expect(a.locator('input[type=file][aria-label=图片识别]')).toHaveAttribute('accept', /image/);
+  await expect(a.locator('input[type=file][aria-label=图片识别]')).toHaveAttribute(
+    'accept',
+    /image/,
+  );
   await switchStudio(page, '电子书与音视频');
   await expect(a.locator('.media-choice input[type=file]')).toHaveCount(2);
   await expect(a.getByLabel('电子书', { exact: true })).toHaveAttribute('accept', '.epub');
@@ -81,6 +84,9 @@ test('切换工作台页面会保留被取消的离开操作，摘录和发布�
   await switchStudio(page, '离线笔记');
   await expect(a.getByLabel('独立离线口令')).toBeVisible();
   await switchStudio(page, '阅读中心');
+  await expect(a.locator('.reading-view')).toBeVisible();
+  const addSource = a.getByRole('button', { name: '添加资料', exact: true });
+  if (await addSource.isVisible()) await addSource.click();
   const url = 'https://reading.example.invalid/' + key;
   await a.getByLabel('网页地址').fill(url);
   await a.getByRole('button', { name: '稍后阅读' }).click();

@@ -1,6 +1,7 @@
 <script lang="ts">
 export type TreeAction =
   | 'open'
+  | 'media'
   | 'new-whiteboard'
   | 'new-mindmap'
   | 'new-flowchart'
@@ -22,6 +23,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, type CSSProperties
 import { createFloatingTools, virtualAnchor } from '../editor/floating-tools';
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
+import { libraryAction } from '../studio/media-kinds';
 
 type MenuItem = { key: TreeAction; label: string; icon: string; shortLabel?: string };
 type MenuGroup = { items: MenuItem[]; layout?: 'shortcuts' | 'uploads'; label?: string };
@@ -105,9 +107,11 @@ const groups = computed<MenuGroup[]>(() => {
     ];
   }
 
+  const media = target.type === 'file' ? libraryAction(target.path) : '';
   const canMove = target.type === 'file' || (target.type === 'office' && !!target.relativePath);
   return [
     { items: [openItem] },
+    ...(media ? [{ items: [{ key: 'media' as const, label: media, icon: 'image' }] }] : []),
     ...(canMove ? [{ items: [moveItem] }] : []),
     { items: [downloadItem, copyPathItem] },
     ...(canMove ? [trashGroup] : []),

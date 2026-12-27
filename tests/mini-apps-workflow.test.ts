@@ -416,3 +416,50 @@ it('revokes published forms, sandbox writes, step grants and hooks when remote a
   expect((await f.app.inject({ url: form })).statusCode).toBe(200);
   expect((await events()).events).toHaveLength(0);
 });
+
+it('keeps event grants and hook credentials across appearance edits, with explicit cancellation after a policy change', async () => {
+  const { f, id, spec, admin, configure, call, values, append, step, read, hidden } = await setup();
+  const authorized: LightSpec = {
+    ...spec,
+    fields: [...spec.fields, hidden.id],
+    hook: true,
+    sandboxAppend: true,
+  };
+  const first = await configure(authorized);
+  const pending = (await append(values)).json().receipt;
+  const appearance = { ...authorized, title: '活动设计' };
+  const change = await configure(appearance, 1);
+  expect(change.json()).toMatchObject({ version: 1, secret: '', designVersion: 1 });
+  expect((await configure({ ...appearance, title: '旧编辑' }, 1)).statusCode).toBe(409);
+  expect((await step(pending, '通知', 'notify')).statusCode).toBe(200);
+  const sent = await f.app.inject({
+    url: '/api/public/hooks/' + id,
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + first.json().secret },
+    payload: { version: 1, requestId: randomUUID(), values },
+  });
+  expect(sent.statusCode).toBe(200);
+  const changed = await call(
+    admin,
+    { id, version: 1, designVersion: 1, spec: { ...appearance, hook: false } },
+    'PUT',
+  );
+  expect(changed.json().version).toBe(2);
+  const item = (await call(admin + '?event=' + pending)).json().events[0];
+  expect(item).toMatchObject({ id: pending, paused: '流程版本已变更', done: ['通知'] });
+  expect((await step(pending, '笔记', 'after-change')).statusCode).toBe(404);
+  const snapshot = await read();
+  const erase = () =>
+    call('/api/studio/tools/' + id + '/records', {
+      version: 2,
+      id: item.row,
+      studioVersion: snapshot.version,
+      scope: snapshot.scope,
+      action: 'delete',
+    });
+  expect((await erase()).statusCode).toBe(409);
+  expect((await call(admin + '/cancel', { id: pending, done: 0 })).statusCode).toBe(409);
+  expect((await call(admin + '/cancel', { id: pending, done: 1 })).statusCode).toBe(200);
+  expect((await erase()).statusCode).toBe(200);
+  expect((await call(admin)).json().events.some((e: FlowItem) => e.id === pending)).toBe(false);
+});

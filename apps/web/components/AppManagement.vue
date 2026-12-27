@@ -23,7 +23,7 @@ defineExpose({
 });
 </script>
 <template>
-  <section class="app-management">
+  <section class="app-management settings-workspace">
     <AppSectionNav
       :destination="destination"
       @go="emit('go', $event)"

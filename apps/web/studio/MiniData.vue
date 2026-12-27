@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import Icon from '../components/Icon.vue';
+import type { MiniResult } from '../../../shared/mini-query';
+import { api } from '../api';
+import {
+  removalImpact,
+  studioLimit,
+  type StudioDependencies,
+} from '../../../shared/studio-integrity';
 import RecordActions from './RecordActions.vue';
 import {
   fieldKinds,
@@ -44,6 +51,8 @@ import {
 type MiniLocation = { database?: string; table?: string; savedView?: string };
 const props = defineProps<{
   data: Studio;
+  version?: number;
+  dirty?: boolean;
   scope: string;
   links: { id: string; title: string }[];
   files: string[];
@@ -52,6 +61,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   save: [];
+  design: [id: string];
   link: [id: string];
   locate: [next: MiniLocation & { database: string }, replace?: boolean];
 }>();
@@ -97,6 +107,84 @@ const table = computed(
 const panel = ref<HTMLElement>();
 const tools = ref<HTMLDetailsElement>();
 const compact = ref(false);
+const checking = ref(false);
+const dependencyView = ref<ReturnType<typeof removalImpact>>();
+const dependencyBox = ref<HTMLElement>();
+const dependencyFailure = ref('');
+const targetLabel = ref('');
+async function inspectRemoval(target: Parameters<typeof removalImpact>[1], label: string) {
+  if (checking.value || props.saving) return;
+  const before = JSON.stringify(props.data.databases);
+  const generation = readGeneration;
+  const scope = props.scope;
+  checking.value = true;
+  dependencyView.value = undefined;
+  dependencyFailure.value = '';
+  targetLabel.value = label;
+  try {
+    const dependencies = await api<StudioDependencies>('/api/studio/dependencies');
+    if (readGeneration !== generation) return;
+    if (
+      scope !== props.scope ||
+      dependencies.scope !== scope ||
+      before !== JSON.stringify(props.data.databases) ||
+      props.saving
+    )
+      throw Error('当前工作台已变化，请重新核对后再试。');
+    const impact = removalImpact(props.data, target, dependencies);
+    if (!impact.blocked) return impact;
+    dependencyView.value = impact;
+  } catch (e) {
+    if (generation !== readGeneration) return;
+    dependencyFailure.value =
+      '删除前检查未完成，未修改数据。' + (e instanceof Error ? e.message : String(e));
+  } finally {
+    checking.value = false;
+  }
+  void nextTick(() => dependencyBox.value?.focus());
+}
+function dismissImpact() {
+  dependencyView.value = undefined;
+  dependencyFailure.value = '';
+}
+function locateReference(id: string, fieldId: string) {
+  dismissImpact();
+  linked('row:' + id);
+  void nextTick(() =>
+    rowForm.value?.querySelector<HTMLElement>('[id="mini-cell-' + fieldId + '"]')?.focus(),
+  );
+}
+const allocation = (databases: Studio['databases']) =>
+  new TextEncoder().encode(JSON.stringify({ ...props.data, databases })).byteLength;
+const importUsage = computed(() => {
+  if (transfer.value) return allocation([...props.data.databases, ...transfer.value.databases]);
+  if (!pending.value.length || !table.value) return 0;
+  const preview = { ...table.value, rows: [...table.value.rows, ...pending.value] };
+  return allocation(
+    props.data.databases.map((d) =>
+      d.id === db.value.id
+        ? { ...d, tables: d.tables.map((t) => (t.id === preview.id ? preview : t)) }
+        : d,
+    ),
+  );
+});
+const remainingRows = computed(
+  () => 10000 - (table.value?.rows.length || 0) - pending.value.length,
+);
+const importTooBig = computed(() => importUsage.value > studioLimit || remainingRows.value < 0);
+const importHint = computed(
+  () =>
+    '预计占用 ' +
+    importUsage.value.toLocaleString() +
+    ' / ' +
+    studioLimit.toLocaleString() +
+    ' 字节' +
+    (pending.value.length
+      ? ' · 本表剩余 ' + Math.max(0, remainingRows.value).toLocaleString() + ' 行'
+      : '') +
+    (importTooBig.value ? '。本次导入超过限额，请减少记录或整理数据。' : '。'),
+);
+
 const filtersOpen = ref(false);
 const hasFilters = computed(
   () => !!(view.value.filter || view.value.sort || view.value.group || view.value.desc),
@@ -126,7 +214,69 @@ const selectedDate = computed(
   () => dateFields.value.find((f) => f.id === view.value.group) || dateFields.value[0],
 );
 const dateFields = computed(() => table.value?.fields.filter((f) => f.kind === '日期') || []);
-const rows = computed(() => (table.value ? orderedRows(table.value, view.value, show) : []));
+// Link and attachment labels depend on the current tree. Those views, unsaved
+// changes and small tables always stay local; only query committed ordinary tables.
+const remoteQuery = computed(() => {
+  const t = table.value;
+  if (
+    !t ||
+    t.rows.length < 250 ||
+    !props.version ||
+    props.saving ||
+    props.dirty ||
+    view.value.group ||
+    !['表格', '卡片'].includes(view.value.mode) ||
+    t.fields.some((f) => f.kind === '关联' || f.kind === '附件')
+  )
+    return;
+  return {
+    scope: props.scope,
+    version: props.version,
+    table: t.id,
+    view: { ...view.value },
+    limit: Math.min(10000, limit.value),
+  };
+});
+const matched = ref<MiniResult>();
+const queryHint = ref('');
+watch(
+  remoteQuery,
+  (input, _, cleanup) => {
+    matched.value = undefined;
+    queryHint.value = '';
+    if (!input) return;
+    const controller = new AbortController();
+    queryHint.value = '正在查询…';
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api<MiniResult>('/api/studio/query', 'POST', input, {
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || result.version !== input.version) return;
+        matched.value = result;
+        queryHint.value = '已匹配 ' + result.total + ' 条';
+      } catch {
+        if (!controller.signal.aborted)
+          queryHint.value = '查询暂不可用，显示本页快照，请刷新核对。';
+      }
+    }, 140);
+    cleanup(() => {
+      clearTimeout(timer);
+      controller.abort();
+    });
+  },
+  { immediate: true },
+);
+const rows = computed(() => {
+  const t = table.value;
+  if (!t) return [];
+  if (!matched.value)
+    return remoteQuery.value && queryHint.value === '正在查询…'
+      ? []
+      : orderedRows(t, view.value, show);
+  const index = new Map(t.rows.map((r) => [r.id, r]));
+  return matched.value.ids.map((id) => index.get(id)).filter((r): r is MiniRow => !!r);
+});
 const usedDates = computed(() => {
   const f = selectedDate.value;
   if (!f) return [];
@@ -181,10 +331,13 @@ function hasUnsavedChanges() {
   );
 }
 function requestLeave() {
-  return !hasUnsavedChanges() || confirm('放弃未保存的字段、记录或待导入数据？');
+  return (
+    !checking.value && (!hasUnsavedChanges() || confirm('放弃未保存的字段、记录或待导入数据？'))
+  );
 }
 defineExpose({ hasUnsavedChanges, requestLeave });
 function resetTable() {
+  dismissImpact();
   ++readGeneration;
   reading.value = false;
   edit.value = undefined;
@@ -375,8 +528,12 @@ function readName(promptText: string, used: string[], original = '') {
   return name;
 }
 function fit(databases: Studio['databases']) {
-  if (new TextEncoder().encode(JSON.stringify({ ...props.data, databases })).byteLength > 1800000) {
-    message.value = '此次修改将超过工作台的 1.8 MB 限制，请先缩减记录或分批整理。';
+  const bytes = allocation(databases);
+  if (bytes > studioLimit) {
+    message.value =
+      '此次修改将超过工作台的 1.8 MB 限制，超出 ' +
+      (bytes - studioLimit).toLocaleString() +
+      ' 字节，请先缩减记录。';
     return false;
   }
   return true;
@@ -434,9 +591,16 @@ function rename(kind: '库' | '表') {
   target.name = name;
   emit('save');
 }
-function remove(kind: '库' | '表') {
+async function remove(kind: '库' | '表') {
   if (!requestLeave()) return;
   const target = kind === '库' ? db.value : table.value;
+  if (
+    !(await inspectRemoval(
+      kind === '库' ? { database: target.id } : { table: target.id },
+      kind + '「' + target.name + '」',
+    ))
+  )
+    return;
   if (
     prompt('将删除其中的全部记录，关联和表单可能失效。请输入「' + target.name + '」确认删除。') !==
     target.name
@@ -470,7 +634,7 @@ function editField(f: MiniField) {
   message.value = '';
   void nextTick(() => fieldForm.value?.querySelector('input')?.focus());
 }
-function changeSchema(remove = false) {
+async function changeSchema(remove = false) {
   if (edit.value || pending.value.length || reading.value || transfer.value) {
     message.value = '请先完成当前录入或导入';
     return;
@@ -479,10 +643,21 @@ function changeSchema(remove = false) {
     f = field.value;
   const prior = t.fields.find((i) => i.id === f.id);
   try {
+    const impact = remove
+      ? await inspectRemoval({ table: t.id, field: f.id }, '字段「' + f.name + '」')
+      : undefined;
+    if (remove && (!impact || field.value !== f || t !== table.value)) return;
     const updated = changeField(t, f, remove);
     if (
       remove &&
-      !confirm('移除「' + prior?.name + '」及全部行中对应的值？使用这张表的轻应用需重新核对授权。')
+      !confirm(
+        '移除「' +
+          prior?.name +
+          '」及全部行中对应的值？使用这张表的轻应用需重新核对授权。' +
+          (impact?.views.length
+            ? '以下视图将清空相应分组或排序字段：' + impact.views.join('、')
+            : ''),
+      )
     )
       return;
     if (
@@ -552,12 +727,10 @@ function submit() {
     edit.value = undefined;
   }
 }
-function removeRow(row: MiniRow) {
-  if (
-    props.saving ||
-    !confirm('删除记录「' + headline(row).slice(0, 100) + '」？指向该记录的关联将显示失效。')
-  )
-    return;
+async function removeRow(row: MiniRow) {
+  const label = '记录「' + headline(row).slice(0, 100) + '」';
+  if (!(await inspectRemoval({ row: row.id }, label))) return;
+  if (!confirm('删除' + label + '？未发现有效引用或未完成流程，操作将同步到底表。')) return;
   const t = table.value;
   if (commit({ ...t, rows: t.rows.filter((r) => r.id !== row.id) }) && edit.value?.id === row.id)
     edit.value = undefined;
@@ -715,7 +888,7 @@ async function ingest(event: Event) {
           props.links,
           filePaths.value,
         );
-        if (fit([...props.data.databases, ...preview.databases])) transfer.value = preview;
+        transfer.value = preview;
         return;
       }
       matrix = jsonMatrix(parsed);
@@ -765,6 +938,54 @@ function commitImport() {
 
 <template>
   <section ref="panel" class="mini-data">
+    <small role="status" v-if="queryHint">{{ queryHint }}</small>
+    <p v-if="checking" role="status">正在检查引用、轻应用和待处理流程…</p>
+    <section
+      class="ui-panel dependency-warning"
+      v-if="dependencyFailure || dependencyView"
+      ref="dependencyBox"
+      tabindex="-1"
+      role="alert"
+    >
+      <div class="ui-section-heading">
+        <h3>已保留{{ targetLabel }}</h3>
+        <button @click="dismissImpact">关闭检查</button>
+      </div>
+      <p v-if="dependencyFailure">{{ dependencyFailure }}</p>
+      <template v-if="dependencyView">
+        <p v-if="dependencyView.references.length">
+          仍有
+          {{ dependencyView.references.length }}
+          处引用。打开来源后可清空关联字段或改绑，再保存并重试。
+        </p>
+        <button
+          v-for="r in dependencyView.references.slice(0, 25)"
+          :key="r.row + r.field"
+          class="item"
+          @click="locateReference(r.row, r.field)"
+        >
+          定位引用 · {{ r.title }}
+        </button>
+        <p v-if="dependencyView.references.length > 25">先显示 25 处。处理后重新检查其余引用。</p>
+        <p v-if="dependencyView.tools.length">
+          请先在轻应用设计页解除字段、改绑其他数据表或停用工具。
+        </p>
+        <div class="ui-toolbar" v-if="dependencyView.tools.length">
+          <button v-for="t in dependencyView.tools" :key="t.id" @click="emit('design', t.id)">
+            {{ t.title }}{{ t.published ? ' · 已公开' : '' }}{{ t.hook ? ' · Webhook' : '' }} →
+          </button>
+        </div>
+        <p v-if="dependencyView.flows">
+          有 {{ dependencyView.flows }} 条未结束流程，请先到轻应用的流程收件箱处理或取消。
+        </p>
+        <p v-if="dependencyView.formulas.length">
+          请先调整引用此列的公式「{{ dependencyView.formulas.join('、') }}」。
+        </p>
+        <p v-if="dependencyView.views.length">
+          受影响的保存视图 · {{ dependencyView.views.join('、') }}
+        </p>
+      </template>
+    </section>
     <section v-if="unavailable" class="ui-panel mini-blank" role="status">
       <h3>{{ unavailable }}已不存在或无权访问</h3>
       <p>请核对当前资料库，或重新选择要查看的数据。</p>
@@ -821,6 +1042,7 @@ function commitImport() {
       />
     </label>
     <section v-if="transfer" class="tile">
+      <p :role="importTooBig ? 'alert' : 'status'">{{ importHint }}</p>
       <h3>核对关联数据库</h3>
       <p>
         将新建 {{ transfer.databases.length }} 个库、{{ transfer.tables }} 张表，共
@@ -846,7 +1068,10 @@ function commitImport() {
       <p v-for="(example, i) in references.examples" :key="i">{{ example }}</p>
     </div>
     <div class="line" v-if="transfer">
-      <button :disabled="saving || reading || !!edit || fieldDirty" @click="commitTransfer">
+      <button
+        :disabled="saving || reading || !!edit || fieldDirty || importTooBig"
+        @click="commitTransfer"
+      >
         确认追加 {{ transfer.databases.length }} 个数据库
       </button>
       <button @click="transfer = undefined">取消数据库导入</button>
@@ -976,6 +1201,7 @@ function commitImport() {
           <p v-if="reading">正在检查数据…</p>
           <div v-if="pending.length">
             <p>即将追加 {{ pending.length }} 条，预览前 5 条。</p>
+            <p :role="importTooBig ? 'alert' : 'status'">{{ importHint }}</p>
             <div class="overflow">
               <table>
                 <thead>
@@ -991,7 +1217,8 @@ function commitImport() {
               </table>
             </div>
             <div class="line">
-              <button :disabled="saving" @click="commitImport">追加 {{ pending.length }} 行</button
+              <button :disabled="saving || importTooBig" @click="commitImport">
+                追加 {{ pending.length }} 行</button
               ><button @click="pending = []">取消导入</button>
             </div>
           </div>
@@ -1230,11 +1457,12 @@ function commitImport() {
           @drop.prevent="drop(g.key)"
         >
           <div class="ui-section-heading mini-group-heading">
-            <h3>{{ g.label }} · {{ g.items.length }}</h3>
+            <h3>{{ g.label }} · {{ matched?.total ?? g.items.length }}</h3>
             <details v-if="summaryFields.length" class="mini-stats">
               <summary>统计 · {{ summaryFields.length }} 项</summary>
               <p v-for="f in summaryFields" :key="f.id">
-                {{ f.name }} · {{ summary(g.items.map((r) => show(r, f))) }}
+                {{ f.name }} ·
+                {{ matched?.summary[f.id] ?? summary(g.items.map((r) => show(r, f))) }}
               </p>
             </details>
           </div>
@@ -1335,7 +1563,9 @@ function commitImport() {
               </table>
             </article>
           </div>
-          <button v-if="g.items.length > limit" @click="limit += 50">继续显示</button>
+          <button v-if="(matched?.total ?? g.items.length) > limit" @click="limit += 50">
+            继续显示
+          </button>
           <button
             v-if="canDrop && groupField"
             @click="begin(undefined, { field: groupField, value: g.key })"
@@ -1350,6 +1580,20 @@ function commitImport() {
 </template>
 
 <style scoped>
+.dependency-warning {
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+  border-color: var(--ui-danger-text);
+}
+.dependency-warning .ui-section-heading {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dependency-warning button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .mini-data {
   container: mini-data / inline-size;
   position: relative;

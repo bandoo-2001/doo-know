@@ -11,6 +11,8 @@ import type { Studio, MiniField, MiniTable } from '../../../shared/studio';
 import {
   analysisMaxLength,
   applies,
+  appearanceOnly,
+  ownerColumns,
   comparisons,
   flowSteps,
   formIssue,
@@ -35,6 +37,7 @@ const props = defineProps<{
   saving: boolean;
   dirty: boolean;
   selected?: string;
+  eventId?: string;
 }>();
 const emit = defineEmits<{
   save: [];
@@ -98,6 +101,11 @@ const available = computed(() => table.value?.fields.filter(writable) || []);
 const form = computed(
   () => active.value?.spec.fields.flatMap((id) => available.value.filter((f) => f.id === id)) || [],
 );
+const ownerFields = computed(() =>
+  active.value
+    ? ownerColumns(active.value.spec).flatMap((id) => available.value.filter((f) => f.id === id))
+    : [],
+);
 const saved = computed(() => items.value.find((item) => active.value?.id === item.id));
 const dirtyConfig = computed(
   () => !!active.value && JSON.stringify(active.value) !== baseline.value,
@@ -148,7 +156,14 @@ function clearPreview() {
 }
 function select(item?: SavedApp, navigate = true) {
   active.value = item
-    ? JSON.parse(JSON.stringify({ id: item.id, version: item.version, spec: item.spec }))
+    ? JSON.parse(
+        JSON.stringify({
+          id: item.id,
+          version: item.version,
+          designVersion: item.designVersion ?? 0,
+          spec: item.spec,
+        }),
+      )
     : undefined;
   baseline.value = JSON.stringify(active.value) || '';
   clearPreview();
@@ -221,13 +236,45 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
+const inbox = ref<HTMLElement>();
+const highlighted = ref('');
+const eventNotice = ref('');
+async function locateEvent(id?: string) {
+  highlighted.value = '';
+  eventNotice.value = '';
+  if (!id) return;
+  await nextTick();
+  const selected = events.value.find((item) => item.id === id);
+  if (!selected) eventNotice.value = '该流程已取消、已移除或不在当前知识库。';
+  else highlighted.value = id;
+  const target = document.getElementById('flow-' + id) || inbox.value;
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'center' });
+}
+async function cancelFlow(item: FlowItem) {
+  if (
+    !confirm(
+      '取消「' +
+        item.title +
+        '」的所有剩余步骤？已完成的操作和原记录会保留，未提交的分析草稿将清空。',
+    )
+  )
+    return;
+  await run(async () => {
+    await api('/api/studio/apps/cancel', 'POST', { id: item.id, done: item.done.length });
+    delete analyses.value[item.id];
+    if (highlighted.value === item.id) highlighted.value = '';
+    await load();
+    eventNotice.value = '已取消剩余步骤，原记录仍保留。';
+  });
+}
 async function load() {
   const response = await api<{
     items: SavedApp[];
     events: FlowItem[];
     outgoing: boolean;
     receiver: string;
-  }>('/api/studio/apps');
+  }>('/api/studio/apps' + (props.eventId ? '?event=' + encodeURIComponent(props.eventId) : ''));
   items.value = response.items;
   events.value = response.events;
   outgoing.value = response.outgoing;
@@ -253,10 +300,21 @@ onMounted(() => {
   window.addEventListener('message', incoming);
   void run(async () => {
     await load();
-    if (alive) restoreSelection(props.selected);
+    if (alive) {
+      restoreSelection(props.selected);
+      if (props.eventId) await locateEvent(props.eventId);
+    }
   });
 });
 watch(() => props.selected, restoreSelection);
+watch(
+  () => props.eventId,
+  async (id) => {
+    if (id && designing.value) builder.value?.discard();
+    if (id && !events.value.some((e) => e.id === id)) await run(load);
+    await locateEvent(id);
+  },
+);
 onBeforeUnmount(() => {
   alive = false;
   window.removeEventListener('message', incoming);
@@ -364,6 +422,7 @@ function changeTable(event: Event) {
   }
   item.spec.table = select.value;
   delete item.spec.tool;
+  delete item.spec.privateFields;
   item.spec.fields = [];
   item.spec.rule.field = '';
   item.spec.published = item.spec.hook = item.spec.sandboxAppend = false;
@@ -389,14 +448,18 @@ async function save() {
   const item = active.value,
     t = table.value;
   if (!item || !t || props.saving || props.dirty || invalid.value) return;
-  const summary = [
-    '目标表 ' + (tables.value.find((v) => v.table.id === t.id)?.label || t.name),
-    '允许新增的字段 ' + form.value.map((f) => f.name).join('、'),
-    item.spec.published ? '公开表单可由知道地址的人填写。' : '',
-    item.spec.hook ? '接收入站 Webhook，保存时轮换密钥。' : '',
-    item.spec.sandboxAppend ? '允许沙箱提出新记录，由主人逐条确认。' : '',
-    item.version ? '旧版本尚未执行的步骤将停用。' : '',
-  ].filter(Boolean);
+  const designOnly =
+    !!saved.value && !saved.value.changed && appearanceOnly(saved.value.spec, item.spec);
+  const summary = designOnly
+    ? ['本次仅更新名称、工具展示列、外观或统计。不改变数据表、表单权限、Webhook 密钥和待办步骤。']
+    : [
+        '目标表 ' + (tables.value.find((v) => v.table.id === t.id)?.label || t.name),
+        '允许新增的字段 ' + form.value.map((f) => f.name).join('、'),
+        item.spec.published ? '公开表单可由知道地址的人填写。' : '',
+        item.spec.hook ? '接收入站 Webhook，保存时轮换密钥。' : '',
+        item.spec.sandboxAppend ? '允许沙箱提出新记录，由主人逐条确认。' : '',
+        item.version ? '旧版本未完成的流程会暂停，可在流程收件箱取消剩余步骤。' : '',
+      ].filter(Boolean);
   if (
     (item.version || item.spec.published || item.spec.hook || item.spec.sandboxAppend) &&
     !confirm(summary.join('\n') + '\n确认保存应用与授权？')
@@ -405,27 +468,34 @@ async function save() {
   const payload = JSON.parse(JSON.stringify(item)) as LightConfig;
   const expectedSchema = await sha256Hex(tableSignature(t));
   if (!alive) return;
-  const result = await api<{ version: number; secret: string }>('/api/studio/apps', 'PUT', {
-    ...payload,
-    expectedSchema,
-  });
+  const result = await api<{ version: number; designVersion: number; secret: string }>(
+    '/api/studio/apps',
+    'PUT',
+    {
+      ...payload,
+      expectedSchema,
+    },
+  );
   if (!alive) return;
   item.version = result.version;
+  item.designVersion = result.designVersion;
   secret.value = result.secret;
   baseline.value = JSON.stringify(item);
   if (item.id !== props.selected) emit('select', item.id);
   await load();
-  message.value = '应用已保存';
+  message.value = designOnly ? '应用已保存，现有授权和流程保持不变' : '应用已保存';
 }
 async function remove() {
   const selected = active.value;
   if (
     !selected ||
-    !confirm('移除应用、未保存的编辑、试填、入表草稿、待处理步骤及对外入口？已写入表中的记录保留。')
+    !confirm(
+      '移除应用和对外入口，清空未保存的草稿？表中记录仍保留，未完成的步骤将暂停，可在流程收件箱取消。',
+    )
   )
     return;
   await api('/api/studio/apps/' + selected.id, 'DELETE', undefined, {
-    ifMatch: String(selected.version),
+    ifMatch: selected.version + '.' + (selected.designVersion ?? 0),
   });
   select();
   await load();
@@ -556,6 +626,8 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
 <template>
   <ToolBuilder
     ref="builder"
+    :tables="tables"
+    :tools="items"
     v-show="!active"
     :scope="scope"
     :version="version"
@@ -628,27 +700,35 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
             <span
               ><strong>{{ item.spec.title }}</strong>
               <small
-                >{{
-                  item.changed ? '需核对授权' : item.spec.published ? '表单已公开' : '私有工具'
-                }}
+                >{{ item.changed ? '需核对授权' : item.spec.published ? '表单已公开' : '私有工具' }}
                 ·
-                {{
-                  tables.find((t) => t.table.id === item.spec.table)?.table.rows.length ?? '—'
-                }}
+                {{ tables.find((t) => t.table.id === item.spec.table)?.table.rows.length ?? '—' }}
                 条记录</small
               >
             </span>
             <Icon name="forward" :size="16" />
           </button>
-          <button
-            type="button"
-            :aria-label="'设计与授权 ' + item.spec.title"
-            class="tool-setup"
-            :disabled="busy || saving"
-            @click="requestSwitch() && select(item)"
-          >
-            <Icon name="settings" :size="14" />设计与授权
-          </button>
+          <div class="saved-tool-actions">
+            <button
+              v-if="!item.changed"
+              type="button"
+              :aria-label="'AI 调整 ' + item.spec.title"
+              class="tool-setup"
+              :disabled="busy || saving || builder?.pending()"
+              @click="builder?.adjust(item.id)"
+            >
+              <Icon name="sparkles" :size="15" /> AI 调整
+            </button>
+            <button
+              type="button"
+              :aria-label="'设计与授权 ' + item.spec.title"
+              class="tool-setup"
+              :disabled="busy || saving"
+              @click="requestSwitch() && select(item)"
+            >
+              <Icon name="settings" :size="14" />设计与授权
+            </button>
+          </div>
         </article>
       </div>
       <p v-else-if="!busy && !message" class="no-tools">
@@ -734,11 +814,34 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
             原表结构已变化，旧入口已暂停。请重新核对列，并保存授权。
           </p>
           <h3>表单字段</h3>
+          <p v-if="active.spec.privateFields?.length">
+            仅工具内使用的字段 ·
+            {{
+              active.spec.privateFields
+                .map((id) => available.find((f) => f.id === id)?.name || '已移除')
+                .join('、')
+            }}。勾选后将纳入表单授权范围。
+          </p>
+          <div class="line" v-if="active.spec.privateFields?.length">
+            <button
+              type="button"
+              v-for="(id, index) in active.spec.privateFields"
+              :key="id"
+              @click="active.spec.privateFields?.splice(index, 1)"
+            >
+              解除工具列 · {{ available.find((f) => f.id === id)?.name || '已移除' }}
+            </button>
+          </div>
           <div class="line">
             <label v-for="f in available" :key="f.id"
-              ><input type="checkbox" v-model="active.spec.fields" :value="f.id" />{{
-                f.name
-              }}</label
+              ><input
+                type="checkbox"
+                v-model="active.spec.fields"
+                :value="f.id"
+                @change="
+                  active.spec.privateFields = active.spec.privateFields?.filter((id) => id !== f.id)
+                "
+              />{{ f.name }}</label
             >
           </div>
           <p>
@@ -779,7 +882,11 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
           </div>
           <details>
             <summary>工具外观与统计图表</summary>
-            <ToolOptions v-if="active.spec.tool" :profile="active.spec.tool" :fields="form" />
+            <ToolOptions
+              v-if="active.spec.tool"
+              :profile="active.spec.tool"
+              :fields="ownerFields"
+            />
             <button
               v-else
               type="button"
@@ -1005,8 +1112,9 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
         <code>{{ secret }}</code>
       </details>
     </fieldset>
-    <section class="tile">
+    <section class="tile" ref="inbox" tabindex="-1">
       <h3>流程收件箱</h3>
+      <p role="status" v-if="eventNotice">{{ eventNotice }}</p>
       <p>
         仅处理当前已授权版本的事件。外部投递只包含事件、应用和记录标识。再次点击失败步骤会复用原请求标识。
       </p>
@@ -1016,10 +1124,21 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
         <pre>{{ analyses[id] }}</pre>
         <button :disabled="busy" @click="discardAnalysis(id)">放弃此分析草稿</button>
       </section>
-      <div class="line" v-for="item in events" :key="item.id">
+      <div
+        class="line flow-card"
+        v-for="item in events"
+        :key="item.id"
+        :id="'flow-' + item.id"
+        tabindex="-1"
+        :class="{ highlighted: highlighted === item.id }"
+      >
         <strong>{{ item.title }}</strong> · {{ new Date(item.at).toLocaleString() }} ·
         {{ item.done.length }} / {{ item.steps.length }}
-        <section v-if="item.steps[item.done.length] === 'AI 分析'" class="analysis">
+        <small>记录 {{ item.row.slice(-8) }}</small>
+        <span class="paused" v-if="item.paused"
+          >已暂停 · {{ item.paused }}。旧步骤不会继续执行。</span
+        >
+        <section v-else-if="item.steps[item.done.length] === 'AI 分析'" class="analysis">
           <p>记录 {{ item.row }} · 请核对分析结果后再完成步骤。助手只接收标题与记录标识。</p>
           <button
             :disabled="busy || saving || dirty || dirtyConfig || !!pending"
@@ -1052,6 +1171,14 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
           处理 {{ item.steps[item.done.length] }}
         </button>
         <span v-else>已处理</span>
+        <button
+          v-if="item.steps.length > item.done.length"
+          type="button"
+          :disabled="busy || saving"
+          @click="cancelFlow(item)"
+        >
+          取消剩余步骤
+        </button>
         <details v-if="item.analysis">
           <summary>已核对的分析结果</summary>
           <pre>{{ item.analysis }}</pre>
@@ -1062,6 +1189,24 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
   </template>
 </template>
 <style scoped>
+.flow-card {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.flow-card.highlighted {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+.flow-card small,
+.flow-card .paused {
+  font-size: 13px;
+  color: var(--muted);
+}
+.flow-card .paused {
+  width: 100%;
+}
 .tool-shelf {
   margin-bottom: 23px;
 }
@@ -1149,6 +1294,17 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
   background: color-mix(in srgb, var(--tint) 12%, var(--panel));
   color: var(--tint);
   flex: none;
+}
+.saved-tool-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.saved-tool-actions .tool-setup:first-child {
+  margin-left: 0;
+  color: var(--blue);
 }
 .tool-shelf .tool-setup {
   margin-left: auto;

@@ -1,4 +1,4 @@
-import { registerPersonalTools } from './personal-tools.js';
+import { registerPersonalTools, changeDesign, designRevision } from './personal-tools.js';
 import { publicationScope } from './publication-scope.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -8,6 +8,7 @@ import type { AppDatabase } from '../../../packages/core/db.js';
 import { studioSchema, type MiniField } from '../../../shared/studio.js';
 import {
   analysisMaxLength,
+  appearanceOnly,
   applies,
   flowSteps,
   formFields,
@@ -214,6 +215,8 @@ export function registerLightApps(
   db.exec(`
  CREATE TABLE IF NOT EXISTS light_app_grants(id TEXT PRIMARY KEY,stamp TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS light_forms(id TEXT PRIMARY KEY,scope TEXT,binding TEXT,version INTEGER,data TEXT,signature TEXT,secret TEXT);
+ CREATE TABLE IF NOT EXISTS light_design_revisions(id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS light_event_cancellations(id TEXT PRIMARY KEY, scope TEXT NOT NULL, cancelledAt INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS light_events(id TEXT PRIMARY KEY,app TEXT,scope TEXT,at INTEGER,row TEXT,steps TEXT,title TEXT,done TEXT,receipt TEXT);
  CREATE TABLE IF NOT EXISTS light_event_policy(id TEXT PRIMARY KEY,version INTEGER NOT NULL,destination TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS light_step_receipts(scope TEXT NOT NULL,event TEXT NOT NULL,step TEXT NOT NULL,request TEXT NOT NULL,status TEXT NOT NULL,until INTEGER NOT NULL,result TEXT NOT NULL,PRIMARY KEY(scope,event,step),UNIQUE(scope,request));
@@ -288,15 +291,15 @@ export function registerLightApps(
   app.get('/api/studio/apps', async (req) => {
     const key = scope(req);
     const epoch = authority();
-    const query = req.query as { summary?: string; overview?: string };
+    const query = req.query as { summary?: string; overview?: string; event?: string };
     const summary = query.summary === '1';
     const apps = summary
       ? []
       : (db
           .prepare(
-            'SELECT f.id,f.version,f.data,f.signature,g.stamp FROM light_forms f LEFT JOIN light_app_grants g ON g.id=f.id WHERE f.scope=? ORDER BY f.rowid DESC',
+            'SELECT f.id,f.version,f.data,f.signature,g.stamp,r.revision FROM light_forms f LEFT JOIN light_app_grants g ON g.id=f.id LEFT JOIN light_design_revisions r ON r.id=f.id WHERE f.scope=? ORDER BY f.rowid DESC',
           )
-          .all(key) as (AppRow & { stamp?: string })[]);
+          .all(key) as (AppRow & { stamp?: string; revision?: number })[]);
     const data = apps.length ? studio(key) : undefined;
     const items = apps.map((a) => {
       const spec = lightSchema.parse(JSON.parse(a.data));
@@ -308,7 +311,13 @@ export function registerLightApps(
         /* table removed */
       }
       if (changed) spec.published = spec.hook = spec.sandboxAppend = false;
-      return { id: a.id, version: a.version, spec, changed };
+      return {
+        id: a.id,
+        version: a.version,
+        designVersion: a.revision ?? 0,
+        spec,
+        changed,
+      };
     });
     if (!summary && query.overview === '1') {
       return {
@@ -322,41 +331,57 @@ export function registerLightApps(
         ),
       };
     }
+    const target = query.event && /^[a-f0-9]{64}$/.test(query.event) ? query.event : '';
+    // Paused events stay visible to their owner, without granting a stale event the
+    // ability to execute under a newer policy. A deep link takes precedence over the page cap.
     const events = db
       .prepare(
         `SELECT e.id,e.app,e.at,e.row,e.steps,e.title,e.done,
-    CASE WHEN ?=1 THEN NULL ELSE r.result END AS analysisReceipt FROM light_events e
-    JOIN light_event_policy p ON p.id=e.id JOIN light_forms a ON a.id=e.app AND a.version=p.version AND a.scope=e.scope
-    JOIN light_app_grants g ON g.id=a.id AND g.stamp=?
-    LEFT JOIN light_step_receipts r ON r.scope=e.scope AND r.event=e.id AND r.step='AI 分析' AND r.status='done'
-    WHERE e.scope=? AND e.steps<>'[]' AND a.binding=? ORDER BY (e.steps=e.done),e.at DESC LIMIT 200`,
+       CASE WHEN ?=1 THEN NULL ELSE r.result END AS analysisReceipt,
+       CASE WHEN a.id IS NULL THEN '应用已移除' WHEN g.id IS NULL THEN '授权已变更'
+            WHEN p.id IS NULL OR a.version<>p.version THEN '流程版本已变更' END AS paused
+       FROM light_events e
+       LEFT JOIN light_event_policy p ON p.id=e.id
+       LEFT JOIN light_forms a ON a.id=e.app AND a.scope=e.scope AND a.binding=?
+       LEFT JOIN light_app_grants g ON g.id=a.id AND g.stamp=?
+       LEFT JOIN light_step_receipts r ON r.scope=e.scope AND r.event=e.id AND r.step='AI 分析' AND r.status='done'
+       WHERE e.scope=? AND e.steps<>'[]'
+        AND NOT EXISTS (SELECT 1 FROM light_event_cancellations x WHERE x.id=e.id AND x.scope=e.scope)
+        AND ((g.id IS NOT NULL AND a.version=p.version) OR (?=0 AND e.steps<>e.done))
+       ORDER BY (e.id=?) DESC,(e.steps=e.done),e.at DESC,e.id LIMIT 200`,
       )
-      .all(+summary, epoch.stamp, key, epoch.binding) as {
-      steps: string;
-      done: string;
+      .all(+summary, epoch.binding, epoch.stamp, key, +summary, target) as (StepEvent & {
+      paused: string | null;
       analysisReceipt: string | null;
-    }[];
+    })[];
+    const byApp = new Map(items.map((item) => [item.id, item]));
     return {
       items,
-      events: events.map(({ analysisReceipt, ...e }) => ({
-        ...e,
-        steps: JSON.parse(e.steps),
-        done: JSON.parse(e.done),
-        analysis: analysisReceipt
-          ? (JSON.parse(analysisReceipt) as StepOutput).analysis
-          : undefined,
-      })),
+      events: events.map(({ analysisReceipt, paused, ...e }) => {
+        const reason = paused || (byApp.get(e.app)?.changed ? '数据表或授权已变更' : undefined);
+        return {
+          ...e,
+          paused: reason,
+          steps: JSON.parse(e.steps),
+          done: JSON.parse(e.done),
+          analysis:
+            !reason && analysisReceipt
+              ? (JSON.parse(analysisReceipt) as StepOutput).analysis
+              : undefined,
+        };
+      }),
       outgoing: !!endpoint(),
       receiver: endpoint()?.host || '',
     };
   });
   app.put('/api/studio/apps', async (req) => {
     const key = scope(req);
-    const { id, version, spec, expectedSchema } = z
+    const { id, version, designVersion, spec, expectedSchema } = z
       .strictObject({
         id: z.uuid(),
         version: z.int().nonnegative(),
         spec: lightSchema,
+        designVersion: z.int().nonnegative().default(0),
         expectedSchema: z
           .string()
           .regex(/^[a-f0-9]{64}$/)
@@ -371,6 +396,29 @@ export function registerLightApps(
           throw new HttpError(409, '目标字段已变化，请重新载入并核对授权');
         const issue = formIssue(t, spec);
         if (issue) throw new HttpError(400, issue);
+        if (version && designRevision(db, id) !== designVersion)
+          throw new HttpError(409, '工具设计已更新，请刷新后再保存');
+        const previous = version
+          ? (db
+              .prepare(
+                'SELECT f.*,g.stamp FROM light_forms f LEFT JOIN light_app_grants g ON g.id=f.id WHERE f.id=? AND f.scope=? AND f.binding=? AND f.version=?',
+              )
+              .get(id, key, epoch.binding, version) as (AppRow & { stamp?: string }) | undefined)
+          : undefined;
+        if (
+          previous &&
+          previous.stamp === epoch.stamp &&
+          previous.signature === signature &&
+          appearanceOnly(lightSchema.parse(JSON.parse(previous.data)), spec)
+        ) {
+          return {
+            version,
+            designVersion: changeDesign(db, key, id, version, designVersion, spec),
+            secret: '',
+          };
+        }
+        if (!version && db.prepare('SELECT 1 FROM light_events WHERE app=?').get(id))
+          throw new HttpError(409, '该应用标识已有历史事件，请重新创建');
         if (spec.rule.steps.includes('Webhook') && !endpoint())
           throw new HttpError(400, '请先配置有效的 HTTPS 接收端');
         if (
@@ -395,19 +443,23 @@ export function registerLightApps(
           id,
           epoch.stamp,
         );
-        return { version: version + 1, secret };
+        db.prepare('DELETE FROM light_design_revisions WHERE id=?').run(id);
+        return { version: version + 1, designVersion: 0, secret };
       })
       .immediate();
   });
   app.delete<{ Params: { id: string } }>('/api/studio/apps/:id', async (req) => {
-    const version = req.headers['if-match'];
+    const [version, revision] = (req.headers['if-match'] || '').split('.');
+    if (Number(revision || 0) !== designRevision(db, req.params.id))
+      throw new HttpError(409, '工具设计已更新，请先刷新');
     const result = db
       .prepare(
         'DELETE FROM light_forms WHERE id=? AND scope=? AND binding=? AND (? IS NULL OR version=?)',
       )
-      .run(req.params.id, scope(req), binding(), version ?? null, version ?? null);
+      .run(req.params.id, scope(req), binding(), version || null, version || null);
     if (!result.changes) throw new HttpError(409, '应用不存在或已更新，请刷新后核对');
     db.prepare('DELETE FROM light_app_grants WHERE id=?').run(req.params.id);
+    db.prepare('DELETE FROM light_design_revisions WHERE id=?').run(req.params.id);
     return { ok: true };
   });
   app.get<{ Params: { id: string } }>('/blog/forms/:id', async (req, reply) => {
@@ -476,6 +528,34 @@ export function registerLightApps(
         : { ok: true, receipt };
     });
   }
+  app.post('/api/studio/apps/cancel', async (req) => {
+    const key = scope(req);
+    const { id, done } = z
+      .strictObject({ id: z.string().regex(/^[a-f0-9]{64}$/), done: z.int().nonnegative() })
+      .parse(req.body);
+    return db
+      .transaction(() => {
+        const event = db
+          .prepare('SELECT steps,done FROM light_events WHERE id=? AND scope=?')
+          .get(id, key) as Pick<StepEvent, 'steps' | 'done'> | undefined;
+        if (!event) throw unavailable();
+        if (event.steps === event.done || JSON.parse(event.done).length !== done)
+          throw new HttpError(409, '进度已变化，请刷新后核对');
+        if (
+          db
+            .prepare(
+              "SELECT 1 FROM light_step_receipts WHERE scope=? AND event=? AND status='pending' AND until>?",
+            )
+            .get(key, id, Date.now())
+        )
+          throw new HttpError(409, '步骤正在处理，请稍后核对');
+        db.prepare(
+          'INSERT OR IGNORE INTO light_event_cancellations(id,scope,cancelledAt) VALUES(?,?,?)',
+        ).run(id, key, Date.now());
+        return { ok: true };
+      })
+      .immediate();
+  });
   app.post('/api/studio/apps/step', async (req) => {
     const key = scope(req);
     const { id, step, requestId, analysis } = stepSchema.parse(req.body);
@@ -488,7 +568,7 @@ export function registerLightApps(
           | { pending: StepEvent; step: Exclude<LightStep, 'AI 分析'> } => {
           const row = db
             .prepare(
-              'SELECT e.*,p.version,p.destination FROM light_events e JOIN light_event_policy p ON p.id=e.id WHERE e.id=? AND e.scope=?',
+              'SELECT e.*,p.version,p.destination FROM light_events e JOIN light_event_policy p ON p.id=e.id WHERE e.id=? AND e.scope=? AND NOT EXISTS (SELECT 1 FROM light_event_cancellations x WHERE x.id=e.id AND x.scope=e.scope)',
             )
             .get(id, key) as StepEvent | undefined;
           if (!row) throw unavailable();

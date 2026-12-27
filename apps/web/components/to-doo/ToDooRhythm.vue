@@ -167,14 +167,53 @@ async function openHabitDay(habit: ToDooEntityMap['habit'], date: string) {
 const habitToday = (habit: ToDooEntityMap['habit']) =>
   toDooLocalDate(new Date(tick.value), habit.timeZone);
 const quantityKey = (habit: ToDooEntityMap['habit']) => habit.id + ':' + habitRecordDate(habit);
+// A shortcut is a local input preference, never a change to historical habit rules.
+// Different units and dataset bindings must not share an increment.
+const shortcutValues = reactive<Record<string,number|null>>(Object.create(null));
+const lastQuantities = reactive<Record<string,number>>(Object.create(null));
+function shortcutKey(habit:ToDooEntityMap['habit'],date:string) {
+  const rule=getHabitRule(habit,date);
+  return 'dooknow.habit.step.v1:'+JSON.stringify([state.snapshot?.datasetId,habit.id,rule.frequency,rule.unit]);
+}
+function shortcut(habit:ToDooEntityMap['habit'],date:string) {
+  const key=shortcutKey(habit,date);
+  if(!(key in shortcutValues)){
+    try {
+      const value=Number(globalThis.localStorage?.getItem(key));
+      shortcutValues[key]=value>0 && value<=1000000?value:null;
+    }catch{shortcutValues[key]=null;}
+  }
+  return shortcutValues[key];
+}
+function remainder(habit:ToDooEntityMap['habit'],date:string){
+  const rule=getHabitRule(habit,date);
+  return rule.frequency==='daily'?Math.max(0,sumHabitAmounts([rule.target,-amount(habit.id,date)])):0;
+}
+function defaultQuantity(habit:ToDooEntityMap['habit'],date:string):number|''{
+  const rule=getHabitRule(habit,date);
+  const step=shortcut(habit,date);
+  if(step)return step;
+  if(rule.frequency!=='daily')return 1;
+  const remaining=remainder(habit,date);
+  return remaining?Math.min(remaining,lastQuantities[shortcutKey(habit,date)]??1):'';
+}
 const quantity = (habit: ToDooEntityMap['habit']) =>
-  quantities[quantityKey(habit)] ??
-  (getHabitRule(habit, habitRecordDate(habit)).frequency === 'daily'
-    ? Math.max(
-        0,
-        sumHabitAmounts([getHabitRule(habit, habitRecordDate(habit)).target, -amount(habit.id, habitRecordDate(habit))]),
-      ) || ''
-    : 1);
+  quantities[quantityKey(habit)] ?? defaultQuantity(habit,habitRecordDate(habit));
+function setShortcut(habit:ToDooEntityMap['habit'],value:number|null) {
+  if(value!==null && (!Number.isFinite(value)||value<=0||value>1000000))return;
+  const date=habitRecordDate(habit);
+  const key=shortcutKey(habit,date);
+  shortcutValues[key]=value;
+  delete lastQuantities[key];
+  delete quantities[quantityKey(habit)];
+  quantityErrors[quantityKey(habit)]='';
+  try{
+    if(!state.snapshot?.datasetId)throw Error();
+    if(value===null)globalThis.localStorage.removeItem(key);
+    else globalThis.localStorage.setItem(key,String(value));
+    state.notice=value===null?'已恢复默认记录数量':'本机已记住每次新增 '+value+' '+getHabitRule(habit,date).unit;
+  }catch{state.notice='当前浏览器无法保存，快捷增量仅本次有效';}
+}
 const weekStart = computed(() => {
   // Browsing history should not change the week surrounding the active record date.
   const date = habitPane.value === 'history'
@@ -563,8 +602,7 @@ function closeNumeric() {
 function checkin(habit: ToDooEntityMap['habit'], date: string) {
   if (!canWriteHabit(habit, date)) return;
   const rule = getHabitRule(habit, date);
-  numericValue.value =
-    rule.frequency === 'daily' ? Math.max(0, sumHabitAmounts([rule.target, -amount(habit.id, date)])) || '' : 1;
+  numericValue.value = getHabitGoalMode(rule)==='quantity' ? defaultQuantity(habit,date) : 1;
   numericError.value = '';
   numericInitialValue.value = numericValue.value;
   numericDialog.value = { kind: 'habit', habit: JSON.parse(JSON.stringify(habit)), date, datasetId: state.snapshot?.datasetId,
@@ -674,12 +712,12 @@ function entryTime(entry: ToDooEntityMap['habitEntry'], habit: ToDooEntityMap['h
   const recordedDate = toDooLocalDate(recordedAt, timeZone);
   return recordedDate === entry.localDate ? clock : `记录于 ${recordedDate} ${clock}`;
 }
-async function recordToday(habit: ToDooEntityMap['habit']) {
+async function recordToday(habit: ToDooEntityMap['habit'],complete=false) {
   const date = habitRecordDate(habit);
   if (!canWriteHabit(habit, date) || exemptDay(habit, date) || entries(habit.id, date).some(entry => entry.skipped)) return;
   const key = quantityKey(habit),
     value =
-      getHabitGoalMode(getHabitRule(habit, habitRecordDate(habit))) === 'checkin' ? 1 : quantity(habit);
+      getHabitGoalMode(getHabitRule(habit, habitRecordDate(habit))) === 'checkin' ? 1 : complete ? remainder(habit,date) : quantity(habit);
   if (
     getHabitGoalMode(getHabitRule(habit, habitRecordDate(habit))) === 'checkin' &&
     amount(habit.id, habitRecordDate(habit)) > 0
@@ -712,7 +750,10 @@ async function recordToday(habit: ToDooEntityMap['habit']) {
       : `已记录「${habit.name}」${value} ${getHabitRule(habit, habitRecordDate(habit)).unit}`,
   );
   if (result) revealHabitGroup(habit, date);
-  if (result && quantities[key] === value) delete quantities[key];
+  if (result && quantities[key] === value) {
+    if(!complete)lastQuantities[shortcutKey(habit,date)]=value;
+    delete quantities[key];
+  }
 }
 async function pauseToday(habit: ToDooEntityMap['habit'], date = habitToday(habit)) {
   expandedHabitGroups.rest = true;
@@ -892,6 +933,10 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
           :ready="habitReady"
           :busy="state.busy"
           :quantity="quantity(h)"
+          :shortcut="shortcut(h,habitRecordDate(h))"
+          :remaining="remainder(h,habitRecordDate(h))"
+          @complete="recordToday(h,true)"
+          @set-shortcut="setShortcut(h,$event)"
           :error="quantityErrors[quantityKey(h)]"
           :list="habitList(h)"
           @update:quantity="

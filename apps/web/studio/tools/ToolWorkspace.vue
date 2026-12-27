@@ -75,7 +75,13 @@ defineExpose({
     </nav>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="busy || message" role="status">{{ busy ? '载入工具中…' : message }}</p>
-    <ToolBoard v-if="data && !busy" ref="board" :data="data" @refresh="load" />
+    <ToolBoard
+      v-if="data && !busy"
+      ref="board"
+      :data="data"
+      @refresh="load"
+      @flow="(event) => emit('go', { app: 'light-apps', event })"
+    />
   </section>
 </template>
 <style scoped>

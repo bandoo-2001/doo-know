@@ -119,6 +119,8 @@ export const locationKeys = [
   'savedView',
   'form',
   'run',
+  'event',
+  'post',
   'site',
 ] as const;
 export type AppLocation = { tool?: AppTool } & Partial<
@@ -141,6 +143,8 @@ export function appLocation({
   savedView,
   form,
   run,
+  event,
+  post,
   site,
 }: AppDestination): AppLocation {
   const location: AppLocation = {};
@@ -156,6 +160,8 @@ export function appLocation({
   }
   if (app === 'light-apps' && valid(run)) location.run = run;
   else if (app === 'light-apps' && valid(form)) location.form = form;
+  if (app === 'light-apps' && !location.run && valid(event)) location.event = event;
+  if (app === 'blog' && !tool && valid(post)) location.post = post;
   if (location.tool === 'sites' && valid(site)) location.site = site;
   return location;
 }
@@ -182,3 +188,23 @@ export const appCommands = [
     destination: { app: 'blog' } as AppDestination,
   },
 ];
+
+export const taskDestinations = [
+  { label: '全部任务', aliases: '任务 所有任务', icon: 'task', section: 'tasks', filter: 'all' },
+  { label: '今天', aliases: '今日任务', icon: 'task', section: 'tasks', filter: 'today' },
+  {
+    label: '任务收集箱',
+    aliases: '待办收集箱',
+    icon: 'download',
+    section: 'tasks',
+    filter: 'inbox',
+  },
+  { label: '习惯', aliases: '打卡 每日习惯', icon: 'habits', section: 'habits' },
+  { label: '纪念日', aliases: '生日', icon: 'anniversaries', section: 'anniversaries' },
+  { label: '看板', aliases: '任务看板', icon: 'apps', section: 'board' },
+  { label: '四象限', aliases: '矩阵', icon: 'matrix', section: 'matrix' },
+  { label: '时间线', aliases: '时间轴', icon: 'calendar', section: 'timeline' },
+  { label: '专注', aliases: '番茄钟', icon: 'focus', section: 'focus' },
+  { label: '统计与复盘', aliases: '复盘', icon: 'stats', section: 'stats' },
+  { label: 'To Doo 设置', aliases: '任务设置', icon: 'settings', section: 'settings' },
+] as const;

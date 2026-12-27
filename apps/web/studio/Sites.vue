@@ -151,6 +151,7 @@ async function addPage() {
   if (target !== current.value) return;
   target.pages.push({
     id: uuid(),
+    sourceNoteId: doc.id,
     title: doc.title.slice(0, 120),
     summary: '',
     section: '',

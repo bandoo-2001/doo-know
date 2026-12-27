@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { startVisiblePoll } from '../../visible-poll';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue';
 import { Alert as AAlert, Button as AButton, Progress as AProgress } from 'ant-design-vue';
 import type { SettingsSection } from '../../../../shared/settings-contracts';
 import type { WriteConflictList } from '../../../../shared/knowledge-contracts';
@@ -13,6 +13,8 @@ import {
   type IndexOverview,
   type RuntimeOverview,
 } from './status-model';
+const props = defineProps<{ conflictId?: string }>();
+const attention = ref<HTMLElement>();
 const emit = defineEmits<{
   settings: [section: SettingsSection];
   'open-note': [id: string];
@@ -21,6 +23,25 @@ const emit = defineEmits<{
 const index = ref<IndexOverview>(),
   runtime = ref<RuntimeOverview>(),
   conflicts = ref<WriteConflictList>();
+const targetConflict = computed(() => {
+  const group = conflicts.value;
+  if (!group || !props.conflictId) return;
+  return (
+    group.items.find((c) => c.id === props.conflictId) ??
+    group.syncConflicts.find((c) => c.id === props.conflictId) ??
+    group.organizationConflicts?.find((c) => c.operationId === props.conflictId)
+  );
+});
+watch(
+  () => conflicts.value && props.conflictId,
+  async (value) => {
+    if (value) {
+      await nextTick();
+      attention.value?.focus();
+      attention.value?.scrollIntoView({ block: 'center' });
+    }
+  },
+);
 const errors = ref({ index: '', runtime: '', conflicts: '' }),
   loading = ref(false),
   refreshing = ref(false),
@@ -52,7 +73,11 @@ const preparationProgress = computed(() => {
     : 0;
 });
 const writeCount = computed(() =>
-  conflicts.value ? conflicts.value.items.length + conflicts.value.syncConflicts.length : undefined,
+  conflicts.value
+    ? conflicts.value.items.length +
+      conflicts.value.syncConflicts.length +
+      (conflicts.value.organizationConflicts?.length || 0)
+    : undefined,
 );
 const searchNeedsAttention = computed(() => !!errors.value.runtime || !!runtime.value?.task?.error);
 const indexNeedsAttention = computed(
@@ -168,11 +193,12 @@ onBeforeUnmount(() => {
       <p class="settings-muted">每 4 秒自动更新后台任务与服务状态。</p>
       <div class="status-toolbar-actions">
         <AButton v-if="tasks?.attentionCount" type="link" size="small" @click="taskRegion?.focus()">
-          查看待处理任务（{{ tasks.attentionCount }}）</AButton>
-      <AButton :loading="refreshing || loading || tasks?.loading" @click="refreshAll">
-        <template #icon><Icon class="settings-button-icon" name="refresh" :size="15" /></template>
-        刷新状态
-      </AButton>
+          查看待处理任务（{{ tasks.attentionCount }}）</AButton
+        >
+        <AButton :loading="refreshing || loading || tasks?.loading" @click="refreshAll">
+          <template #icon><Icon class="settings-button-icon" name="refresh" :size="15" /></template>
+          刷新状态
+        </AButton>
       </div>
     </div>
     <AAlert v-if="actionError" type="error" :message="actionError" show-icon />
@@ -345,7 +371,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </details>
-      <details class="status-row" :open="!!errors.conflicts || !!writeCount">
+      <details class="status-row" :open="!!errors.conflicts || !!writeCount || !!conflictId">
         <summary>
           <span
             class="status-row-icon"
@@ -379,6 +405,23 @@ onBeforeUnmount(() => {
             ></AAlert
           >
           <template v-else-if="writeCount !== undefined">
+            <section ref="attention" v-if="conflictId" class="settings-card" tabindex="-1">
+              <strong>{{ targetConflict ? '工作台待核对项' : '该事项已处理或不再可用' }}</strong>
+              <p v-if="targetConflict">
+                {{
+                  'relativePath' in targetConflict
+                    ? targetConflict.relativePath
+                    : 'operationId' in targetConflict
+                      ? targetConflict.code
+                      : targetConflict.reason
+                }}
+              </p>
+              <AButton
+                v-if="targetConflict && 'noteId' in targetConflict"
+                @click="openNote(targetConflict.noteId)"
+                >打开相关笔记</AButton
+              >
+            </section>
             <p v-if="!writeCount" class="settings-muted">笔记写入与同步没有需要核对的项目。</p>
             <ul v-if="conflicts?.items.length" class="settings-list">
               <li v-for="item in conflicts.items.slice(0, 5)" :key="item.id">
@@ -396,14 +439,14 @@ onBeforeUnmount(() => {
       </details>
     </section>
     <div ref="taskRegion" tabindex="-1" class="status-task-region">
-    <TransferTasks
-      ref="tasks"
-      compact
-      :poll-interval="4000"
-      :poll-always="true"
-      @open-note="openNote"
-      @changed="emit('changed')"
-    />
+      <TransferTasks
+        ref="tasks"
+        compact
+        :poll-interval="4000"
+        :poll-always="true"
+        @open-note="openNote"
+        @changed="emit('changed')"
+      />
     </div>
     <div class="status-management-links">
       <AButton type="text" size="small" @click="navigate('library')"
@@ -416,8 +459,16 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-.status-toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.status-task-region:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.status-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.status-task-region:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .status-toolbar {
   display: flex;
   align-items: center;

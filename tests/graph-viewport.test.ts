@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   centeredPan,
+  graphCore,
   graphNeighbourhood,
   neighbourPosition,
 } from '../apps/web/components/graph/GraphViewport';
@@ -69,4 +70,21 @@ it('leaves room between the origin and each labelled first-level point', () => {
       }),
     );
   }
+});
+
+it('核心关系只显示相连的节点，孤立项可从完整列表重新定位', () => {
+  const result = sample();
+  const before = structuredClone(result);
+  const core = graphCore(result, 5);
+  expect(core.nodes.length).toBeLessThanOrEqual(5);
+  expect(core.isolated.map((n) => n.id)).toEqual(['11']);
+  expect(
+    core.nodes.every((n) => core.edges.some((e) => e.source === n.id || e.target === n.id)),
+  ).toBe(true);
+  expect(
+    core.edges.every(
+      (e) => core.nodes.some((n) => n.id === e.source) && core.nodes.some((n) => n.id === e.target),
+    ),
+  ).toBe(true);
+  expect(result).toEqual(before);
 });

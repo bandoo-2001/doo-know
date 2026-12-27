@@ -104,6 +104,9 @@ it('protects management and prevents drafts and unapproved comments from leaking
           title: site.title,
           enabled: true,
           articles: 1,
+          pages: [
+            { id: article, title: site.pages[0].title, section: site.pages[0].section, end: null },
+          ],
           nextExpiry: null,
           needsApproval: false,
         },

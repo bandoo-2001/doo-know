@@ -25,16 +25,20 @@ import {
 } from './planning';
 import { api, ApiError } from '../api';
 import { uuid } from './mini';
+import {completeTaskPages,missingTaskPages} from './task-pages';
 
 const props = defineProps<{
   todo: ToDooSnapshot;
   today: string;
+  initialDate?: string;
+  initialList?: string;
   projects?: Studio['projects'];
   scope?: string;
 }>();
 const emit = defineEmits<{ task: [id: string]; refresh: [] }>();
 const data = shallowRef(props.todo);
-const date = ref(props.today),
+const initialDay = props.initialDate && validDay(props.initialDate) ? props.initialDate : props.today;
+const date = ref(initialDay),
   selected = ref(''),
   dragged = ref(''),
   error = ref(''),
@@ -47,7 +51,7 @@ const date = ref(props.today),
   from = ref('09:00'),
   until = ref('18:00'),
   allowLate = ref(false),
-  group = ref(''),
+  group = ref(props.initialList ? 'list:' + props.initialList : ''),
   query = ref(''),
   rowLimit = ref(50),
   habitLimit = ref(8),
@@ -71,7 +75,7 @@ watch(
     uncertain.value = false;
     resetPreview();
     selected.value = '';
-    group.value = '';
+    if (group.value.startsWith('list:') && group.value !== 'list:inbox' && !current.lists.some(l => group.value==='list:'+l.id) && !current.collectionPages?.list?.truncated) group.value = '';
     changes.value = undefined;
   },
 );
@@ -138,51 +142,29 @@ const pagingKinds: (keyof typeof TO_DOO_COLLECTIONS)[] = [
   'habitEntry',
   'list',
 ];
-const needed = computed(() =>
-  pagingKinds.filter((k) => data.value.collectionPages?.[k]?.truncated),
-);
 const incomplete = computed(
-  () => needed.value.length > 0 || (!data.value.collectionPages && data.value.page.truncated),
+  () => missingTaskPages(data.value,pagingKinds).length > 0 || (!data.value.collectionPages && data.value.page.truncated),
 );
 async function loadRemaining() {
   if (busy.value || uncertain.value) return;
   busy.value = true;
   resetPreview();
+  const current=data.value;
+  const isCurrent=()=>!disposed && data.value===current;
   try {
-    const current = data.value;
-    const next = { ...current, collectionPages: { ...current.collectionPages } };
-    for (const kind of needed.value) {
-      let page = next.collectionPages[kind];
-      const name = TO_DOO_COLLECTIONS[kind];
-      const records = [...next[name]];
-      const visited = new Set<string>();
-      while (page?.nextCursor) {
-        if (disposed || data.value !== current) return;
-        if (visited.size >= 20 || visited.has(page.nextCursor))
-          throw Error('单类记录超过当前处理上限，已保留先前结果');
-        visited.add(page.nextCursor);
-        const params = new URLSearchParams({
-          kind,
-          limit: String(page.limit),
-          cursor: page.nextCursor,
-        });
-        const result = await api<ToDooSnapshot>('/api/to-doo/state?' + params);
-        if (result.version !== current.version || result.datasetId !== current.datasetId)
-          throw Error('数据已在其他页面更新，请刷新后重试');
-        records.push(...result[name]);
-        page = result.page;
-      }
-      if (!page || page.truncated || new Set(records.map((r) => r.id)).size !== page.total)
-        throw Error('部分记录未核对完，请刷新后重试');
-      Object.assign(next, { [name]: records });
-      next.collectionPages[kind] = page;
-    }
-    if (!disposed && data.value === current) {
+    const next=await completeTaskPages(current,url=>api<ToDooSnapshot>(url),{
+      kinds:pagingKinds,isCurrent,
+      progress:(loaded,total)=>{message.value='正在补全统计所需记录 '+loaded+' / '+total},
+    });
+    if (isCurrent()) {
       data.value = next;
       message.value = '已载入排期和统计所需记录';
     }
   } catch (e) {
-    error.value = (e as Error).message;
+    if (isCurrent()) {
+      message.value='';
+      error.value = (e as Error).message;
+    }
   } finally {
     busy.value = false;
   }
@@ -215,7 +197,7 @@ const candidates = computed(() => filtered.value.filter((p) => p.ready));
 const summary = computed(() => workload(visible.value));
 const projects = computed(() => projectWorkload(periods.value, props.projects || []));
 // Browsing the chart should not change the date of an unconfirmed plan.
-const chartStart = ref(props.today);
+const chartStart = ref(initialDay);
 const scale = ref<'day' | 'week'>('day');
 const ganttBox = ref<HTMLElement>();
 const expanded = ref('');

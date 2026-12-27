@@ -432,3 +432,13 @@
 .studio .publish-panel .line {
   column-gap: 16px;
 }
+
+.studio .studio-recovery {
+  position: sticky; inset-block-start: 5px; z-index: 6;
+  padding: 12px; margin: 10px 0; max-height: min(55dvh, 380px); overflow:auto;
+  background:var(--panel); border:1px solid var(--ui-danger-text); border-radius:12px;
+  box-shadow:0 4px 20px #061B4014; font-size:14px;
+}
+.studio-recovery .ui-toolbar { margin-top:8px; color:var(--text) }
+.studio-recovery .conflict-records { max-height:22dvh; overflow:auto; color:var(--text) }
+.studio-recovery article {padding:7px 0;border-bottom:1px solid var(--border)}

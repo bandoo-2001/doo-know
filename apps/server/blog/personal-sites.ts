@@ -248,6 +248,13 @@ export function registerPersonalSites(
           enabled: site.enabled,
           needsApproval,
           articles: pages.length,
+          pages: pages.map(({ id, title, section, sourceNoteId, end }) => ({
+            id,
+            title,
+            section,
+            sourceNoteId,
+            end,
+          })),
           nextExpiry: ends.length ? Math.min(...ends) : null,
         };
       });

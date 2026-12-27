@@ -268,3 +268,17 @@
     max-height: 64%;
   }
 }
+
+.ai-workspace-panel .ai-result {
+  display:grid;gap:8px;
+  min-width:0;
+  padding:var(--ui-pad);
+  border-radius:var(--ui-panel-radius);
+  border:1px solid var(--border);
+  margin-block:10px;
+  overflow-wrap:anywhere;
+}
+.ai-workspace-panel .ai-result .ai-line {justify-content:space-between;flex-wrap:wrap}
+.ai-workspace-panel .ai-result .ai-result-failed {color:var(--ui-danger-text)}
+.ai-workspace-panel .ai-result small {color:var(--muted);font-size:13px}
+.ai-workspace-panel .ai-result button {min-height:40px}

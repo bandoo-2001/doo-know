@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
+import { publicationRows, expiring, type PublicationTarget } from './publication-catalog';
+import { libraryAction } from './media-kinds';
+import type { MediaSource } from './media-source';
 import { sha256Hex } from '../../../shared/sha256';
 import type { AuditReport } from '../../../shared/studio';
 import type { PublicationList } from '../../../shared/folder-views';
@@ -13,13 +16,14 @@ import { api, ApiError } from '../api';
 import type { MCPConnectionState } from '../../../shared/mcp-connection-contracts';
 import type { AiState } from '../../../shared/ai-contracts';
 import { describePermissionPolicy } from '../mcp-permissions';
-type PublicationTarget = 'blog' | 'sites' | 'light-apps' | 'shares' | 'folders';
 const props = defineProps<{
   scope?: string;
+  entries?: TreeEntry[];
   section?: '文件检查' | '公开范围' | '同步设置';
 }>();
 const emit = defineEmits<{
   settings: [id: string];
+  recognize: [source: MediaSource];
   open: [id: string];
   navigate: [target: PublicationTarget, id?: string];
 }>();
@@ -105,6 +109,60 @@ const publications = computed(() => {
   ];
   return cards;
 });
+const query = ref(''),
+  target = ref<PublicationTarget | ''>(''),
+  accessFilter = ref('全部状态'),
+  rowLimit = ref(40),
+  today = ref(Date.now());
+const exposed = computed(() =>
+  publicationRows(
+    {
+      entries: props.entries || [],
+      shares: shares.value,
+      directories: sites.value,
+      blog: blog.value,
+      sites: documents.value,
+      forms: forms.value,
+    },
+    today.value,
+  ),
+);
+const matched = computed(() => {
+  const term = query.value.trim().toLocaleLowerCase();
+  return exposed.value.filter((item) => {
+    if (target.value && item.target !== target.value) return false;
+    if (accessFilter.value === '当前公开' && !item.public) return false;
+    if (accessFilter.value === '可编辑' && !(item.editable && item.public)) return false;
+    if (accessFilter.value === '仅提交' && !(item.target === 'light-apps' && item.public))
+      return false;
+    if (accessFilter.value === '7 天内到期' && !expiring(item, today.value)) return false;
+    if (accessFilter.value === '需核对' && !item.repair) return false;
+    return (
+      !term ||
+      [item.name, item.source, item.status, item.search || ''].some((v) =>
+        v.toLocaleLowerCase().includes(term),
+      )
+    );
+  });
+});
+watch([query, target, accessFilter], () => {
+  rowLimit.value = 40;
+});
+async function listBlog() {
+  const data = await api<BlogDashboard>('/api/blog?limit=100');
+  const cursors = new Set<string>();
+  while (data.nextCursor && active) {
+    const cursor = data.nextCursor;
+    if (cursors.has(cursor)) throw Error('文章列表已变化，请刷新后重试。');
+    cursors.add(cursor);
+    const page = await api<BlogDashboard>(
+      '/api/blog?limit=100&cursor=' + encodeURIComponent(cursor),
+    );
+    data.posts.push(...page.posts);
+    data.nextCursor = page.nextCursor;
+  }
+  return data;
+}
 async function readPublications() {
   failures.value = [];
   async function read<T>(label: string, url: string) {
@@ -117,11 +175,15 @@ async function readPublications() {
   const [links, directories, dashboard, siteList, apps] = await Promise.all([
     read<typeof shares.value>('分享链接', '/api/studio/shares'),
     read<PublicationList>('目录发布', '/api/resource-sites'),
-    read<BlogDashboard>('博客', '/api/blog?limit=100'),
+    listBlog().catch(() => {
+      failures.value.push('博客');
+      return undefined;
+    }),
     read<{ items: SiteOverview[] }>('文档站', '/api/studio/sites?overview=1'),
     read<{ items: FormOverview[] }>('公开表单', '/api/studio/apps?overview=1'),
   ]);
   if (!active) return;
+  today.value = Date.now();
   shares.value = links || [];
   sites.value = directories;
   blog.value = dashboard;
@@ -533,36 +595,86 @@ const sizes = computed(() => {
         <p v-if="!busy && failures.length" role="alert">
           {{ failures.join('、') }}暂时无法读取，请刷新或前往对应入口核对。
         </p>
-        <template v-if="documents.length || forms.length">
-          <h4>文档站与表单</h4>
-          <div class="line review-permission" v-for="item in documents" :key="item.id">
-            <div>
-              <strong>{{ item.title }}</strong>
-              <p>
-                {{
-                  item.needsApproval
-                    ? '待重新授权'
-                    : item.enabled
-                      ? '公开 · ' + item.articles + ' 篇文章'
-                      : '未公开'
-                }}
-                <template v-if="item.nextExpiry">
-                  · 最近撤回时间 {{ new Date(item.nextExpiry).toLocaleString() }}</template
-                >
-              </p>
-            </div>
-            <button @click="emit('navigate', 'sites', item.id)">管理站点</button>
+        <h4>按来源核对公开范围</h4>
+        <div class="publication-filters">
+          <input
+            type="search"
+            v-model="query"
+            placeholder="按标题、原文路径、目录或站点查找"
+            aria-label="查找公开内容"
+          />
+          <select aria-label="公开来源" v-model="target">
+            <option value="">全部来源</option>
+            <option v-for="item in publications" :key="item.target" :value="item.target">
+              {{ item.label }}
+            </option>
+          </select>
+          <select aria-label="公开状态" v-model="accessFilter">
+            <option
+              v-for="item in ['全部状态', '当前公开', '可编辑', '仅提交', '7 天内到期', '需核对']"
+              :key="item"
+            >
+              {{ item }}
+            </option>
+          </select>
+        </div>
+        <p v-if="busy" role="status">正在读取公开范围…</p>
+        <p v-else role="status">
+          {{ failures.length ? '已载入的来源中，' : ''
+          }}{{
+            matched.length ? '找到 ' + matched.length + ' 个入口' : '没有匹配项'
+          }}。目录按发布路径查找，早期文档站副本仅可按标题定位。
+        </p>
+        <div
+          class="line review-permission"
+          v-for="item in matched.slice(0, rowLimit)"
+          :key="item.key"
+        >
+          <div>
+            <button class="quiet" v-if="item.target === 'shares'" @click="emit('open', item.id)">
+              {{ item.name }}
+            </button>
+            <strong v-else>{{ item.name }}</strong>
+            <p>{{ item.source }}</p>
+            <p :class="{ near: expiring(item, today) }">
+              {{ item.status }}
+              <span v-if="item.expires">
+                · {{ new Date(item.expires).toLocaleString()
+                }}{{ expiring(item, today) ? ' · 即将到期' : '' }}</span
+              >
+              <span v-else-if="item.target === 'shares' || item.target === 'folders'"> · 长期</span>
+            </p>
           </div>
-          <div class="line review-permission" v-for="item in forms" :key="item.id">
-            <div>
-              <strong>{{ item.title }}</strong>
-              <p>
-                {{ item.changed ? '待重新授权' : item.published ? '公开 · 仅允许提交' : '未公开' }}
-              </p>
-            </div>
-            <button @click="emit('navigate', 'light-apps', item.id)">管理表单</button>
+          <div class="ui-toolbar">
+            <button
+              v-if="item.target !== 'shares' && item.sourceNoteId"
+              @click="emit('open', item.sourceNoteId)"
+            >
+              查看原文
+            </button>
+            <button
+              v-if="item.target === 'shares' || item.target === 'folders'"
+              class="danger"
+              :disabled="busy"
+              @click="
+                revoke(
+                  item.target === 'shares'
+                    ? '/api/notes/' + item.id + '/share'
+                    : '/api/resource-sites/' + item.id,
+                  item.name,
+                )
+              "
+            >
+              {{ item.manage }}
+            </button>
+            <button v-else :disabled="busy" @click="emit('navigate', item.target, item.id)">
+              {{ item.manage }}
+            </button>
           </div>
-        </template>
+        </div>
+        <button v-if="matched.length > rowLimit" @click="rowLimit += 40">
+          显示更多 · 剩余 {{ matched.length - rowLimit }} 项
+        </button>
       </template>
       <div v-else class="line">
         <button @click="emit('settings', 'ai')">核对 AI 数据范围</button
@@ -598,46 +710,51 @@ const sizes = computed(() => {
         </template>
         <p v-else>MCP 连接状态暂不可用</p>
       </details>
-      <h4>已分享笔记与目录</h4>
-      <p v-if="section && !busy && !shares.length && !sites?.items.length && !failures.length">
-        暂无有效分享或已配置的目录。
-      </p>
-      <p v-else-if="!section && sites">
-        {{ shares.length }} 篇有效分享 · {{ sites.items.length }} 个目录配置
-      </p>
-      <p v-else-if="busy" role="status">正在读取公开范围…</p>
-      <div class="line review-permission" v-for="s in shares" :key="s.id">
-        <div>
-          <button class="quiet" @click="emit('open', s.id)">{{ s.path }}</button>
-          <p>
-            {{ s.permission === 'edit' ? '允许编辑' : '只读' }} ·
-            {{ s.expires ? new Date(s.expires).toLocaleString() : '长期' }}
-          </p>
+      <template v-if="!section">
+        <h4>已分享笔记与目录</h4>
+        <p v-if="section && !busy && !shares.length && !sites?.items.length && !failures.length">
+          暂无有效分享或已配置的目录。
+        </p>
+        <p v-else-if="!section && sites">
+          {{ shares.length }} 篇有效分享 · {{ sites.items.length }} 个目录配置
+        </p>
+        <p v-else-if="busy" role="status">正在读取公开范围…</p>
+        <div class="line review-permission" v-for="s in shares" :key="s.id">
+          <div>
+            <button class="quiet" @click="emit('open', s.id)">{{ s.path }}</button>
+            <p>
+              {{ s.permission === 'edit' ? '允许编辑' : '只读' }} ·
+              {{ s.expires ? new Date(s.expires).toLocaleString() : '长期' }}
+            </p>
+          </div>
+          <button
+            class="danger"
+            :disabled="busy"
+            @click="revoke('/api/notes/' + s.id + '/share', s.path)"
+          >
+            停止分享
+          </button>
         </div>
-        <button
-          class="danger"
-          :disabled="busy"
-          @click="revoke('/api/notes/' + s.id + '/share', s.path)"
-        >
-          停止分享
-        </button>
-      </div>
-      <div class="line review-permission" v-for="s in sites?.items" :key="s.id">
-        <div>
-          <strong>{{ s.folder }} · /{{ s.slug }}</strong>
-          <p>
-            {{ s.entry === 'expired' ? '已到期' : s.entry === 'unavailable' ? '不可用' : '公开' }} ·
-            {{ s.expiresAt ? new Date(s.expiresAt).toLocaleString() : '长期' }}
-          </p>
+        <div class="line review-permission" v-for="s in sites?.items" :key="s.id">
+          <div>
+            <strong>{{ s.folder }} · /{{ s.slug }}</strong>
+            <p>
+              {{
+                s.entry === 'expired' ? '已到期' : s.entry === 'unavailable' ? '不可用' : '公开'
+              }}
+              ·
+              {{ s.expiresAt ? new Date(s.expiresAt).toLocaleString() : '长期' }}
+            </p>
+          </div>
+          <button
+            class="danger"
+            :disabled="busy"
+            @click="revoke('/api/resource-sites/' + s.id, s.folder)"
+          >
+            停止发布
+          </button>
         </div>
-        <button
-          class="danger"
-          :disabled="busy"
-          @click="revoke('/api/resource-sites/' + s.id, s.folder)"
-        >
-          停止发布
-        </button>
-      </div>
+      </template>
       <button v-if="!section" class="quiet" :disabled="busy" @click="checkFiles">
         检查引用、索引与附件
       </button>
@@ -763,6 +880,21 @@ const sizes = computed(() => {
                       >
                     </span>
                   </label>
+                  <button
+                    type="button"
+                    v-if="libraryAction(f.path)"
+                    class="quiet"
+                    :disabled="busy || processing"
+                    @click="
+                      emit('recognize', {
+                        path: f.path,
+                        assetId: f.assetId,
+                        name: f.path.split('/').at(-1),
+                      })
+                    "
+                  >
+                    {{ libraryAction(f.path) }}
+                  </button>
                 </td>
                 <td data-label="更新">
                   <time :datetime="f.date" :title="new Date(f.date).toLocaleString()">{{
@@ -795,6 +927,35 @@ const sizes = computed(() => {
   </section>
 </template>
 <style scoped>
+.publication-filters {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.publication-filters :is(select, input) {
+  width: 100%;
+}
+.review-permission .near {
+  color: var(--ui-danger-text);
+  font-weight: 600;
+}
+.review-permission .ui-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 750px) {
+  .publication-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .publication-filters input {
+    grid-column: 1/-1;
+  }
+  .review-permission .ui-toolbar {
+    flex: 1 1 100%;
+  }
+}
+
 .review {
   container: library / inline-size;
   min-width: 0;

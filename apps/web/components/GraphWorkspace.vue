@@ -44,12 +44,12 @@ import GraphInspectorContent from './graph/GraphInspector.vue';
 import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
 import Icon from './Icon.vue';
 import { graphLabels as labels, graphTaskErrorLabel } from './graph/labels';
-import { centeredPan, graphNeighbourhood, neighbourPosition } from './graph/GraphViewport';
+import { centeredPan, graphCore, graphNeighbourhood, neighbourPosition } from './graph/GraphViewport';
 import { graphApi } from '../graph-request';
 import { createGraphWorkbench } from '../graph-workbench';
 import { useWorkspaceMainMenu } from '../workspace-main-menu';
 import '../graph.css';
-const props = defineProps<{ tree: TreeEntry[] }>();
+const props = defineProps<{ tree: TreeEntry[]; noteId?:string }>();
 const emit = defineEmits<{ back: []; relations: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
 const model = createGraphWorkbench(graphApi),
   { state } = model;
@@ -59,16 +59,27 @@ const colorBy = ref<'type' | 'community'>('type');
 const panel = ref('');
 const mobile = ref(false);
 const compactCanvas = ref(false);
-const showOverview = ref(false);
+type CanvasMode='auto'|'near'|'core'|'all';
+const canvasMode = ref<CanvasMode>('auto');
 const manualViewport = ref(false);
 const centre = ref('');
+const loadedNote=computed(()=>state.result?.nodes.find(n=>n.kind==='note' && n.id===props.noteId));
+const core = computed(()=>state.result && graphCore(state.result));
 const nearby = computed(() => {
   const result = state.result, query = state.resultQuery;
-  if (!result || !compactCanvas.value || query?.target || (query?.focus && query.depth === 2))
-    return;
-  return graphNeighbourhood(result, query?.focus || centre.value);
+  if (!result || query?.target || query?.mode==='orphans' || (query?.focus && query.depth === 2))return;
+  return graphNeighbourhood(result, query?.focus || centre.value || loadedNote.value?.id);
 });
-const localGraph = computed(() => showOverview.value ? undefined : nearby.value);
+const displayMode=computed(()=>{
+  const q=state.resultQuery;
+  if(q?.target || q?.mode==='orphans'||(q?.focus&&q.depth===2))return 'all';
+  if(canvasMode.value==='all')return 'all';
+  if(nearby.value && (canvasMode.value==='near' ||
+     (canvasMode.value==='auto' && (compactCanvas.value || q?.focus || loadedNote.value))))return 'near';
+  return core.value?.nodes.length?'core':'all';
+});
+const localGraph = computed(() => displayMode.value==='near'?nearby.value:undefined);
+const projection=computed(()=>localGraph.value||(displayMode.value==='core'?core.value:state.result));
 const graphError = ref('');
 const draft = ref<GraphModelUpdate>();
 const overlayRef = ref<InstanceType<typeof GraphOverlay>>();
@@ -98,6 +109,9 @@ const reviewSearch = ref('');
 const edits = ref<Record<string, string>>({});
 const node = computed(() => state.result?.nodes.find((n) => n.id === state.selectedId));
 const edge = computed(() => state.result?.edges.find((e) => e.id === state.selectedId));
+const canvasHint=computed(()=> node.value || localGraph.value?.root);
+const pinnedEvidence=computed(()=>node.value?.evidence[0] || edge.value?.evidence[0]);
+
 const similarityThreshold = computed({
   get: () => state.query.similarityThreshold ?? 0.65,
   set: (value: number) => {
@@ -290,8 +304,8 @@ function resizeCanvas() {
   const pan = cy?.pan();
   cy?.resize();
   if (!manualViewport.value) {
-    if (!compactCanvas.value && next.width < 700 && state.selectedId) centre.value = state.selectedId;
-    compactCanvas.value = next.width < 700;
+    if (!compactCanvas.value && next.width < 900 && state.selectedId) centre.value = state.selectedId;
+    compactCanvas.value = next.width < 900;
     fit();
   } else if (cy && pan && before.width && before.height) {
     cy.pan(centeredPan(pan,before,next));
@@ -310,11 +324,18 @@ function zoomBy(scale:number) {
   manualViewport.value = true;
   cy.zoom({level:cy.zoom()*scale, renderedPosition:{x:cy.width()/2,y:cy.height()/2}});
 }
-function toggleOverview() {
-  if (state.selectedId) centre.value = state.selectedId;
+function setCanvasMode(mode:Exclude<CanvasMode,'auto'>) {
+  if(mode==='near')centre.value=state.selectedId||centre.value||loadedNote.value?.id||'';
   manualViewport.value=false;
-  showOverview.value=!showOverview.value;
+  canvasMode.value=mode;
+  hasLaidOut=false;
+  resetViewport();
 }
+function revealIsolated(id:string) {
+  setCanvasMode('all');
+  select(id);
+}
+
 function rememberPositions() {
   if (localLayout) return;
   cy?.nodes().forEach((node) => {
@@ -389,7 +410,7 @@ function select(id: string) {
 function focus(depth: 1 | 2) {
   if (!node.value) return;
   centre.value=node.value.id;
-  showOverview.value=false;
+  canvasMode.value='near';
   manualViewport.value=false;
   state.query.q = undefined;
   state.query.target = undefined;
@@ -443,7 +464,7 @@ async function renderGraph() {
     const color = getComputedStyle(canvas.value).color;
     const background = getComputedStyle(canvas.value).backgroundColor;
     const local = localGraph.value;
-    const graph = local || state.result;
+    const graph = projection.value;
     const elements = [
       ...(graph?.nodes || []).map((n, i) => ({
         data: {
@@ -629,12 +650,13 @@ async function renderGraph() {
     graphError.value = '画布加载失败，可使用列表继续探索。';
   }
 }
-watch([() => state.result,localGraph], () => {
+watch([() => state.result,projection], () => {
   const next = JSON.stringify(state.resultQuery);
   if(next!==resultKey) {
     resultKey=next;
     manualViewport.value=false;
     if (!state.selectedId && !state.resultQuery?.focus) centre.value='';
+    if(!state.resultQuery?.focus) canvasMode.value='auto';
     scheduleResize();
   }
   void renderGraph();
@@ -671,11 +693,11 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="graph-workspace" aria-labelledby="graph-title">
+  <section class="graph-workspace" aria-label="知识图谱" :class="{'graph-hosted':hostedNavigation}">
     <header class="graph-header">
       <ASpace :size="12" align="center">
         <AButton type="text" class="graph-back" @click="emit('back')"
-          ><Icon name="back" :size="16" />返回</AButton
+          ><Icon name="back" :size="16" />返回应用</AButton
         >
         <div class="graph-heading">
           <h1 id="graph-title">知识图谱</h1>
@@ -826,13 +848,19 @@ onBeforeUnmount(() => {
                   >适应画布</AButton
                 ></ASpace
               >
-              <AButton v-if="nearby" size="small" type="link" @click="toggleOverview">
-                {{localGraph?'查看全图':'一层关系'}}
-              </AButton>
+              <div v-if="nearby" class="graph-projection" role="group" aria-label="画布展示范围">
+                <button type="button" :aria-pressed="displayMode==='near'" @click="setCanvasMode('near')">{{state.selectedId?'选中项附近':loadedNote?'当前笔记附近':'一层关系'}}</button>
+                <button type="button" :aria-pressed="displayMode==='core'" @click="setCanvasMode('core')">核心关系</button>
+                <button type="button" :aria-pressed="displayMode==='all'" @click="setCanvasMode('all')">全图</button>
+              </div>
             </div>
-            <div v-if="localGraph" class="graph-focus-label">
-              <span :title="localGraph.root.title">{{localGraph.root.title}}</span>
-              <span>一层关系 · {{localGraph.nodes.length-1}} / {{localGraph.total}}</span>
+            <div v-if="projection?.nodes.length" class="graph-focus-label">
+              <span v-if="edge" :title="edge.label">{{nodeTitle(edge.source)}} → {{nodeTitle(edge.target)}}</span>
+              <span v-else-if="canvasHint" :title="canvasHint.title">{{canvasHint.title}}</span>
+              <span v-else>{{ displayMode==='core'?'核心关系':'当前结果' }} · {{projection.nodes.length}} 个节点</span>
+              <span v-if="localGraph">一层关系 · {{localGraph.nodes.length-1}} / {{localGraph.total}}</span>
+              <button v-if="canvasHint?.kind==='note'&&!edge" type="button" class="graph-source-link" :title="canvasHint.relativePath" @click="forwardOpenNote(canvasHint.id)">打开原文</button>
+              <button v-else-if="pinnedEvidence" type="button" class="graph-source-link" :title="pinnedEvidence.relativePath" @click="openSource(pinnedEvidence)">来源 · {{pinnedEvidence.title}}</button>
             </div>
             <div
               ref="canvas"
@@ -840,8 +868,13 @@ onBeforeUnmount(() => {
               role="region"
               aria-label="知识关系画布，使用列表可键盘浏览"
             />
+            <details v-if="core?.isolated.length" class="graph-isolated">
+              <summary>当前结果中未连接的节点 · {{core.isolated.length}}</summary>
+              <div><button v-for="item in core.isolated" :key="item.id" type="button" @click="revealIsolated(item.id)">{{item.title}}</button></div>
+            </details>
             <details class="graph-explanation">
               <summary>图例与说明</summary>
+              <p v-if="displayMode==='core'">按当前关系数选取相连节点，最多展示 24 个。完整结果可在全图或列表中查看。</p>
               <p v-if="localGraph">当前展示起点及最多 6 个直接相邻节点。切换到列表可浏览本次加载的全部资料。</p>
               <p v-if="state.result?.truncated">范围内共 {{state.result.totalNodes}} 个节点、{{state.result.totalEdges}} 条关系。最多展示 120 条关系，可通过筛选或局部探索聚焦内容。</p>
               <div class="graph-legend">

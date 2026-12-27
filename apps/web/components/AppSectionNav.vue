@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { WorkspaceRoute } from '../navigation';
 import { sectionGroup } from '../studio/pages';
 import Icon from './Icon.vue';
-const props = defineProps<{ destination: WorkspaceRoute }>();
+const props = defineProps<{ destination: WorkspaceRoute; backLabel?: string }>();
 const emit = defineEmits<{ go: [next: WorkspaceRoute]; settings: [id: string] }>();
 const compactLabels: Record<string, string> = {
   公开范围: '概览',
@@ -21,7 +21,7 @@ const group = computed(() => sectionGroup(props.destination));
   <header class="app-section-head">
     <div class="app-heading studio-head">
       <button type="button" class="back-apps" @click="emit('go', {})">
-        <Icon name="back" :size="15" />应用
+        <Icon name="back" :size="15" />{{ backLabel || '应用' }}
       </button>
       <h1>{{ group.title }}</h1>
       <div class="app-actions"><slot /></div>

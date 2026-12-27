@@ -107,7 +107,14 @@ test('一句话生成个人工具，预览隔离，按字段管理记录并同�
   await expect(board.locator('.tool-kpis')).toContainText('42.5');
   await expect(board.locator('.tool-board')).toHaveAttribute('data-theme-color', '靛蓝');
   await expect(board.locator('h2')).toHaveText('我的个人账本');
+  if (mobile) {
+    await expect(board.locator('.tool-records')).toBeVisible();
+    await button('统计').click();
+  }
   await expect(board.locator('.tool-ring')).toBeVisible();
+  await board.getByRole('button', { name: /查看购物明细/ }).click();
+  await expect(board.locator('.tool-drill')).toContainText('购物');
+  await button('退出明细').click();
   await button('编辑').click();
   await page.getByRole('dialog').getByLabel('金额').fill('66.50');
   await button('保存记录').click();
@@ -123,6 +130,11 @@ test('一句话生成个人工具，预览隔离，按字段管理记录并同�
   await button('卡片视图').click();
   await expect(board.locator('.tool-cards')).toContainText('书籍');
   await capture('live');
+  await board.getByLabel('搜索记录').fill('书籍');
+  await page.reload();
+  await expect(board.getByLabel('搜索记录')).toHaveValue('书籍');
+  await expect(button('卡片视图')).toHaveAttribute('aria-pressed', 'true');
+  await button('清除筛选').click();
   await button('删除').click();
   await button('确认删除').click();
   await expect(board.getByText('添加第一条记录')).toBeVisible();

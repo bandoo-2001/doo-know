@@ -4,6 +4,7 @@ export type OfflineNote = {
   modifiedAt: string;
   content: string;
   changed: boolean;
+  syncState?: 'conflict' | 'failed';
   requestId: string;
   scope: string;
 };

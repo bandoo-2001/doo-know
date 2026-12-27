@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import type { AiLaunch, AiCitation, AiOrganization } from '../../../shared/ai-contracts';
+import type { TaskIdea } from '../../../shared/studio-targets';
+import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
+import type { ToDooFilter } from '../../../shared/to-doo-contracts';
+import type { MediaSource } from '../studio/media-source';
 import { asyncPanel } from '../async-panel';
 import { computed, watch, ref, defineAsyncComponent, defineComponent, h } from 'vue';
 import AppsHome from './AppsHome.vue';
@@ -60,6 +64,9 @@ const currentApp = computed(
 );
 const props = defineProps<{
   recentVisits?: string[];
+  mediaSource?: MediaSource;
+  noteId?: string;
+  originLabel?: string;
   compact: boolean;
   launch?: AiLaunch;
   location: AppLocation;
@@ -84,6 +91,11 @@ const emit = defineEmits<{
   'open-note': [id: string, line?: number];
   'note-created': [id: string];
   refresh: [];
+  'task-drafts': [items: TaskIdea[]];
+  reminder: [card: ToDooReminderCard];
+  conflict: [id?: string];
+  recognize: [source: MediaSource];
+  insert: [text: string];
   'toggle-pin': [app: WorkspaceAppId];
   favorite: [id?: WorkspaceAppId];
   reorder: [id: WorkspaceAppId, step: -1 | 1];
@@ -99,6 +111,70 @@ const emit = defineEmits<{
   settings: [id: string];
   quick: [id: string];
 }>();
+const plannerOrigin = ref<WorkspaceRoute>();
+const plannerFilter = ref<ToDooFilter>();
+function plan(selection: ToDooRouteSelection, filter: ToDooFilter) {
+  plannerOrigin.value = {
+    app: 'to-doo',
+    appSection: props.section as ToDooAppSection,
+    ...props.selection,
+    ...selection,
+  };
+  plannerFilter.value = filter;
+  emit('go', {
+    app: 'to-doo',
+    tool: 'planner',
+    date: selection?.date,
+    list: selection?.list,
+    calendarView: selection?.calendarView,
+  });
+}
+const backLabel = computed(() => {
+  if (props.location.tool === 'planner' && plannerOrigin.value)
+    return (
+      '返回' +
+      (({ calendar: '日历', timeline: '时间线', stats: '复盘' } as Record<string, string>)[
+        plannerOrigin.value.appSection || ''
+      ] || '任务')
+    );
+  if (props.location.tool === 'relations') return '返回图谱';
+  if (props.location.event) return '返回工作台';
+  if (['cross', 'offline', 'sync'].includes(props.location.tool || '') || props.mediaSource)
+    return props.originLabel;
+  return '';
+});
+function fromPage(route: WorkspaceRoute) {
+  if (
+    props.location.tool === 'planner' &&
+    ((!route.app && !route.tool && plannerOrigin.value) ||
+      (route.app === 'to-doo' && !route.tool && !route.appSection))
+  ) {
+    emit(
+      'go',
+      plannerOrigin.value || {
+        app: 'to-doo',
+        appSection: props.selection?.date ? 'calendar' : 'tasks',
+        ...props.selection,
+      },
+    );
+    return;
+  }
+  if (!route.app && !route.tool) {
+    if (props.location.tool === 'relations') return emit('go', { app: 'graph' });
+    if (props.location.event) return emit('go', { tool: 'today' });
+    if (backLabel.value) return emit('return-app');
+  }
+  emit('go', route);
+}
+watch(
+  () => props.app,
+  (app) => {
+    if (app !== 'to-doo') {
+      plannerOrigin.value = undefined;
+      plannerFilter.value = undefined;
+    }
+  },
+);
 defineExpose({
   // The async component ref can temporarily point to its loading placeholder.
   hasUnsavedChanges: () => !!currentApp.value?.hasUnsavedChanges?.(),
@@ -173,6 +249,13 @@ watch(
   },
   { immediate: true },
 );
+watch(
+  () => props.location.post,
+  (id) => {
+    if (id && props.app === 'blog') void props.model.select(id);
+  },
+  { immediate: true },
+);
 </script>
 <template>
   <ToolWorkspace
@@ -188,10 +271,18 @@ watch(
     ref="studio"
     :page="page"
     :destination="destination"
+    :previous="plannerOrigin || selection"
+    :back-label="backLabel"
+    :media-source="mediaSource"
+    @recognize="(s) => emit('recognize', s)"
+    @insert="(text) => emit('insert', text)"
+    @reminder="(card) => emit('reminder', card)"
+    @conflict="(id) => emit('conflict', id)"
+    @task-drafts="(items) => emit('task-drafts', items)"
     :tree="tree"
     :recent-visits="recentVisits"
     :draft-scope="draftScope"
-    @go="emit('go', $event)"
+    @go="fromPage"
     @locate="(location, replace) => emit('locate', location, replace)"
     @calendar="(date) => emit('navigate', 'to-doo', 'calendar', { date, calendarView: 'week' })"
     @clip="(clip) => emit('clip', clip)"
@@ -240,7 +331,8 @@ watch(
   <ToDooWorkspace
     v-else-if="app === 'to-doo'"
     ref="toDooRef"
-    @planner="emit('go', { app: 'to-doo', tool: 'planner' })"
+    @planner="plan"
+    :initial-filter="plannerFilter"
     :section="section as ToDooAppSection"
     :selection="selection"
     :hosted-navigation="hostedNavigation"
@@ -254,6 +346,7 @@ watch(
   <GraphWorkspace
     v-else-if="app === 'graph'"
     ref="graphRef"
+    :note-id="noteId"
     @relations="emit('go', { app: 'graph', tool: 'relations' })"
     :tree="tree"
     @menu-select="emit('menu-select')"

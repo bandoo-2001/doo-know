@@ -336,3 +336,32 @@
     gap: var(--todo-space-4);
   }
 }
+
+.to-doo-workspace .todo-page-heading-copy:has(.todo-view-scope) {
+  display:flex; align-items:center; gap: 0 var(--todo-space-8); flex-wrap:wrap;
+}
+.to-doo-workspace .todo-view-scope {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--todo-space-4);
+  min-height:32px;
+  min-width:0;
+  max-width:100%;
+  padding:2px 8px;
+  font-size:var(--todo-caption-size);
+  color:var(--todo-muted);
+  background:var(--todo-soft);
+  border:0;
+  border-radius:var(--todo-control-radius);
+  cursor:pointer;
+}
+.to-doo-workspace .todo-view-scope span { min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+.to-doo-workspace .todo-view-scope svg { flex:none;transform:rotate(90deg) }
+.to-doo-workspace .todo-view-scope small { color:var(--todo-accent);font:inherit;white-space:nowrap }
+.to-doo-workspace .todo-view-scope:is(:hover,:focus-visible){ color:var(--todo-accent);background:var(--todo-tint) }
+.todo-view-scope-menu.ant-dropdown-menu { max-height: min(380px,55dvh); overflow:auto; max-width:min(84vw,320px) }
+.todo-view-scope-menu.ant-dropdown-menu .ant-dropdown-menu-title-content { white-space:normal; overflow-wrap:anywhere }
+@media (pointer:coarse) {
+  .to-doo-workspace .todo-view-scope { min-height:40px }
+  .todo-view-scope-menu.ant-dropdown-menu .ant-dropdown-menu-item { min-height:44px }
+}

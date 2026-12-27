@@ -506,3 +506,48 @@
 .todo-page-timeline .todo-timeline-track .todo-deadline {
   min-height: var(--ui-control);
 }
+
+/* A short landscape screen must leave space for actual appointments below the
+   sticky day labels. Each day button also opens all-day items and deadlines. */
+@media (max-height:460px) {
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page {
+    padding-block: 4px;
+    padding-inline: var(--todo-space-8);
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page-heading {
+    min-height: 36px;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page-heading h1 {
+    font-size: var(--todo-section-size);
+    line-height: 1.35;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-content {
+    min-height: 0;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar {
+    gap: 4px; margin-bottom: 4px;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar > .todo-actions {
+    flex-basis: auto; flex-wrap: nowrap; gap: 3px; margin: 0;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar h2 {
+    font-size: var(--todo-caption-size);
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar .ant-btn {
+    min-width: 32px;
+    min-height: 34px;
+    padding-inline: 6px;
+  }
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-long-label {display:none}
+  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-habits {
+    max-height: 36px;
+    margin-top:4px;
+    padding:2px 6px;
+  }
+}
+@container (max-width: 700px) {
+  .to-doo-workspace .is-compact-week .todo-week-event-label {padding: 3px 4px 3px 8px}
+  .to-doo-workspace .is-compact-week .todo-week-event small {font-size:11px;overflow-wrap:anywhere}
+}

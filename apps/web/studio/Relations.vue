@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { diffLines } from 'diff';
 import type { Studio } from '../../../shared/studio';
 import type { AiLaunch, KnowledgeReview } from '../../../shared/ai-contracts';
@@ -7,6 +7,7 @@ import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 import type { GraphKnowledgeResponse } from '../../../shared/graph-semantic-contracts';
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import { api } from '../api';
+import { pageMemory } from './page-memory';
 import { uuid, download } from './mini';
 import {
   chartLayout,
@@ -65,6 +66,59 @@ const merge = ref<
   >(),
   mergeBusy = ref(false),
   mergeError = ref('');
+const drafts = pageMemory(props.scope, 'merge');
+type MergeDraft = { source: string; target: string; content: string };
+const restored = ref<MergeDraft>();
+const original = ref<string>();
+const changed = computed(() => !!merge.value && merge.value.content !== original.value);
+const cached = ref(false);
+function discardDraft() {
+  if ((changed.value || restored.value) && !confirm('清除本标签页暂存的合并修改？原文不受影响。'))
+    return;
+  drafts.write();
+  merge.value = undefined;
+  restored.value = undefined;
+}
+function restoreDraft() {
+  const entry = restored.value;
+  if (!entry) return;
+  view.value = '主题与审查';
+  original.value = undefined;
+  merge.value = {
+    ...entry,
+    added: 0,
+    delta: '恢复的是本标签页草稿。原文可能已经更新，请另行核对。',
+  };
+  restored.value = undefined;
+  cached.value = true;
+  void nextTick(() => mergeBox.value?.focus());
+}
+const mergeBox = ref<HTMLTextAreaElement>();
+function requestLeave() {
+  return (
+    !changed.value ||
+    confirm(
+      cached.value
+        ? '合并修改已在本标签页暂存。离开后可从关系地图继续，确认离开？'
+        : '未能暂存合并修改。请先下载草稿或复制文字，仍要放弃并离开吗？',
+    )
+  );
+}
+defineExpose({ hasUnsavedChanges: () => changed.value, requestLeave });
+watch(
+  () => merge.value?.content,
+  (content) => {
+    if (!merge.value || content === undefined) return;
+    if (!changed.value) {
+      drafts.write();
+      cached.value = false;
+      return;
+    }
+    const { source, target } = merge.value;
+    cached.value = drafts.write(JSON.stringify({ source, target, content }));
+  },
+  { flush: 'sync' },
+);
 const relations = computed(() => snapshotEdges(props.data.edges, date.value));
 const derived = computed(() =>
   date.value ? [] : derivedLinks(nodes.value, props.data.projects, props.todo, server.value),
@@ -77,18 +131,22 @@ const visible = computed(() => neighbourhood(all.value, from.value, depth.value)
 const chart = computed(() => chartLayout(from.value, nodes.value, all.value, depth.value));
 const showMap = ref(true);
 const branches = computed(() => {
-  const levels = new Map(chart.value.nodes.map(n => [n.id, n.level]));
-  return chart.value.nodes.filter(n => n.level > 0).map(n => ({
-    ...n,
-    parents: chart.value.lines.flatMap(edge => {
-      const outward = edge.to === n.id;
-      if (!outward && edge.from !== n.id) return [];
-      const other = outward ? edge.from : edge.to;
-      if ((levels.get(other) ?? Infinity) >= n.level) return [];
-      const label = other === from.value ? '起点' : title(other);
-      return [outward ? label + ' → ' + edge.relation + ' →' : '← ' + edge.relation + ' ← ' + label];
-    }),
-  }));
+  const levels = new Map(chart.value.nodes.map((n) => [n.id, n.level]));
+  return chart.value.nodes
+    .filter((n) => n.level > 0)
+    .map((n) => ({
+      ...n,
+      parents: chart.value.lines.flatMap((edge) => {
+        const outward = edge.to === n.id;
+        if (!outward && edge.from !== n.id) return [];
+        const other = outward ? edge.from : edge.to;
+        if ((levels.get(other) ?? Infinity) >= n.level) return [];
+        const label = other === from.value ? '起点' : title(other);
+        return [
+          outward ? label + ' → ' + edge.relation + ' →' : '← ' + edge.relation + ' ← ' + label,
+        ];
+      }),
+    }));
 });
 const history = computed(() =>
   timeline(props.data.edges, date.value).filter(
@@ -182,6 +240,20 @@ async function fetchGraph(anchor = '') {
   }
 }
 onMounted(() => {
+  const value = drafts.read();
+  if (value) {
+    try {
+      const saved = JSON.parse(value);
+      if (
+        typeof saved.source === 'string' &&
+        typeof saved.target === 'string' &&
+        typeof saved.content === 'string'
+      )
+        restored.value = { source: saved.source, target: saved.target, content: saved.content };
+    } catch {
+      /* Ignore invalid tab state. */
+    }
+  }
   try {
     const saved = localStorage.getItem(originKey);
     if (saved && nodes.value.has(saved)) from.value = saved;
@@ -279,8 +351,11 @@ function reverse() {
   to.value = previous;
 }
 function exportDraft() {
-  if (merge.value)
-    download(new Blob([merge.value.content], { type: 'text/markdown' }), '资料合并.md');
+  if (!merge.value) return;
+  download(new Blob([merge.value.content], { type: 'text/markdown' }), '资料合并.md');
+  original.value = merge.value.content;
+  drafts.write();
+  cached.value = false;
 }
 function remove(id: string) {
   const edge = props.data.edges.find((e) => e.id === id && !e.removedAt);
@@ -322,7 +397,9 @@ function study(ids: string[]) {
   });
 }
 async function compare(pair: Suggestion) {
-  merge.value = undefined;
+  if (mergeBusy.value) return;
+  if ((changed.value || restored.value) && !confirm('新预览会替换现有合并草稿。确定放弃旧草稿吗？'))
+    return;
   mergeError.value = '';
   mergeBusy.value = true;
   try {
@@ -344,6 +421,10 @@ async function compare(pair: Suggestion) {
       ?.filter((c) => c.added || c.removed)
       .map((c) => (c.added ? '+ ' : '− ') + c.value)
       .join('\n');
+    if (changed.value || restored.value) drafts.write();
+    restored.value = undefined;
+    original.value = markdown;
+    cached.value = false;
     merge.value = {
       source: a.relativePath,
       target: b.relativePath,
@@ -386,6 +467,16 @@ const historyLimit = ref(100),
 </script>
 <template>
   <div class="knowledge-map">
+    <div v-if="restored" class="ui-panel" role="status">
+      <p>上次合并草稿 · {{ restored.source }} 与 {{ restored.target }}</p>
+      <div class="ui-toolbar">
+        <button class="accent" @click="restoreDraft">继续合并草稿</button>
+        <button @click="discardDraft">放弃合并草稿</button>
+      </div>
+    </div>
+    <div class="line" v-else-if="changed && view !== '主题与审查'">
+      <button @click="view = '主题与审查'">返回未完成的合并预览</button>
+    </div>
     <div class="line">
       <button v-for="key in views" :key="key" :aria-pressed="view === key" @click="view = key">
         {{ key }}
@@ -453,14 +544,23 @@ const historyLimit = ref(100),
       <p>关系时间轴 · {{ history.length }} 条变更 · 当前范围 {{ visible.links.length }} 条关系</p>
       <p v-if="server?.truncated">原文关系只包含图谱本次返回的局部结果。</p>
       <div v-if="from" class="ui-toolbar map-options" role="group" aria-label="关系展示方式">
-        <button type="button" :aria-pressed="showMap" @click="showMap=true">关系图</button>
-        <button type="button" :aria-pressed="!showMap" @click="showMap=false">关系列表</button>
+        <button type="button" :aria-pressed="showMap" @click="showMap = true">关系图</button>
+        <button type="button" :aria-pressed="!showMap" @click="showMap = false">关系列表</button>
       </div>
       <section v-if="from && showMap" class="tile chart ui-panel">
         <h3>{{ location(from) }}</h3>
-        <div v-if="chart.lines.length" class="map-scroll" role="group" aria-label="邻近关系图"
-          :class="{ 'map-deep': chart.width>=690, 'map-deeper':chart.width>=920 }">
-          <svg :width="chart.width" :height="chart.height" :viewBox="'0 0 '+chart.width+' '+chart.height">
+        <div
+          v-if="chart.lines.length"
+          class="map-scroll"
+          role="group"
+          aria-label="邻近关系图"
+          :class="{ 'map-deep': chart.width >= 690, 'map-deeper': chart.width >= 920 }"
+        >
+          <svg
+            :width="chart.width"
+            :height="chart.height"
+            :viewBox="'0 0 ' + chart.width + ' ' + chart.height"
+          >
             <defs>
               <marker
                 id="studio-arrow"
@@ -513,11 +613,17 @@ const historyLimit = ref(100),
             </g>
           </svg>
           <div class="map-branches">
-            <button v-for="point in branches" :key="point.id" type="button" :aria-label="'探索 ' + point.title"
-              :title="point.path || point.title" @click="focus(point.id)">
-              <small>第 {{point.level}} 层 · {{point.kind}}</small>
-              <small v-for="(parent,i) in point.parents" :key="i">{{parent}}</small>
-              <strong>{{point.title}}</strong>
+            <button
+              v-for="point in branches"
+              :key="point.id"
+              type="button"
+              :aria-label="'探索 ' + point.title"
+              :title="point.path || point.title"
+              @click="focus(point.id)"
+            >
+              <small>第 {{ point.level }} 层 · {{ point.kind }}</small>
+              <small v-for="(parent, i) in point.parents" :key="i">{{ parent }}</small>
+              <strong>{{ point.title }}</strong>
             </button>
           </div>
         </div>
@@ -724,12 +830,27 @@ const historyLimit = ref(100),
             <summary>原文差异</summary>
             <pre>{{ merge.delta }}</pre>
           </details>
-          <p>
+          <p v-if="original !== undefined">
             保留第一篇属性，追加第二篇中
             {{ merge.added }} 个不同段落。请在编辑器核对相对链接，原文均保留。
           </p>
-          <textarea class="merge" rows="9" v-model="merge.content" aria-label="合并预览" />
-          <button @click="exportDraft">下载合并草稿</button>
+          <textarea
+            ref="mergeBox"
+            :disabled="mergeBusy"
+            class="merge"
+            rows="9"
+            v-model="merge.content"
+            aria-label="合并预览"
+          />
+          <p role="status" v-if="changed">
+            {{ cached ? '已在本标签页暂存，尚未写入原文。' : '浏览器未能暂存，请下载草稿。' }}
+          </p>
+          <div class="ui-toolbar">
+            <button :disabled="mergeBusy" @click="exportDraft">下载合并草稿</button>
+            <button :disabled="mergeBusy" @click="discardDraft">
+              {{ changed ? '放弃合并草稿' : '关闭预览' }}
+            </button>
+          </div>
         </div>
       </section>
       <section class="tile">
@@ -780,32 +901,77 @@ const historyLimit = ref(100),
 .knowledge-map select {
   max-width: min(100%, 390px);
 }
-.chart {container: map-branch / inline-size; overflow-wrap:anywhere}
-.map-options {margin-block:var(--ui-gap)}
-.map-scroll {min-width:0}
+.chart {
+  container: map-branch / inline-size;
+  overflow-wrap: anywhere;
+}
+.map-options {
+  margin-block: var(--ui-gap);
+}
+.map-scroll {
+  min-width: 0;
+}
 .chart svg {
   display: block;
-  max-width:100%;
-  height:auto;
+  max-width: 100%;
+  height: auto;
 }
-.map-branches {display:none; gap:var(--ui-gap);padding-left:14px;border-left:1px solid var(--border)}
-.map-branches button {position:relative;min-width:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.map-branches {
+  display: none;
+  gap: var(--ui-gap);
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+.map-branches button {
+  position: relative;
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .map-branches button::before {
-  content:""; position:absolute;top:50%;left:-15px;width:14px;height:1px;background:var(--blue)
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -15px;
+  width: 14px;
+  height: 1px;
+  background: var(--blue);
 }
-.map-branches button small {color:var(--muted);font-size:var(--ui-caption);margin-right:8px}
-.map-branches strong {display:block;font-size:var(--ui-body);font-weight:500;color:var(--blue)}
+.map-branches button small {
+  color: var(--muted);
+  font-size: var(--ui-caption);
+  margin-right: 8px;
+}
+.map-branches strong {
+  display: block;
+  font-size: var(--ui-body);
+  font-weight: 500;
+  color: var(--blue);
+}
 @container map-branch (max-width:459px) {
-  .chart svg {display:none}
-  .map-branches {display:grid}
+  .chart svg {
+    display: none;
+  }
+  .map-branches {
+    display: grid;
+  }
 }
 @container map-branch (max-width:689px) {
-  .map-deep svg {display:none}
-  .map-deep .map-branches {display:grid}
+  .map-deep svg {
+    display: none;
+  }
+  .map-deep .map-branches {
+    display: grid;
+  }
 }
 @container map-branch (max-width:919px) {
-  .map-deeper svg {display:none}
-  .map-deeper .map-branches {display:grid}
+  .map-deeper svg {
+    display: none;
+  }
+  .map-deeper .map-branches {
+    display: grid;
+  }
 }
 .chart rect {
   fill: var(--surface);

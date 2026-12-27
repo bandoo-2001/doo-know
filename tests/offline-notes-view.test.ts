@@ -215,3 +215,38 @@ it('keeps the pending copy on a version conflict, and skips upload if the accoun
   const saved = await offline.unlockOffline(password, offline.offlineStored());
   expect(saved.notes[0]).toMatchObject({ content: '本地新增', changed: true });
 });
+
+it('syncs only selected eligible notes and keeps conflicting and failed copies encrypted', async () => {
+  const state = await mount();
+  edit(state, '第一篇本机内容');
+  const first = state.notes.value[0];
+  for (const id of ['note-2', 'note-3', 'note-4']) {
+    state.notes.value.push({ ...first, id, content: '本机 ' + id, requestId: crypto.randomUUID() });
+  }
+  api.mockImplementation(async (url: string, method: string) => {
+    if (url === '/api/studio') return { scope: 'test-scope' };
+    if (method === 'PUT' && url.endsWith('note-2'))
+      throw new ApiError(409, { code: 'VERSION_CONFLICT' });
+    if (method === 'PUT' && url.endsWith('note-3')) throw new TypeError('disconnect');
+    if (method === 'PUT') return { content: first.content, modifiedAt: 'b' };
+    if (url.endsWith('note-2')) return { id: 'note-2', modifiedAt: 'b', content: '服务器文本' };
+    return { modifiedAt: 'b' };
+  });
+  state.selectedIds.value = ['note-1', 'note-2', 'note-3'];
+  await state.run(state.syncBatch);
+  expect(api.mock.calls.filter(([, m]) => m === 'PUT')).toHaveLength(3);
+  const saved = await offline.unlockOffline(password, offline.offlineStored());
+  expect(saved.notes.map(state.statusOf)).toEqual(['离线可用', '版本不一致', '同步失败', '待同步']);
+  expect(saved.notes[1].content).toBe('本机 note-2');
+  expect(offline.offlineStored()).not.toContain('本机');
+  await state.run(() => state.compare(state.notes.value[1]));
+  expect(state.remote.value.content).toBe('服务器文本');
+  await state.run(() => state.reconcile(state.notes.value[1], false));
+  expect(state.notes.value[1]).toMatchObject({
+    content: '本机 note-2',
+    modifiedAt: 'b',
+    changed: true,
+  });
+  expect(state.statusOf(state.notes.value[1])).toBe('待同步');
+  expect(api.mock.calls.filter(([, m]) => m === 'PUT')).toHaveLength(3);
+});

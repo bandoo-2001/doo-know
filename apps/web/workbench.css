@@ -906,3 +906,19 @@ html[data-theme='dark'] {
 @media (max-width:359px) {
  .create-menu section button {font-size:13px; padding-inline:3px; gap:4px}
 }
+
+.workspace.reference-visible {
+  --reference-width: clamp(332px, 36vw, 620px);
+}
+@media (min-width:900px) {
+  .workspace.workspace-notes-layout.reference-visible > .main-content {
+    margin-inline-end: var(--reference-width);
+  }
+}
+@media (max-width:899px) {
+  .workspace.reference-visible .workspace-tabbar {display:none}
+}
+.image-pick {display:grid;gap:8px;overflow:auto;max-height:62dvh}
+.image-pick button {display:flex;align-items:center;text-align:left;gap:12px;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:inherit;overflow-wrap:anywhere;cursor:pointer}
+.image-pick button:hover {border-color:var(--blue)}
+.image-pick img {width:56px;height:48px;object-fit:contain;flex:none}

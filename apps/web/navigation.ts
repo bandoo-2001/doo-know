@@ -114,6 +114,8 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
           savedView: entity('savedView'),
           form: entity('form'),
           run: entity('run'),
+          event: entity('event'),
+          post: entity('post'),
           site: entity('site'),
         })
       : {}),

@@ -26,6 +26,10 @@ export const siteSchema = z
       .array(
         z.strictObject({
           id: z.uuid(),
+          sourceNoteId: z
+            .string()
+            .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+            .optional(),
           title: heading,
           summary: z.string().max(300),
           markdown: z.string().max(maxPageCharacters),

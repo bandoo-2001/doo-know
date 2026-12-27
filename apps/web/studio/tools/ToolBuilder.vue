@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch, reactive } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch, reactive, nextTick } from 'vue';
 import { api, ApiError } from '../../api';
 import { modelOptions, type AiState } from '../../../../shared/ai-contracts';
 import {
@@ -7,12 +7,23 @@ import {
   writableFieldKinds,
   planIssue,
   type ToolPlan,
+  type ToolDelta,
+  extendTool,
 } from '../../../../shared/personal-tools';
 import ToolBoard from './ToolBoard.vue';
 import ToolOptions from './ToolOptions.vue';
 import Icon from '../../components/Icon.vue';
 import { presets, sampleTool } from './presets';
-const props = defineProps<{ scope: string; version: number; disabled: boolean }>();
+import type { MiniTable } from '../../../../shared/studio';
+import type { LightConfig } from '../../../../shared/light-apps';
+import { useToolSource, changeList, type ToolSource } from './useToolSource';
+const props = defineProps<{
+  scope: string;
+  version: number;
+  disabled: boolean;
+  tables: { label: string; table: MiniTable }[];
+  tools: (LightConfig & { changed: boolean })[];
+}>();
 const emit = defineEmits<{
   open: [id: string];
   settings: [];
@@ -31,6 +42,75 @@ const modelError = ref(''),
   conflict = ref(false),
   plan = ref<ToolPlan>(),
   installId = ref('');
+const {
+  sourceId,
+  table,
+  adjusting,
+  choices,
+  picked,
+  selectedIds,
+  sourceIssue,
+  configure,
+  selectSource,
+} = useToolSource(props);
+const source = ref<ToolSource>();
+const updates = computed(() =>
+  source.value && plan.value ? changeList(source.value, plan.value) : [],
+);
+const builderRoot = ref<HTMLElement>();
+const sourceBrief = ref<HTMLTextAreaElement>();
+const designTab = ref<'字段' | '外观' | '统计'>('外观');
+const openedField = ref(0);
+const tabs = ['外观', '字段', '统计'] as const;
+const preserved = ref(false),
+  restored = ref(false);
+const resumeKey = 'dooknow.tool-request:' + props.scope;
+function modelSettings() {
+  if (!plan.value && request.value.trim()) {
+    try {
+      sessionStorage.setItem(
+        resumeKey,
+        JSON.stringify({
+          text: request.value,
+          source: sourceId.value,
+          fields: selectedIds.value,
+          at: Date.now(),
+        }),
+      );
+      preserved.value = true;
+    } catch {
+      error.value = '浏览器未允许保存输入。请先复制需求，再从设置中配置模型。';
+      return;
+    }
+  }
+  emit('settings');
+}
+watch(
+  request,
+  () => {
+    if (preserved.value) {
+      preserved.value = false;
+      try {
+        sessionStorage.removeItem(resumeKey);
+      } catch {}
+    }
+  },
+  { flush: 'sync' },
+);
+function recover() {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(resumeKey) || 'null');
+    sessionStorage.removeItem(resumeKey);
+    if (!draft || Date.now() - draft.at > 4 * 3600000 || typeof draft.text !== 'string') return;
+    request.value = draft.text.slice(0, 2800);
+    if (typeof draft.source === 'string') selectSource(draft.source);
+    if (Array.isArray(draft.fields))
+      selectedIds.value = draft.fields.filter((f: unknown) => typeof f === 'string');
+    restored.value = true;
+  } catch {
+    /* Optional per-tab draft. */
+  }
+}
 const optionsOpen = ref(false),
   editingRequest = ref(false);
 let controller: AbortController | undefined;
@@ -63,15 +143,22 @@ async function connections() {
     loading.value = false;
   }
 }
-onMounted(connections);
+onMounted(() => {
+  recover();
+  void connections();
+});
 onBeforeUnmount(() => controller?.abort());
-function replace(next?: ToolPlan) {
+function replace(next?: ToolPlan, from?: ToolSource) {
+  source.value = from;
+  designTab.value = '外观';
+  openedField.value = from?.binding.fields.length ?? 0;
+  restored.value = false;
   plan.value = next;
   optionsOpen.value = false;
   editingRequest.value = false;
   error.value = '';
   conflict.value = false;
-  installId.value = next ? crypto.randomUUID() : '';
+  installId.value = next ? from?.id || crypto.randomUUID() : '';
   emit('design', !!next);
 }
 function cancel() {
@@ -80,6 +167,7 @@ function cancel() {
 }
 function startPreset(item: (typeof presets)[number]) {
   if (request.value.trim() && !confirm('用这个模板替换当前需求？')) return;
+  selectSource('');
   request.value = item.prompt;
   replace(item.make());
 }
@@ -89,6 +177,7 @@ async function generate() {
     generating.value ||
     creating.value ||
     !selected.value ||
+    !!sourceIssue.value ||
     !request.value.trim()
   )
     return;
@@ -97,17 +186,23 @@ async function generate() {
   generating.value = true;
   error.value = '';
   try {
-    const result = await api<ToolPlan>(
+    const from = configure();
+    const result = await api<ToolPlan | ToolDelta>(
       '/api/ai/light-app',
       'POST',
       {
         request: request.value.trim(),
         model: model.value,
         local: selected.value.local,
+        ...(from ? { context: from.context } : {}),
       },
       { signal, timeoutMs: 135000 },
     );
-    if (!signal.aborted) replace(result);
+    if (!signal.aborted)
+      replace(
+        from ? extendTool(from.base, result, !!from.binding.app) : (result as ToolPlan),
+        from,
+      );
   } catch (e) {
     error.value = signal.aborted ? '生成已取消，需求已保留。' : (e as Error).message;
   } finally {
@@ -116,6 +211,25 @@ async function generate() {
 }
 async function install() {
   if (!plan.value || issue.value || props.disabled || creating.value || generating.value) return;
+  if (source.value) {
+    const base = source.value;
+    if (base.binding.app && !updates.value.length) {
+      error.value = '没有检测到变化，请调整设计后再保存。';
+      return;
+    }
+    if (
+      !confirm(
+        '目标 · ' +
+          base.label +
+          '（' +
+          base.total +
+          ' 条已有记录）\n' +
+          updates.value.join('\n') +
+          '\n不改写历史记录、已有流程、公开表单和 Webhook 授权。确认应用？',
+      )
+    )
+      return;
+  }
   creating.value = true;
   error.value = '';
   conflict.value = false;
@@ -125,8 +239,10 @@ async function install() {
       studioVersion: props.version,
       id: installId.value,
       plan: plan.value,
+      source: source.value?.binding,
     });
     request.value = '';
+    selectSource('');
     replace();
     creating.value = false;
     emit('open', result.id);
@@ -155,24 +271,40 @@ function addField() {
   let name = '新字段',
     i = 1;
   while (list.some((f) => f.name === name)) name = '新字段' + i++;
+  openedField.value = list.length;
   list.push({ name, kind: '文本', options: '', initial: '', required: false });
 }
 watch(
   () => props.version,
   () => (conflict.value = false),
 );
+async function adjust(id: string) {
+  if (request.value.trim() && !confirm('切换到指定工具并清空当前需求？')) return;
+  request.value = '';
+  selectSource('app:' + id);
+  await nextTick();
+  builderRoot.value?.scrollIntoView({ block: 'start' });
+  sourceBrief.value?.focus({ preventScroll: true });
+}
 defineExpose({
+  adjust,
   discard: () => {
     request.value = '';
+    selectSource('');
     replace();
   },
   hasUnsavedChanges: () =>
-    !!(generating.value || creating.value || plan.value || request.value.trim()),
+    !!(
+      generating.value ||
+      creating.value ||
+      plan.value ||
+      (!preserved.value && request.value.trim())
+    ),
   pending: () => generating.value || creating.value,
 });
 </script>
 <template>
-  <div class="tool-builder">
+  <div class="tool-builder" ref="builderRoot">
     <div class="brief-summary" v-if="plan">
       <Icon name="sparkles" :size="17" /><span :title="request">{{ request }}</span>
       <button
@@ -187,17 +319,81 @@ defineExpose({
       <header>
         <span><Icon name="sparkles" :size="21" /></span>
         <div>
-          <h2>一句话创建工具</h2>
+          <h2>
+            {{ adjusting ? '继续调整工具' : sourceId ? '基于数据表生成工具' : '一句话创建工具' }}
+          </h2>
           <p>描述想记录的内容和想看的统计，生成后可先试用。</p>
         </div>
       </header>
+      <p v-if="restored" role="status">已恢复这次需求。请核对模型后再点生成。</p>
+      <div class="source-select">
+        <label
+          >设计目标
+          <select
+            aria-label="设计目标"
+            :disabled="generating || creating || !!plan"
+            :value="sourceId"
+            @change="selectSource(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">创建新工具和数据表</option>
+            <optgroup v-if="tables.length" label="基于已有表生成">
+              <option v-for="entry in tables" :key="entry.table.id" :value="entry.table.id">
+                {{ entry.label }}
+              </option>
+            </optgroup>
+            <optgroup v-if="tools.length" label="调整已有工具">
+              <option
+                v-for="item in tools"
+                :key="item.id"
+                :value="'app:' + item.id"
+                :disabled="item.changed"
+              >
+                {{ item.spec.title }}{{ item.changed ? ' · 请先核对授权' : '' }}
+              </option>
+            </optgroup>
+          </select></label
+        >
+        <fieldset
+          v-if="sourceId"
+          class="column-review"
+          :disabled="generating || creating || !!plan"
+        >
+          <legend>可发送的字段定义 · {{ picked.length }} / {{ choices.length }}</legend>
+          <p>
+            只向模型提供以下勾选的字段名称和类型，不发送默认值、枚举选项或记录。{{
+              adjusting ? '未勾选字段继续保留。' : '新工具仅使用勾选字段和新加的列。'
+            }}
+          </p>
+          <div class="column-checks">
+            <label v-for="f in choices" :key="f.id"
+              ><input type="checkbox" v-model="selectedIds" :value="f.id" />{{ f.name }} ·
+              {{ f.kind }}</label
+            >
+          </div>
+          <button
+            type="button"
+            @click="selectedIds = picked.length === choices.length ? [] : choices.map((f) => f.id)"
+          >
+            {{ picked.length === choices.length ? '全部取消' : '勾选全部' }}
+          </button>
+          <p v-if="!choices.length && table">
+            仅支持普通文本、数字、日期、网址、评分、枚举或进度字段。
+          </p>
+          <p v-if="sourceIssue">{{ sourceIssue }}</p>
+        </fieldset>
+      </div>
       <div class="tool-composer">
         <textarea
+          ref="sourceBrief"
           v-model="request"
           aria-label="工具需求"
           maxlength="2800"
           rows="2"
-          placeholder="例如，做一个车辆养护工具，记录日期、里程和费用，按月看趋势、按项目看支出占比。"
+          :placeholder="
+            sourceId
+              ? '例如，增加按月汇总费用的折线图和一列备注。'
+              : '例如，做一个车辆养护工具，记录日期、里程和费用，按月看趋势、按项目看支出占比。'
+          "
           :disabled="generating || creating"
           @keydown.ctrl.enter.prevent="generate"
           @keydown.meta.enter.prevent="generate"
@@ -214,7 +410,7 @@ defineExpose({
             </option>
           </select>
           <span v-else-if="loading">正在读取模型…</span>
-          <button v-else type="button" class="link-btn" @click="emit('settings')">
+          <button v-else type="button" class="link-btn" @click="modelSettings">
             <Icon name="settings" :size="16" />配置 AI 模型
           </button>
           <button type="button" v-if="generating" @click="controller?.abort()">取消生成</button>
@@ -222,7 +418,7 @@ defineExpose({
             v-else
             type="button"
             class="accent"
-            :disabled="disabled || creating || !request.trim() || !selected"
+            :disabled="disabled || creating || !request.trim() || !selected || !!sourceIssue"
             @click="generate"
           >
             <Icon name="sparkles" :size="16" />{{ plan ? '重新生成' : 'AI 生成工具' }}
@@ -234,9 +430,9 @@ defineExpose({
         {{ modelError }} <button type="button" @click="connections">重试</button>
       </p>
       <p v-else-if="selected">
-        仅向{{
-          selected.local ? '本机' : '远程'
-        }}模型发送这段需求和设计规范，笔记与表格记录不参与生成。
+        仅向{{ selected.local ? '本机' : '远程' }}模型发送需求、设计规范{{
+          sourceId ? '及勾选的字段名和类型' : ''
+        }}。笔记与表格记录不参与生成。
       </p>
       <p v-else-if="!loading">还没有可用模型。可以先用下方模板，或在 AI 设置中启用模型。</p>
     </section>
@@ -245,7 +441,7 @@ defineExpose({
       <button type="button" v-if="conflict" @click="emit('refresh')">刷新工作台，保留方案</button>
     </p>
     <template v-if="!plan">
-      <div class="quick-presets">
+      <div class="quick-presets" v-if="!sourceId">
         <button
           type="button"
           v-for="item in presets"
@@ -262,7 +458,11 @@ defineExpose({
       <div class="trial-header">
         <div>
           <h3>试用工具</h3>
-          <p>以下是示例数据，试用操作不会写入知识库。创建后从空表开始。</p>
+          <p>
+            以下为示例数据，试用操作不会写入知识库。{{
+              source ? '确认后沿用现有数据。' : '创建后从空表开始。'
+            }}
+          </p>
         </div>
         <div class="trial-actions">
           <button type="button" :disabled="creating || generating" @click="cancel">放弃方案</button>
@@ -270,69 +470,139 @@ defineExpose({
             {{ optionsOpen ? '收起调整' : '调整设计' }}
           </button>
           <button
+            v-if="!optionsOpen"
             type="button"
             class="accent"
             :disabled="disabled || creating || generating || !!issue || conflict"
             @click="install"
           >
-            {{ creating ? '正在创建…' : '创建并打开' }}
+            {{ creating ? '正在保存…' : source?.binding.app ? '确认更新工具' : '创建并打开' }}
           </button>
         </div>
       </div>
+      <section v-if="source" class="change-summary">
+        <strong>{{ source.label }} · 保留 {{ source.total }} 条原记录</strong>
+        <p v-for="change in updates" :key="change">{{ change }}</p>
+        <p>保持已有字段、公开授权和流程。新增字段仅在个人工具中使用。</p>
+      </section>
       <p role="alert" v-if="issue">{{ issue }}</p>
-      <fieldset class="tool-customize" v-if="optionsOpen" :disabled="generating || creating">
-        <label>工具名称<input v-model="plan.title" aria-label="工具名称" maxlength="100" /></label>
-        <h3>数据字段</h3>
-        <p>调整方案会重置示例记录。确认创建前，可在下方检查统计字段。</p>
-        <section class="tool-field" v-for="(field, i) in plan.fields" :key="i">
-          <label
-            >字段名<input
-              maxlength="120"
-              :value="field.name"
-              @change="rename(i, ($event.target as HTMLInputElement).value)"
-          /></label>
-          <label
-            >类型<select
-              v-model="field.kind"
-              @change="
-                field.options = '';
-                field.initial = '';
-              "
+      <div class="design-layout" :class="{ adjusting: optionsOpen }">
+        <fieldset class="tool-customize" v-if="optionsOpen" :disabled="generating || creating">
+          <div class="design-switch">
+            <nav aria-label="调整工具设计">
+              <button
+                type="button"
+                v-for="key in tabs"
+                :key="key"
+                :aria-pressed="designTab === key"
+                @click="designTab = key"
+              >
+                {{ key }}
+              </button>
+              <button type="button" @click="optionsOpen = false">预览</button>
+            </nav>
+            <button
+              type="button"
+              class="done-design"
+              @click="optionsOpen = false"
+              :disabled="!!issue"
             >
-              <option v-for="kind in writableFieldKinds" :key="kind">{{ kind }}</option>
-            </select></label
-          >
-          <label v-if="field.kind === '枚举'"
-            >选项<input v-model="field.options" placeholder="用逗号分隔" maxlength="512"
+              完成调整
+            </button>
+            <button
+              type="button"
+              class="accent"
+              :disabled="disabled || creating || generating || !!issue || conflict"
+              @click="install"
+            >
+              {{ creating ? '正在保存…' : source?.binding.app ? '确认更新工具' : '创建并打开' }}
+            </button>
+          </div>
+          <label v-if="designTab === '外观'"
+            >工具名称<input
+              :disabled="!!source?.binding.app"
+              v-model="plan.title"
+              aria-label="工具名称"
+              maxlength="100"
           /></label>
-          <label>默认值<input v-model="field.initial" maxlength="512" /></label>
-          <label class="required-choice"
-            ><input type="checkbox" v-model="field.required" />必填</label
-          >
-          <button
-            type="button"
-            :disabled="plan.fields.length < 2"
-            :aria-label="'删除字段' + field.name"
-            @click="plan.fields.splice(i, 1)"
-          >
-            移除
-          </button>
-        </section>
-        <button type="button" :disabled="plan.fields.length >= 24" @click="addField">
-          添加字段
-        </button>
-        <h3>外观和统计</h3>
-        <ToolOptions :profile="plan" :fields="plan.fields" />
-        <p v-if="issue" role="alert">{{ issue }}</p>
-        <button type="button" @click="optionsOpen = false" :disabled="!!issue">完成调整</button>
-      </fieldset>
-      <ToolBoard
-        v-if="preview"
-        :key="installId + JSON.stringify(plan.fields)"
-        :data="preview"
-        preview
-      />
-      <p class="install-info">
+          <template v-if="designTab === '字段'">
+            <h3>数据字段</h3>
+            <p>调整方案会重置示例记录。确认创建前，可在下方检查统计字段。</p>
+            <section class="field-accordion" v-for="(field, i) in plan.fields" :key="i">
+              <button
+                type="button"
+                class="field-header"
+                :disabled="i < (source?.binding.fields.length ?? 0)"
+                :aria-expanded="openedField === i"
+                @click="openedField = openedField === i ? -1 : i"
+              >
+                <span>{{ i + 1 }} · {{ field.name }}</span>
+                <small
+                  >{{ field.kind }} {{ field.required ? ' · 必填' : ''
+                  }}{{
+                    i < (source?.binding.fields.length ?? 0)
+                      ? ' · 已有字段'
+                      : openedField === i
+                        ? ' · 收起'
+                        : ' · 编辑'
+                  }}</small
+                >
+              </button>
+              <div
+                v-if="openedField === i && i >= (source?.binding.fields.length ?? 0)"
+                class="tool-field"
+              >
+                <label
+                  >字段名<input
+                    maxlength="120"
+                    :value="field.name"
+                    @change="rename(i, ($event.target as HTMLInputElement).value)"
+                /></label>
+                <label
+                  >类型<select
+                    v-model="field.kind"
+                    @change="
+                      field.options = '';
+                      field.initial = '';
+                    "
+                  >
+                    <option v-for="kind in writableFieldKinds" :key="kind">{{ kind }}</option>
+                  </select></label
+                >
+                <label v-if="field.kind === '枚举'"
+                  >选项<input v-model="field.options" placeholder="用逗号分隔" maxlength="512"
+                /></label>
+                <label v-if="!source"
+                  >默认值<input v-model="field.initial" maxlength="512"
+                /></label>
+                <label v-if="!source" class="required-choice"
+                  ><input type="checkbox" v-model="field.required" />必填</label
+                >
+                <button
+                  type="button"
+                  :disabled="plan.fields.length < 2"
+                  :aria-label="'删除字段' + field.name"
+                  @click="plan.fields.splice(i, 1)"
+                >
+                  移除
+                </button>
+              </div>
+            </section>
+            <button type="button" :disabled="plan.fields.length >= 24" @click="addField">
+              添加字段
+            </button>
+          </template>
+          <ToolOptions v-else :profile="plan" :fields="plan.fields" :panel="designTab" />
+          <p v-if="issue" role="alert">{{ issue }}</p>
+        </fieldset>
+        <ToolBoard
+          v-if="preview"
+          :key="installId + JSON.stringify(plan.fields)"
+          :data="preview"
+          preview
+        />
+      </div>
+      <p class="install-info" v-if="!source">
         <Icon name="lock" :size="15" />工具和新建的 Mini
         数据表仅自己可用，公开表单与外部连接默认关闭。
       </p>
@@ -340,6 +610,136 @@ defineExpose({
   </div>
 </template>
 <style scoped>
+.source-select {
+  margin: 14px 0;
+}
+.source-select > label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 14px;
+}
+.source-select select {
+  color: var(--text);
+  max-width: min(100%, 460px);
+  flex: 1;
+  min-width: 135px;
+  background: var(--panel);
+}
+.column-review,
+.change-summary {
+  min-width: 0;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  margin: 12px 0 0;
+  padding: 12px;
+}
+.change-summary {
+  margin-bottom: 16px;
+}
+.column-checks {
+  display: flex;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  margin-block: 10px;
+}
+.column-checks label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  min-height: 36px;
+}
+.design-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.design-switch {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  padding-block: 6px;
+  background: var(--surface);
+  z-index: 1;
+}
+.design-switch nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  flex: 1;
+  min-width: min(208px, 100%);
+}
+.tool-builder .design-switch nav {
+  flex-basis: 100%;
+}
+.tool-builder .design-switch button {
+  font-size: 14px;
+  padding-inline: 4px;
+  min-height: 40px;
+}
+.tool-builder .done-design {
+  color: var(--blue);
+  border-color: var(--blue);
+  padding-inline: 8px;
+}
+.tool-builder .field-accordion .field-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  width: 100%;
+  text-align: start;
+  background: var(--panel);
+  color: var(--text);
+  margin-bottom: 7px;
+}
+.field-header[aria-expanded='true'] small {
+  color: var(--blue);
+}
+@container builder (min-width:940px) {
+  .design-layout.adjusting {
+    grid-template-columns: minmax(350px, 0.9fr) minmax(0, 1.3fr);
+    align-items: start;
+  }
+  .design-layout.adjusting .tool-customize {
+    position: sticky;
+    top: 0;
+    max-height: calc(100dvh - 125px);
+    overflow: auto;
+    margin-top: 0;
+  }
+  .design-layout.adjusting :deep(.tool-board) {
+    position: sticky;
+    top: 0;
+    max-height: calc(100dvh - 125px);
+    overflow: auto;
+  }
+}
+@container builder (max-width:450px) {
+  .source-select > label select {
+    flex-basis: 100%;
+    font-size: 16px;
+  }
+  .tool-customize .design-switch {
+    position: sticky;
+    top: 0;
+  }
+  .tool-builder .design-switch .done-design,
+  .tool-builder .design-switch .accent {
+    flex: auto;
+  }
+  .design-layout.adjusting :deep(.tool-board) {
+    display: none;
+  }
+}
 .brief-summary {
   display: flex;
   gap: 8px;

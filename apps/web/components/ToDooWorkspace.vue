@@ -89,6 +89,7 @@ const props = withDefaults(
   defineProps<{
     section: ToDooAppSection;
     selection?: ToDooSelection;
+    initialFilter?: ToDooFilter;
     tree: TreeEntry[];
     hostedNavigation?: boolean;
   }>(),
@@ -100,7 +101,7 @@ const emit = defineEmits<{
   back: [];
   'note-created': [id: string];
   'open-mcp-settings': [];
-  planner: [];
+  planner: [selection: ToDooSelection, filter: ToDooFilter];
 }>();
 const pageAttempts = reactive({ calendar: 0, rhythm: 0, review: 0, settings: 0 });
 function asyncPage<T extends Component>(
@@ -796,6 +797,20 @@ watch([calendarToday, () => state.busy, () => state.loading], ([date, busy, load
 const showTaskScope = computed(() =>
   ['tasks', 'board', 'matrix', 'timeline'].includes(props.section),
 );
+const viewTitle = computed(() => ({board:'看板',matrix:'四象限',timeline:'时间线'} as Partial<Record<ToDooAppSection,string>>)[props.section]);
+function chooseViewScope(view:ToDooQuickFilter,list?:string) {
+  if (!allowDetailTransition()) return;
+  if (props.selection.list===list && quickView.value===view) return;
+  navigate(props.section,{date:props.selection.date,calendarView:props.selection.calendarView,list,taskFilter:view});
+}
+function openPlanner(){
+  const selection={...props.selection};
+  if(props.section==='calendar'||props.section==='timeline'){
+    selection.date=calendarDate.value;
+    selection.calendarView=props.selection.calendarView||'month';
+  }
+  emit('planner',selection, JSON.parse(JSON.stringify(state.filter)));
+}
 const scopeTitle = computed(() =>
   props.selection.list
     ? title.value
@@ -1346,13 +1361,17 @@ watch(
     const initialRange = currentDateRange();
     if (props.section !== 'focus') focusContextPending.value = false;
     preloadSection(props.section);
-    if (!previous.length || previous[4] !== props.selection.taskFilter)
+    // Restore the in-memory snapshot only on return from planning. It must not
+    // be serialized as a route or override later changes made by the user.
+    const restoring = !previous.length && !!props.initialFilter;
+    if (restoring) state.filter = JSON.parse(JSON.stringify(props.initialFilter));
+    else if (!previous.length || previous[4] !== props.selection.taskFilter)
       state.filter = toDooQuickFilter(
         state.filter,
         quickView.value,
         toDooLocalDate(new Date(), state.snapshot?.settings.timeZone),
       );
-    if (!previous.length || previous[2] !== props.selection.list)
+    if (!restoring && (!previous.length || previous[2] !== props.selection.list))
       state.filter.listIds = props.selection.list ? [props.selection.list] : [];
     await model.load({
       view: props.section,
@@ -1458,14 +1477,14 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         <time :datetime="calendarToday">{{ todayLabel }}</time>
       </button>
       <span class="todo-spacer"></span>
-      <AButton v-if="['calendar','timeline','stats'].includes(section)" type="text" size="small" @click="emit('planner')">排期与统计</AButton>
+      <AButton v-if="['calendar','timeline','stats'].includes(section)" type="text" size="small" @click="openPlanner">排期与统计</AButton>
       <AButton type="text" class="todo-return" aria-label="返回 DooKnow" @click="back">
         <ToDooIcon name="back" :size="17" /><span>返回笔记</span>
       </AButton>
       <APopover trigger="click" placement="bottomRight">
         <template #content
           ><div class="todo-ant-density todo-workspace-menu">
-            <AButton v-if="!['calendar','timeline','stats'].includes(section)" type="text" @click="emit('planner')">排期与统计</AButton>
+            <AButton v-if="!['calendar','timeline','stats'].includes(section)" type="text" @click="openPlanner">排期与统计</AButton>
             <AButton type="text" :disabled="state.loading || state.busy" @click="model.load()"
               >刷新内容</AButton
             >
@@ -1592,7 +1611,22 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         'todo-page-focus': section === 'focus',
         'todo-page-habits': section === 'habits',
       }">
-        <ToDooPageHeader :title="showTaskScope ? scopeTitle : title">
+        <ToDooPageHeader :title="viewTitle || (showTaskScope ? scopeTitle : title)">
+          <template v-if="viewTitle" #scope>
+            <ADropdown :trigger="['click']" placement="bottomLeft" @open-change="open => { if(open) void loadLists() }">
+              <button class="todo-view-scope" type="button" :aria-label="'任务范围 · '+scopeTitle" :title="scopeTitle">
+                <span>{{scopeTitle}}</span>
+                <small v-if="scopeFilters.length">{{scopeFilters.length}} 项筛选</small>
+                <ToDooIcon name="chevron" :size="13"/>
+              </button>
+              <template #overlay>
+                <AMenu class="todo-view-scope-menu" :selected-keys="[selection.list?'list:'+selection.list:quickView]">
+                  <AMenuItem v-for="quick in toDooQuickViews" :key="quick.id" @click="chooseViewScope(quick.id)">{{quick.name}}</AMenuItem>
+                  <AMenuItem v-for="item in lists.filter(l=>l.id!=='inbox')" :key="'list:'+item.id" @click="chooseViewScope('all',item.id)">{{item.name}}</AMenuItem>
+                </AMenu>
+              </template>
+            </ADropdown>
+          </template>
           <template v-if="section === 'tasks'" #title>
             <span class="todo-task-heading">
               <span class="todo-task-scope-icon" :style="{ '--scope-color': selectedList?.color || undefined }">

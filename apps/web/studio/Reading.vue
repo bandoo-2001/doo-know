@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { pageMemory } from './page-memory';
 import type { Studio } from '../../../shared/studio';
 import type { TreeEntry } from '../../../shared/contracts';
 import { uuid, download } from './mini';
 
 type Entry = Studio['reading'][number];
 type Quote = Entry['quotes'][number];
-const props = defineProps<{ data: Studio; entries: TreeEntry[]; saving?: boolean }>();
+const props = defineProps<{
+  data: Studio;
+  scope?: string;
+  entries: TreeEntry[];
+  saving?: boolean;
+}>();
 const emit = defineEmits<{
   save: [];
   open: [id: string, line?: number];
@@ -24,6 +30,88 @@ const source = ref(''),
   original = ref(''),
   error = ref(''),
   unread = ref(false);
+const shelf = ref<HTMLElement>();
+const adding = ref(!props.data.reading.length);
+const memory = pageMemory(props.scope, 'reading-position');
+const last = ref('');
+const expanded = ref<string[]>([]);
+let viewport: HTMLElement | null = null,
+  offset = 0;
+const continuable = computed(() =>
+  props.data.reading.filter(
+    (item) => item.progress < 100 && (webLink(item.source) || catalogue.value.has(item.source)),
+  ),
+);
+const resume = computed(
+  () =>
+    continuable.value.find((item) => item.id === last.value) ||
+    continuable.value.find((item) => item.progress > 0) ||
+    continuable.value[0],
+);
+function remember() {
+  memory.write(
+    JSON.stringify({
+      q: query.value,
+      unread: unread.value,
+      last: last.value,
+      expanded: expanded.value,
+      offset,
+    }),
+  );
+}
+function scrollPosition() {
+  offset = viewport?.scrollTop || 0;
+}
+function track(item: Entry) {
+  last.value = item.id;
+  remember();
+}
+function toggleQuotes(item: Entry) {
+  expanded.value = expanded.value.includes(item.id)
+    ? expanded.value.filter((id) => id !== item.id)
+    : [...expanded.value, item.id];
+}
+function quotes(item: Entry) {
+  const term = query.value.trim().toLocaleLowerCase();
+  const all = item.quotes.map((quote, i) => ({ quote, i }));
+  if (expanded.value.includes(item.id)) return all;
+  if (term) {
+    const found = all.filter(({ quote }) =>
+      [quote.text, quote.comment].some((part) => part.toLocaleLowerCase().includes(term)),
+    );
+    if (found.length) return found;
+  }
+  return all.slice(-1);
+}
+onMounted(async () => {
+  viewport = shelf.value?.closest('main') || null;
+  try {
+    const stored = JSON.parse(memory.read() || 'null');
+    if (stored) {
+      if (typeof stored.q === 'string') query.value = stored.q.slice(0, 500);
+      unread.value = stored.unread === true;
+      if (typeof stored.last === 'string') last.value = stored.last;
+      if (Array.isArray(stored.expanded))
+        expanded.value = stored.expanded
+          .filter((id: unknown) => typeof id === 'string')
+          .slice(0, 2000);
+      if (Number.isFinite(stored.offset)) offset = stored.offset;
+    }
+  } catch {
+    /* Invalid preferences do not prevent opening the shelf. */
+  }
+  await nextTick();
+  if (viewport) {
+    viewport.scrollTop = offset;
+    viewport.addEventListener('scroll', scrollPosition, { passive: true });
+  }
+});
+onBeforeUnmount(() => {
+  viewport?.removeEventListener('scroll', scrollPosition);
+  viewport = null;
+  remember();
+});
+watch([query, unread, expanded], remember);
 const documents = computed(() =>
   props.entries.filter((e) => (e.type === 'note' || e.type === 'office') && e.id),
 );
@@ -151,9 +239,12 @@ function add() {
   ) {
     source.value = '';
     name.value = '';
+    query.value = '';
+    adding.value = false;
   }
 }
 function visit(item: Entry, location?: number) {
+  track(item);
   const target = catalogue.value.get(item.source);
   if (target?.type === 'office')
     emit('file', item.source, pdf(item) ? location || item.page : undefined);
@@ -279,15 +370,32 @@ function remove(id: string) {
 }
 </script>
 <template>
-  <div class="reading-view">
+  <div class="reading-view" ref="shelf">
     <div class="ui-section-heading">
       <h3 class="section-title">阅读与摘录</h3>
+      <button class="quiet" type="button" :aria-expanded="adding" @click="adding = !adding">
+        {{ adding ? '收起新增' : '添加资料' }}
+      </button>
       <span class="hint"
         >共 {{ data.reading.length }} 项 ·
         {{ data.reading.filter((entry) => entry.progress < 100).length }} 项未读完</span
       >
     </div>
-    <form class="reading-input ui-panel" @submit.prevent="add">
+    <section v-if="resume && !query" class="ui-panel reading-resume">
+      <div>
+        <small>继续阅读 · {{ resume.progress }}%</small><strong>{{ resume.name }}</strong>
+      </div>
+      <a
+        v-if="webLink(resume.source)"
+        :href="webLink(resume.source)"
+        @click="track(resume)"
+        target="_blank"
+        rel="noopener noreferrer"
+        >继续阅读</a
+      >
+      <button class="accent" v-else @click="visit(resume)">继续阅读</button>
+    </section>
+    <form v-if="adding" class="reading-input ui-panel" @submit.prevent="add">
       <select
         :value="catalogue.has(source) ? source : ''"
         @change="source = ($event.target as HTMLSelectElement).value"
@@ -315,6 +423,7 @@ function remove(id: string) {
     <div class="line reading-filters">
       <input
         type="search"
+        maxlength="500"
         aria-label="检索阅读列表"
         v-model="query"
         placeholder="搜索摘录、批注和标题"
@@ -331,9 +440,13 @@ function remove(id: string) {
       <div class="reading-head">
         <div class="reading-title">
           <template v-if="webLink(item.source)">
-            <a :href="webLink(item.source)" target="_blank" rel="noopener noreferrer">{{
-              item.name
-            }}</a>
+            <a
+              :href="webLink(item.source)"
+              @click="track(item)"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ item.name }}</a
+            >
           </template>
           <button
             v-else-if="catalogue.has(item.source)"
@@ -405,7 +518,11 @@ function remove(id: string) {
         <button :disabled="saving">{{ editing < 0 ? '保存摘录' : '更新摘录' }}</button>
         <button type="button" @click="cancelQuote">取消编辑</button>
       </form>
-      <article v-for="(q, i) in item.quotes" :key="i">
+      <article
+        v-for="{ quote: q, i } in quotes(item)"
+        :key="i"
+        :class="{ compactQuote: !expanded.includes(item.id) }"
+      >
         <mark>{{ q.text }}</mark>
         <p>{{ q.comment }}</p>
         <p v-if="changed(item, q.sourceVersion)" role="alert">
@@ -416,6 +533,7 @@ function remove(id: string) {
             <a
               v-if="fragment(item.source, q.text)"
               :href="fragment(item.source, q.text)"
+              @click="track(item)"
               target="_blank"
               rel="noopener noreferrer"
               >定位网页原文</a
@@ -436,10 +554,98 @@ function remove(id: string) {
           </details>
         </div>
       </article>
+      <button
+        type="button"
+        v-if="item.quotes.length"
+        class="quote-toggle"
+        :aria-expanded="expanded.includes(item.id)"
+        @click="toggleQuotes(item)"
+      >
+        {{
+          expanded.includes(item.id)
+            ? '收起摘录'
+            : item.quotes.length === 1
+              ? '展开完整摘录'
+              : '展开全部 ' + item.quotes.length + ' 条摘录'
+        }}
+      </button>
     </section>
   </div>
 </template>
 <style scoped>
+.reading-view .reading-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--blue-soft);
+  margin: 12px 0;
+}
+.reading-resume > div {
+  min-width: 0;
+}
+.reading-resume :is(small, strong) {
+  display: block;
+}
+.reading-resume :is(button, a) {
+  flex: none;
+}
+.reading-entry article.compactQuote :is(mark, p:not([role='alert'])) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.reading-entry .quote-toggle {
+  font-size: 13px;
+  color: var(--blue);
+  padding: 6px 0;
+  background: none;
+  border: none;
+}
+.reading-view .ui-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.reading-view .ui-section-heading h3 {
+  margin: 0;
+}
+.reading-view .ui-section-heading .hint {
+  margin-left: auto;
+}
+@media (min-width: 1100px) {
+  .reading-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: start;
+    column-gap: 24px;
+  }
+  .reading-entry:not(:has(article)) {
+    display: block;
+  }
+  .reading-entry .reading-head,
+  .reading-entry > .reading-options,
+  .reading-entry > p {
+    grid-column: 1;
+  }
+  .reading-entry article,
+  .reading-entry .quote-toggle {
+    grid-column: 2;
+  }
+  .reading-entry article:first-of-type {
+    grid-row: 1;
+    border-top: 0;
+    padding-top: 0;
+  }
+  .reading-entry .quote-toggle {
+    justify-self: start;
+  }
+  .reading-entry form {
+    grid-column: 1/-1;
+  }
+}
+
 .reading-input {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;

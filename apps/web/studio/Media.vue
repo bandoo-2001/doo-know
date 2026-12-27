@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import type { MediaSource } from './media-source';
+import { libraryMime, attributedText } from './media-kinds';
 import { sha256Hex } from '../../../shared/sha256';
 import { api, ApiError } from '../api';
 import { uuid } from './mini';
@@ -8,8 +10,9 @@ const props = defineProps<{
   entries: TreeEntry[];
   scope: string;
   mode?: 'reading' | 'ocr';
+  source?: MediaSource;
 }>();
-const emit = defineEmits<{ open: [id: string] }>();
+const emit = defineEmits<{ open: [id: string]; insert: [text: string] }>();
 const chapters = ref<{ title: string; text: string }[]>([]),
   chapter = ref(0),
   bookKey = ref(''),
@@ -26,6 +29,34 @@ const pending = ref<SaveRequest>(),
   recognition = ref(''),
   lastSaved = ref<NoteDocument>();
 let active = true;
+const origin = ref<MediaSource>();
+const sourceQuery = ref(''),
+  sourcePath = ref('');
+const libraryFiles = computed(() =>
+  props.entries.filter((f) => {
+    if (f.type !== 'file') return false;
+    const mime = libraryMime(f.path);
+    if (!mime) return false;
+    if (props.mode && (props.mode === 'ocr') !== mime.startsWith('image/')) return false;
+    return f.path.toLocaleLowerCase().includes(sourceQuery.value.trim().toLocaleLowerCase());
+  }),
+);
+watch(libraryFiles, (files) => {
+  if (!files.some((f) => f.path === sourcePath.value)) sourcePath.value = '';
+});
+const attributed = computed(() => attributedText(text.value, origin.value, folder.value));
+function insert() {
+  if (
+    !origin.value?.noteId ||
+    !text.value.trim() ||
+    busy.value ||
+    pending.value ||
+    recognition.value
+  )
+    return;
+  emit('insert', text.value);
+}
+
 function hasUnsavedChanges() {
   return !!text.value || !!pending.value || !!recognition.value || busy.value;
 }
@@ -68,6 +99,7 @@ const folders = computed(() => [
 ]);
 function clear() {
   selectedMedia.value = undefined;
+  origin.value = undefined;
   transcript.value = '';
   for (const u of [url.value, subtitle.value]) if (u) URL.revokeObjectURL(u);
   url.value = subtitle.value = '';
@@ -131,7 +163,10 @@ async function choose(event: Event) {
   const input = event.target as HTMLInputElement,
     file = input.files?.[0];
   input.value = '';
-  if (!active || !file || busy.value || pending.value) return;
+  if (!file || pending.value || busy.value || !active) return;
+  await run(() => processFile(file));
+}
+async function processFile(file: File, source?: MediaSource) {
   const book = /\.epub$/i.test(file.name);
   const image = file.type
     ? /^image\/(png|jpe?g|webp)$/i.test(file.type)
@@ -152,56 +187,97 @@ async function choose(event: Event) {
   mediaName.value = file.name;
   title.value = file.name.slice(0, 100);
   text.value = '';
-  await run(async () => {
-    if (book) {
-      const loaded = await (await import('./epub')).readBook(file);
-      const key =
-        'dooknow.book:' +
-        props.scope +
-        ':' +
-        (await sha256Hex(new Uint8Array(await file.arrayBuffer())));
-      if (!active) return;
-      let previous = 0;
-      try {
-        previous = Number(localStorage.getItem(key)) || 0;
-      } catch {
-        message.value = '无法读取此设备的章节书签';
-      }
-      bookKey.value = key;
-      chapter.value = loaded[previous] ? previous : 0;
-      chapters.value = loaded;
-    } else if (props.mode === 'ocr' || file.type.startsWith('image/')) {
-      const image = await createImageBitmap(file);
-      if (!active) {
-        image.close();
-        return;
-      }
-      const scale = Math.min(2400 / Math.max(image.width, image.height), 1);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(image.width * scale);
-      canvas.height = Math.ceil(image.height * scale);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        image.close();
-        throw Error('无法读取该图片');
-      }
-      ctx.fillStyle = 'white';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-      image.close();
-      const result = await api<{ text: string }>(
-        '/api/studio/ocr',
-        'POST',
-        { png: canvas.toDataURL().split(',')[1] },
-        { timeoutMs: 30000 },
-      );
-      receiveText(result.text);
-    } else {
-      selectedMedia.value = file;
-      url.value = URL.createObjectURL(file);
+  origin.value = source;
+  if (book) {
+    const loaded = await (await import('./epub')).readBook(file);
+    const key =
+      'dooknow.book:' +
+      props.scope +
+      ':' +
+      (await sha256Hex(new Uint8Array(await file.arrayBuffer())));
+    if (!active) return;
+    let previous = 0;
+    try {
+      previous = Number(localStorage.getItem(key)) || 0;
+    } catch {
+      message.value = '无法读取此设备的章节书签';
     }
+    bookKey.value = key;
+    chapter.value = loaded[previous] ? previous : 0;
+    chapters.value = loaded;
+  } else if (image) {
+    const bitmap = await createImageBitmap(file).catch(() => {
+      throw Error('无法解码图片，请检查文件是否完整，或改用 PNG、JPEG、WebP 格式。');
+    });
+    if (!active) {
+      bitmap.close();
+      return;
+    }
+    const scale = Math.min(2400 / Math.max(bitmap.width, bitmap.height), 1);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.ceil(bitmap.width * scale);
+    canvas.height = Math.ceil(bitmap.height * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      bitmap.close();
+      throw Error('无法读取该图片');
+    }
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const result = await api<{ text: string }>(
+      '/api/studio/ocr',
+      'POST',
+      { png: canvas.toDataURL().split(',')[1] },
+      { timeoutMs: 30000 },
+    );
+    receiveText(result.text);
+  } else {
+    selectedMedia.value = file;
+    url.value = URL.createObjectURL(file);
+  }
+}
+async function loadLibrary(source: MediaSource) {
+  if (!active || busy.value || pending.value || (!source.path && !source.assetId)) return;
+  const name = source.path?.split('/').at(-1) || source.name || '';
+  const declared = libraryMime(name);
+  if (!declared && !source.assetId) {
+    message.value = '不支持此附件类型。';
+    return;
+  }
+  await run(async () => {
+    const url = source.assetId
+      ? '/api/assets/' + encodeURIComponent(source.assetId) + '?download=1'
+      : '/api/library-files/download?' + new URLSearchParams({ path: source.path! });
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw Error('无法读取附件，请核对来源路径和访问权限。');
+    const maximum = 100 * 1024 * 1024;
+    if (Number(response.headers.get('content-length')) > maximum) {
+      await response.body?.cancel();
+      throw Error('附件超过 100 MB，请选择更小的文件。');
+    }
+    const blob = await response.blob();
+    if (blob.size > maximum) throw Error('附件超过 100 MB，请选择更小的文件。');
+    if (!active) return;
+    const mime = declared || blob.type;
+    if (!/^(image\/(png|jpeg|webp)$|audio\/|video\/|application\/epub\+zip$)/.test(mime))
+      throw Error('不支持此附件类型。');
+    await processFile(new File([blob], name || '库内附件', { type: mime }), source);
   });
 }
+watch(
+  () => props.source,
+  (value) => {
+    if (value) void loadLibrary(value);
+  },
+  { immediate: true },
+);
 async function transcribe() {
   const file = selectedMedia.value;
   if (!file) return;
@@ -233,7 +309,7 @@ async function save() {
   const request = pending.value || {
     folderPath: folder.value,
     fileName: title.value.trim() + '-摘录.md',
-    content: text.value,
+    content: attributed.value,
     requestId: uuid(),
   };
   if (!request.content.trim() || request.fileName === '-摘录.md') return;
@@ -247,7 +323,7 @@ async function save() {
       pending.value = undefined;
       lastSaved.value = n;
       const same =
-        request.content === text.value &&
+        request.content === attributed.value &&
         request.folderPath === folder.value &&
         request.fileName === title.value.trim() + '-摘录.md';
       if (same && n.content === request.content) {
@@ -303,6 +379,27 @@ function bookmark() {
         手动写摘录
       </button>
     </div>
+    <div v-if="libraryFiles.length || sourceQuery" class="library-picker">
+      <input
+        v-model="sourceQuery"
+        type="search"
+        aria-label="搜索库内附件"
+        placeholder="搜索库内附件"
+      />
+      <select v-model="sourcePath" aria-label="库内附件">
+        <option value="">{{ libraryFiles.length ? '选择库内附件' : '没有匹配的附件' }}</option>
+        <option v-for="f in libraryFiles.slice(0, 200)" :value="f.path" :key="f.path">
+          {{ f.path }}
+        </option>
+      </select>
+      <button
+        :disabled="!sourcePath || busy || !!pending"
+        @click="loadLibrary({ path: sourcePath })"
+      >
+        {{ mode === 'ocr' ? '读取并识别' : '打开附件' }}
+      </button>
+      <small v-if="libraryFiles.length > 200">显示前 200 项，可输入名称筛选。</small>
+    </div>
     <div class="media-choices">
       <label
         v-for="item in choices"
@@ -349,6 +446,9 @@ function bookmark() {
       音视频转录需另行确认。识别或摘录的文字存为笔记后可全文搜索。
     </p>
     <p v-else class="media-current">当前文件 · {{ mediaName }}</p>
+    <p v-if="origin">
+      库内来源 · {{ origin.path || origin.name || mediaName }}。新建摘录时附上来源链接。
+    </p>
     <p role="status">{{ busy ? '处理中…' : message }}</p>
     <section class="tile" v-if="recognition">
       <h3>待核对的识别文字</h3>
@@ -415,6 +515,13 @@ function bookmark() {
           <button :disabled="busy" @click="save">核对上次保存</button>
           <button :disabled="busy" @click="dismissPending">放弃核对</button>
         </template>
+        <button
+          v-if="origin?.noteId && !pending"
+          :disabled="busy || !!recognition || !text.trim()"
+          @click="insert"
+        >
+          插回原笔记
+        </button>
         <button v-if="lastSaved && !pending" :disabled="busy" @click="emit('open', lastSaved.id)">
           查看已保存的笔记
         </button>
@@ -423,6 +530,32 @@ function bookmark() {
   </section>
 </template>
 <style scoped>
+.library-picker {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(160px, 1.5fr) auto;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+.library-picker small {
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+.library-picker select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  .library-picker {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .library-picker input {
+    grid-column: 1/-1;
+  }
+  .library-picker button {
+    min-height: 42px;
+  }
+}
+
 .media-choices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));

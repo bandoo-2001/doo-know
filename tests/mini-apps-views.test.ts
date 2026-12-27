@@ -12,6 +12,10 @@ import * as light from '../shared/light-apps';
 import * as tools from '../shared/personal-tools';
 import * as sha from '../shared/sha256';
 import * as studio from '../shared/studio';
+import * as memory from '../apps/web/studio/page-memory';
+import * as knowledge from '../apps/web/studio/knowledge-map';
+import * as diff from 'diff';
+import * as integrity from '../shared/studio-integrity';
 
 const api = vi.fn();
 const confirm = vi.fn();
@@ -41,8 +45,8 @@ function load(name: string) {
     vue: Vue,
     '../components/Icon.vue': { default: { render: () => null } },
     '../../../shared/personal-tools': tools,
-    './tools/ToolBuilder.vue': {default: {render:()=>null}},
-    './tools/ToolOptions.vue': {default: {render:()=>null}},
+    './tools/ToolBuilder.vue': { default: { render: () => null } },
+    './tools/ToolOptions.vue': { default: { render: () => null } },
     './tools/presets': {},
     './RecordActions.vue': { default: { render: () => null } },
     '../api': { api },
@@ -51,6 +55,10 @@ function load(name: string) {
     '../../../shared/ai-contracts': ai,
     '../../../shared/personal-sites': sites,
     '../../../shared/studio': studio,
+    './page-memory': memory,
+    './knowledge-map': knowledge,
+    diff,
+    '../../../shared/studio-integrity': integrity,
     '../../../shared/mini-fields': fields,
     '../../../shared/light-apps': light,
     '../../../shared/sha256': sha,
@@ -436,4 +444,195 @@ it('shows linked plans and separate events in private project blocks and rereads
   done = true;
   window.dispatchEvent(new Event('dooknow-to-doo-changed'));
   await vi.waitFor(() => expect(state.blocks.value[0].agenda?.done).toBe(1));
+});
+
+function tabStorage() {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (k: string) => saved.get(k) ?? null,
+    setItem: (k: string, v: string) => saved.set(k, v),
+    removeItem: (k: string) => saved.delete(k),
+  });
+  return saved;
+}
+it('keeps separate project questions across templates and rejects a silent overwrite', async () => {
+  tabStorage();
+  const project = {
+    id: mini.uuid(),
+    name: '月度项目',
+    tasks: [],
+    files: [],
+    notes: [],
+    journal: [],
+  };
+  const data = { ...studio.emptyStudio(), projects: [project] };
+  const state = await mount('Projects', { scope: 'owner-a', data, entries: [] });
+  state.question.value = '定制问题';
+  expect(state.requestLeave()).toBe(false);
+  const picker = { value: '1' };
+  state.switchTemplate({ target: picker });
+  expect(picker.value).toBe('0');
+  expect(state.question.value).toBe('定制问题');
+  confirm.mockReturnValue(true);
+  state.switchTemplate({ target: { value: '1' } });
+  expect(state.question.value).toContain('日报');
+  state.question.value = '自定义日报问题';
+  state.switchTemplate({ target: { value: '0' } });
+  expect(state.question.value).toBe('定制问题');
+  state.text.value = '暂存日志';
+  close?.();
+  const restored = await mount('Projects', { scope: 'owner-a', data, entries: [] });
+  expect(restored.question.value).toBe('定制问题');
+  expect(restored.text.value).toBe('暂存日志');
+  restored.log();
+  expect(restored.project.value.journal[0].text).toBe('暂存日志');
+  restored.editLog(restored.project.value.journal[0]);
+  restored.text.value = '已更正';
+  restored.log();
+  expect(restored.project.value.journal).toHaveLength(1);
+  expect(restored.project.value.journal[0].text).toBe('已更正');
+  restored.complete();
+  restored.archive();
+  expect(restored.project.value.completedAt).toBeTruthy();
+  expect(restored.project.value.archivedAt).toBeTruthy();
+  restored.archive();
+  expect(restored.project.value.archivedAt).toBeUndefined();
+  close?.();
+  const other = await mount('Projects', { scope: 'owner-b', data, entries: [] });
+  expect(other.question.value).not.toBe('定制问题');
+});
+it('blocks removal before confirmation when the row has references or in-flight approvals', async () => {
+  const t = mini.newTable('来源表', [mini.newField('名称')]);
+  const row = { id: mini.uuid(), cells: { [t.fields[0].id]: '早餐' } };
+  t.rows.push(row);
+  const refTable = mini.newTable('账本', [mini.newField('来源', '关联')]);
+  refTable.rows.push({ id: mini.uuid(), cells: { [refTable.fields[0].id]: 'row:' + row.id } });
+  const db = { id: mini.uuid(), name: '库', tables: [t, refTable] };
+  const save = vi.fn();
+  const state = await mount('MiniData', {
+    scope: 'owner',
+    data: { ...studio.emptyStudio(), databases: [db] },
+    links: [],
+    files: [],
+    onSave: save,
+  });
+  api.mockResolvedValue({ scope: 'owner', tools: [], pendingRows: [] });
+  await state.removeRow(row);
+  expect(state.dependencyView.value.references[0].table).toBe(refTable.id);
+  refTable.rows = [];
+  api.mockResolvedValue({ scope: 'owner', tools: [], pendingRows: [row.id] });
+  await state.removeRow(row);
+  expect(state.dependencyView.value.flows).toBe(1);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  expect(t.rows).toHaveLength(1);
+});
+it('distributes only eligible inbox items, removes only newly added links and retains the source', async () => {
+  tabStorage();
+  const p = { id: mini.uuid(), name: '任务', notes: ['a'], tasks: [], files: [], journal: [] };
+  const props = Vue.reactive({
+    scope: 'work',
+    saving: false,
+    version: 5,
+    items: [
+      { key: 'a', section: 'notes', reference: 'a', title: '甲', id: 'a', canRead: true, path: '' },
+      { key: 'b', section: 'notes', reference: 'b', title: '乙', id: 'b', canRead: true, path: '' },
+      {
+        key: 't',
+        section: 'tasks',
+        reference: 't',
+        title: '任务',
+        id: 't',
+        canRead: false,
+        path: '',
+      },
+    ],
+    data: { ...studio.emptyStudio(), projects: [p] },
+  });
+  const state = await mount('Inbox', props);
+  state.selectVisible();
+  state.projectId.value = p.id;
+  state.batch('project');
+  expect(p.notes).toEqual(['a', 'b']);
+  expect(p.tasks).toEqual(['t']);
+  props.version++;
+  await Vue.nextTick();
+  await Vue.nextTick();
+  confirm.mockReturnValue(true);
+  state.undo();
+  expect(p.notes).toEqual(['a']);
+  expect(p.tasks).toEqual([]);
+  state.selectVisible();
+  state.batch('reading');
+  expect(props.data.reading).toHaveLength(2);
+  props.version++;
+  await Vue.nextTick();
+  await Vue.nextTick();
+  props.data.reading[0].progress = 10;
+  state.undo();
+  expect(props.data.reading).toHaveLength(1);
+  expect(props.items).toHaveLength(3);
+});
+it('restores scoped reading filters and initially exposes just the latest quote', async () => {
+  tabStorage();
+  const book = {
+    id: mini.uuid(),
+    name: '随笔',
+    source: 'https://example.invalid/',
+    progress: 14,
+    quotes: [
+      { text: '第一章', comment: '讨论' },
+      { text: '第二章', comment: '最近' },
+    ],
+  };
+  const data = { ...studio.emptyStudio(), reading: [book] };
+  const state = await mount('Reading', { scope: 'a', entries: [], data });
+  expect(state.quotes(book)).toMatchObject([{ i: 1 }]);
+  state.toggleQuotes(book);
+  expect(state.quotes(book)).toHaveLength(2);
+  state.query.value = '第一章';
+  state.unread.value = true;
+  await Vue.nextTick();
+  close?.();
+  const again = await mount('Reading', { scope: 'a', entries: [], data });
+  expect(again.query.value).toBe('第一章');
+  expect(again.unread.value).toBe(true);
+  close?.();
+  const other = await mount('Reading', { scope: 'b', entries: [], data });
+  expect(other.query.value).toBe('');
+});
+
+it('guards edited merge text and restores only the current library draft', async () => {
+  tabStorage();
+  const input = {
+    scope: 'library-1',
+    entries: ['a', 'b'].map((id) => ({ type: 'note', name: id, path: id + '.md', id })),
+    data: studio.emptyStudio(),
+  };
+  api.mockImplementation(async (url: string) => {
+    if (url.startsWith('/api/notes/')) {
+      const id = url.split('/').at(-1)!;
+      return { id, relativePath: id + '.md', content: '正文' + id };
+    }
+    return undefined;
+  });
+  const first = await mount('Relations', input);
+  await first.compare({ from: 'note:a', to: 'note:b' });
+  expect(first.requestLeave()).toBe(true);
+  first.merge.value.content = '需要保留的合并文字';
+  expect(first.requestLeave()).toBe(false);
+  await first.compare({ from: 'note:b', to: 'note:a' });
+  expect(first.merge.value.content).toBe('需要保留的合并文字');
+  close?.();
+  const other = await mount('Relations', { ...input, scope: 'library-2' });
+  expect(other.restored.value).toBeUndefined();
+  close?.();
+  const recovered = await mount('Relations', input);
+  recovered.restoreDraft();
+  expect(recovered.merge.value.content).toBe('需要保留的合并文字');
+  confirm.mockReturnValue(true);
+  recovered.discardDraft();
+  close?.();
+  const empty = await mount('Relations', input);
+  expect(empty.restored.value).toBeUndefined();
 });

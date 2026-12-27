@@ -11,8 +11,8 @@ import {
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-const props = defineProps<{ bytes: ArrayBuffer; id:string; title:string; sourceVersion?: string; initialPage?:number; toolsOpen?: boolean }>();
-const emit = defineEmits<{ ready: []; error: [message: string] }>();
+const props = defineProps<{ bytes: ArrayBuffer; reference?:boolean; id:string; title:string; sourceVersion?: string; initialPage?:number; toolsOpen?: boolean }>();
+const emit = defineEmits<{ 'page-change':[page:number]; ready: []; error: [message: string] }>();
 GlobalWorkerOptions.workerSrc = workerUrl;
 const selectionNotes = ref<InstanceType<typeof SelectionNotes>>();
 defineExpose({
@@ -20,10 +20,11 @@ defineExpose({
   requestLeave: () => selectionNotes.value?.requestLeave?.() ?? true,
 });
 const viewer = ref<HTMLElement>();
-const textMode=ref(false),textPage=ref<HTMLElement>(),plain=ref('');
+const textMode=ref(!!props.reference),textPage=ref<HTMLElement>(),plain=ref('');
 const paper = ref<HTMLElement>();
 const pdf = shallowRef<PDFDocumentProxy>();
 const page = ref(1);
+watch(page, value=>emit('page-change',value));
 watch([pdf,()=>props.initialPage],([doc,number])=>{if(doc&&number)page.value=Math.min(doc.numPages,Math.max(1,number))});
 const zoom = ref(1);
 const width = ref(0);
@@ -116,7 +117,7 @@ onBeforeUnmount(() => {
           <span>下一页</span><Icon name="forward" :size="16" />
         </button>
         <button type="button" class="pdf-mode" @click="textMode = !textMode">
-          {{ textMode ? '查看原件' : '文字与批注' }}
+          {{ textMode ? '查看原件' : reference?'查看文字':'文字与批注' }}
         </button>
       </div>
       <div class="pdf-tools">
@@ -132,7 +133,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
     </nav>
-    <SelectionNotes ref="selectionNotes" :source="id" :source-version="sourceVersion" :title="title" :page="page" :pages="pdf?.numPages" :target="textPage" @resume="p=>page=p" />
+    <SelectionNotes v-if="!reference" ref="selectionNotes" :source="id" :source-version="sourceVersion" :title="title" :page="page" :pages="pdf?.numPages" :target="textPage" @resume="p=>page=p" />
     <article v-if="textMode" ref="textPage">{{ plain }}</article>
     <div v-show="!textMode" ref="viewer" class="pdf-scroll"><div ref="paper" class="pdf-paper"></div></div>
   </div>

@@ -134,13 +134,27 @@ export interface AiUsage {
   cost: number;
   estimated: number;
 }
+export interface AiScheduleRun {
+  id: string;
+  day: string;
+  status: string;
+  runId?: string | null;
+  job?: AiSchedule['job'] | null;
+  folder?: string | null;
+  time?: string | null;
+  startedAt?: string | null;
+  mode?: 'scheduled' | 'manual' | 'retry' | 'legacy';
+  state?: 'running' | 'success' | 'failed' | 'legacy';
+  threadId?: string | null;
+  retryOf?: string | null;
+}
 export interface AiState {
   version: number;
   connections: AiConnection[];
   preferences: AiPreferences;
   month: string;
   usage: AiUsage[];
-  runs: { id: string; day: string; status: string }[];
+  runs: AiScheduleRun[];
   timeZone: string;
 }
 export type AiScope = 'library' | 'folder' | 'note' | 'picked' | 'selection' | 'none';

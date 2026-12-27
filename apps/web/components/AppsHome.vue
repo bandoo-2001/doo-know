@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { Modal as AModal } from 'ant-design-vue';
 import { mobileFavorite, workspaceApps, type WorkspaceAppId } from '../app-shortcuts';
+import ObjectShortcuts from './ObjectShortcuts.vue';
 import Icon from './Icon.vue';
 const props = defineProps<{ compact: boolean; pinnedApps: readonly WorkspaceAppId[] }>();
 const emit = defineEmits<{
@@ -54,6 +55,7 @@ function choose(id: WorkspaceAppId) {
           </template>
         </div>
       </section>
+      <ObjectShortcuts />
       <div class="apps-grid">
         <article
           v-for="item in workspaceApps"

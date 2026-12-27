@@ -798,15 +798,61 @@ function inspectWeekEvent(event: ReturnType<typeof weekEvents>[number], day: str
 watch([anchor, () => props.view, () => props.timeline], () => {
   readableEventIdentity.value = undefined;
 });
+const gridScroll = ref<HTMLElement>();
+const gridWidth = ref(0);
+const weekMode = ref<'auto'|'three'|'wide'>('auto');
+const gridOverflow=ref(false);
+const compactWeek = computed(() => weekMode.value!=='wide' && gridWidth.value>0 && gridWidth.value<980);
+const weekLaneCounts=computed(()=>weekDays.value.map(day=>
+  Math.max(1,...weekEvents(day).map(event=>event.displayLanes))));
+const compactMinimums=computed(()=>weekLaneCounts.value.map(count=>Math.max(68,count*54)));
+const threeDays=computed(()=>weekMode.value==='three'||(
+  compactWeek.value && gridWidth.value>=540 && compactMinimums.value.reduce((a,b)=>a+b,60)>gridWidth.value
+));
+const visibleWeekDays=computed(()=>{
+  if(!threeDays.value)return weekDays.value;
+  const n=Math.min(4,Math.max(0,weekDays.value.indexOf(anchor.value)-1));
+  return weekDays.value.slice(n,n+3);
+});
 const weekLayout = computed(() => {
-  const minimums = weekDays.value.map((day) =>
-    Math.max(110, Math.max(1, ...weekEvents(day).map((event) => event.displayLanes)) * 90),
-  );
+  // A regular tablet week fits all seven columns. Under heavy overlap keep
+  // each event legible by focusing three days instead of shrinking hit areas.
+  const compact=compactWeek.value && gridWidth.value>=540;
+  const minimums = visibleWeekDays.value.map(day=>{
+    const index=weekDays.value.indexOf(day);
+    const count=weekLaneCounts.value[index];
+    if(threeDays.value)return Math.max(74,count*72);
+    return compact?compactMinimums.value[index]:Math.max(110,count*90);
+  });
   return {
-    minimumWidth: Math.max(980, 42 + minimums.reduce((total, width) => total + width, 0)),
-    gridTemplateColumns: '42px ' + minimums.map((width) => `minmax(${width}px, 1fr)`).join(' '),
+    minimumWidth: Math.max(threeDays.value||compact?0:980, 60 + minimums.reduce((total,width)=>total+width,0)),
+    gridTemplateColumns: '42px '+minimums.map(width=>'minmax('+width+'px, 1fr)').join(' '),
   };
 });
+function alignWeek() {
+  const element=gridScroll.value;
+  if(!element?.clientWidth || props.view!=='week' || props.timeline)return;
+  gridOverflow.value=element.scrollWidth>element.clientWidth+1;
+  if(!gridOverflow.value)return;
+  const target=element.querySelector<HTMLElement>('.todo-week-labels > [data-date="'+anchor.value+'"]');
+  if(!target)return;
+  const col=target.getBoundingClientRect(),box=element.getBoundingClientRect();
+  element.scrollLeft+=col.left+col.width/2-box.left-box.width/2;
+}
+watch(gridScroll,(element,_,cleanup)=>{
+  if(!element)return;
+  const measure=()=>{
+    if(!element.clientWidth)return;
+    gridWidth.value=element.clientWidth;
+    void nextTick(alignWeek);
+  };
+  measure();
+  if(typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(measure);
+  observer.observe(element);
+  cleanup(()=>observer.disconnect());
+});
+watch([anchor,weekMode,()=>props.view,mobilePresentation,()=>weekLayout.value.minimumWidth],alignWeek,{flush:'post'});
 const weekViewport = ref<HTMLElement>();
 const hasWeekAllDay = computed(() =>
   weekDays.value.some(
@@ -854,7 +900,7 @@ watch(
       (state.query?.to && state.query.to !== shiftToDooDate(range, 6))
     )
       return;
-    const eventHours = weekDays.value.flatMap((day) =>
+    const eventHours = visibleWeekDays.value.flatMap((day) =>
       weekEvents(day).map((event) => Number(event.time.slice(0, 2))),
     );
     const hour = eventHours.length ? Math.max(0, Math.min(...eventHours) - 1) : 8;
@@ -935,6 +981,12 @@ watch(
         :allow-clear="false"
         @change="calendarDateChanged"
     /></label>
+    <div class="todo-week-presentation" v-if="!timeline && view==='week'">
+      <span>周历网格</span>
+      <ASegmented aria-label="周历列数" v-model:value="weekMode" :options="[
+        {label:'自适应',value:'auto'},{label:'三日',value:'three'},{label:'宽列',value:'wide'}
+      ]"/>
+    </div>
     <div class="todo-calendar-layers">
       <ACheckbox v-if="!timeline" v-model:checked="showExternal" class="todo-checkbox"
         >外部日历</ACheckbox
@@ -1136,9 +1188,15 @@ watch(
     </div>
   </template>
   <template v-else>
+    <div v-if="view==='week' && threeDays" class="todo-week-pick" :class="{ 'is-mobile-grid': mobilePresentation==='grid' }" role="group" aria-label="三日视图 · 定位日期">
+      <button v-for="day in weekDays" :key="day" type="button" :aria-pressed="day===anchor"
+         :class="{'is-shown':visibleWeekDays.includes(day)}" :aria-label="'定位到 '+label(day)"
+         @click="calendarDateChanged(day)">{{Number(day.slice(8))}}</button>
+    </div>
     <div
+      ref="gridScroll"
       class="todo-calendar-grid-scroll"
-      :class="{ 'is-mobile-grid': mobilePresentation === 'grid' }"
+      :class="{ 'is-mobile-grid': mobilePresentation === 'grid', 'is-compact-week':compactWeek }"
       role="region"
       aria-label="日历网格，可横向滚动"
       tabindex="0"
@@ -1241,9 +1299,10 @@ watch(
               class="todo-week-labels"
               :style="{ gridTemplateColumns: weekLayout.gridTemplateColumns }"
             >
-              <span></span>
-              <div v-for="day in weekDays" :key="day" :class="{ 'is-today': day === today }">
-                {{ label(day) }}
+              <span class="todo-week-slide-hint" v-if="gridOverflow" title="左右滑动查看其余日期" aria-label="左右滑动查看其余日期">↔</span><span v-else></span>
+              <div v-for="day in visibleWeekDays" :key="day" :data-date="day" :class="{ 'is-today': day === today }">
+                <button type="button" class="todo-week-day-button" :aria-label="label(day)+'，'+(entriesByDay.get(day)?.length||0)+' 项，查看日程'" :aria-current="day===anchor?'date':undefined"
+                  @click="scheduleDay=day">{{ label(day) }}<small v-if="entriesByDay.get(day)?.length">{{entriesByDay.get(day)?.length}}</small></button>
               </div>
             </div>
             <div
@@ -1258,7 +1317,7 @@ watch(
                 :style="{ gridTemplateColumns: weekLayout.gridTemplateColumns }"
               >
                 <span></span>
-                <div v-for="day in weekDays" :key="day" :class="{ 'is-today': day === today }">
+                <div v-for="day in visibleWeekDays" :key="day" :class="{ 'is-today': day === today }">
                   <button
                     v-for="block in blocks(day).filter((b) => b.allDay || b.start.time === null)"
                     :key="block.id"
@@ -1308,7 +1367,7 @@ watch(
             <div class="todo-hour-labels">
               <span v-for="hour in hours" :key="hour">{{ String(hour).padStart(2, '0') }}:00</span>
             </div>
-            <div v-for="day in weekDays" :key="day" class="todo-week-lane">
+            <div v-for="day in visibleWeekDays" :key="day" class="todo-week-lane">
               <div
                 v-for="hour in hours"
                 :key="hour"
@@ -1594,11 +1653,11 @@ watch(
 }
 .todo-week-labels > div,
 .todo-week-all-day-grid > div {
-  padding: 9px 3px;
+  padding: 0 3px;
   min-width: 0;
   text-align: center;
   color: var(--todo-muted);
-  font-size: 10px;
+  font-size: 11px;
   border-left: 1px solid var(--todo-line);
   border-bottom: 1px solid var(--todo-line);
 }
@@ -1642,5 +1701,28 @@ watch(
     flex-direction: column;
     gap: 12px;
   }
+}
+.todo-week-presentation { display:flex; gap:8px; align-items:center;flex-wrap:wrap }
+.todo-week-slide-hint {display:grid;place-items:center;color:var(--todo-muted);font-size:16px}
+.todo-week-pick {display:flex;gap:4px;margin-bottom:6px;flex:none}
+.todo-week-pick button,.todo-week-day-button {
+  padding:2px;min-height:36px;min-width:0;color:inherit;font:inherit;background:transparent;border:0;cursor:pointer
+}
+.todo-week-pick button {flex:1;border-radius:var(--todo-control-radius);background:var(--todo-soft)}
+.todo-week-pick button.is-shown {background:var(--todo-tint);color:var(--todo-accent)}
+.todo-week-pick button[aria-pressed='true']{background:var(--todo-accent);color:var(--todo-on-accent)}
+.todo-week-day-button { width:100%; overflow-wrap:anywhere; line-height:1.4 }
+.todo-week-day-button small {margin-inline-start:3px;font:inherit;color:var(--todo-accent);font-weight:600}
+.todo-week-day-button[aria-current='date']{box-shadow:inset 0 -2px var(--todo-accent);font-weight:600}
+.todo-week-day-button:hover,.todo-week-day-button:focus-visible {background:var(--todo-tint);color:var(--todo-accent)}
+.todo-week-all-day-grid > div {padding-block:3px}
+@container (max-width:650px) {
+  .todo-week-pick:not(.is-mobile-grid){display:none}
+}
+@media (pointer:coarse) { .todo-week-day-button,.todo-week-pick button {min-height:42px} }
+@media (max-height:460px) {
+  .todo-week-head .todo-week-allday { display:none }
+  .todo-week-day-button {min-height:32px}
+  .todo-week-pick button {min-height:30px}
 }
 </style>

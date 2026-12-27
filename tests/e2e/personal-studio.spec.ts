@@ -53,6 +53,9 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await switchStudio(page, '跨目录笔记');
   await expect(area.getByText(/选择目录 ·/)).toBeVisible();
   await switchStudio(page, '阅读中心');
+  await expect(area.locator('.reading-view')).toBeVisible();
+  const addSource = area.getByRole('button', { name: '添加资料', exact: true });
+  if (await addSource.isVisible()) await addSource.click();
   await area.getByPlaceholder('https://').fill('https://example.org/');
   await tab('稍后阅读');
   await expect(area.getByText(/已同步/)).toBeVisible();

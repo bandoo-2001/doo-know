@@ -1,3 +1,4 @@
+import { scheduleRuns } from './schedule-runs.js';
 import { registerToolDesigner } from './tool-designer.js';
 import { registerApprovals } from './approvals.js';
 import { registerKnowledgeReview } from './knowledge-review.js';
@@ -37,7 +38,12 @@ export function registerAi(
     bodyLimit: 256 * 1024,
     config: { rateLimit: { max: 40, timeWindow: '1 minute' } },
   };
-  app.get('/api/ai/settings', (req) => models.state(owner(req)));
+  const runs = scheduleRuns(db);
+  app.get('/api/ai/settings', (req) => {
+    const user=owner(req);
+    return {...models.state(user),runs:runs.list(user,0,32)};
+  });
+  app.get('/api/ai/schedule-results',(req)=>runs.list(owner(req),offset.parse(req.query).offset));
   app.put('/api/ai/settings', options, (req) => models.preferences(owner(req), req.body));
   app.put('/api/ai/connections', { ...options, bodyLimit: 512 * 1024 }, (req) =>
     models.save(owner(req), req.body),
@@ -120,11 +126,12 @@ export function registerAi(
   const stop = new AbortController();
   let timer: ReturnType<typeof setInterval> | undefined, active: Promise<void> | undefined;
   const executing = new Set<string>();
-  async function execute(user: string, s: AiSchedule) {
+  async function execute(user: string, s: AiSchedule, day?: string, retryOf?: string) {
     if (executing.has(s.id)) fail(409, 'AI_RUNNING', '该任务正在执行');
-    if (!models.resolve(user, s.model).c.local) fail(403, 'AI_LOCAL', '定时任务仅支持本机模型');
+    const run = runs.begin(user,s,day??calendarDay(),!!day,retryOf);
     executing.add(s.id);
     try {
+      if (!models.resolve(user, s.model).c.local) fail(403, 'AI_LOCAL', '定时任务仅支持本机模型');
       const preview = await ai.prepare(user, {
         job: s.job,
         question: '定时生成' + aiJobs[s.job],
@@ -142,7 +149,12 @@ export function registerAi(
         { id: preview.id, selected: preview.sources.map((s) => s.index) },
         stop.signal,
         () => {},
+        run.complete,
       );
+      return run.runId;
+    } catch (error) {
+      run.reject(error);
+      throw error;
     } finally {
       executing.delete(s.id);
     }
@@ -151,12 +163,12 @@ export function registerAi(
     const user = owner(req),
       key = id.parse(req.params).id;
     const current = models.config(user);
-    const { version } = z.object({ version: z.int() }).parse(req.body);
+    const { version, retryOf } = z.strictObject({ version: z.int(), retryOf: z.uuid().optional() }).parse(req.body);
     if (current.version !== version) fail(409, 'AI_CHANGED', '设置已变化，请重新加载');
     const s = current.preferences.schedules.find((s) => s.id === key);
     if (!s) fail(404, 'AI_SCHEDULE', '定时任务已移除');
-    await execute(user, s);
-    return { ok: true };
+    const runId=await execute(user,s,undefined,retryOf);
+    return { ok: true,runId };
   });
   async function tick(now = new Date()) {
     sweepApprovals();
@@ -187,7 +199,7 @@ export function registerAi(
         continue;
       let status = '已生成，见会话历史';
       try {
-        await execute(user, s);
+        await execute(user, s, day);
       } catch (e) {
         status = e instanceof KnowledgeError ? e.message : '未完成，请检查本机模型或资料范围';
       }

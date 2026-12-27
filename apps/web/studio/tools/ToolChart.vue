@@ -2,9 +2,18 @@
 import { computed, ref, watch } from 'vue';
 import type { MiniField, MiniRow } from '../../../../shared/studio';
 import type { ToolChart } from '../../../../shared/personal-tools';
-import { report, formatValue } from './statistics';
-const props = defineProps<{ chart: ToolChart; fields: MiniField[]; rows: MiniRow[] }>();
+import { report, formatValue, type Point } from './statistics';
+const props = defineProps<{
+  chart: ToolChart;
+  fields: MiniField[];
+  rows: MiniRow[];
+  prior?: MiniRow[];
+}>();
+const emit = defineEmits<{ detail: [point: Point] }>();
 const series = computed(() => report(props.fields, props.rows, props.chart, props.chart));
+const priorReport = computed(() =>
+  props.prior ? report(props.fields, props.prior, props.chart) : undefined,
+);
 const values = computed(() => series.value.points);
 const picked = ref(-1);
 watch(values, () => (picked.value = -1));
@@ -51,6 +60,17 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
     <p class="chart-note" v-if="chart.where">
       {{ chart.where.field }}为「{{ chart.where.equals }}」
     </p>
+    <div class="chart-comparison" v-if="priorReport">
+      <span>本期 {{ formatValue(series.total) }}{{ series.total !== null ? chart.unit : '' }}</span>
+      <span
+        >上期 {{ formatValue(priorReport.total)
+        }}{{ priorReport.total !== null ? chart.unit : '' }}</span
+      >
+      <span v-if="series.total !== null && priorReport.total !== null"
+        >变化 {{ series.total > priorReport.total ? '+' : ''
+        }}{{ formatValue(series.total - priorReport.total) }}{{ chart.unit }}</span
+      >
+    </div>
     <p v-if="!values.length" class="chart-empty">还没有匹配的数据</p>
     <p v-else-if="overflow" class="chart-empty">数据超出统计范围</p>
     <div v-else-if="ring" class="ring-layout">
@@ -64,11 +84,19 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
         </div>
       </div>
       <div class="ring-legend">
-        <div v-for="(p, i) in values" :key="i">
+        <button
+          type="button"
+          v-for="(p, i) in values"
+          :key="i"
+          @click="emit('detail', p)"
+          :aria-label="
+            '查看' + p.label + '明细，' + p.count + '条，' + formatValue(p.value) + chart.unit
+          "
+        >
           <i :style="{ background: color(i) }"></i><span :title="p.label">{{ p.label }}</span
           ><b>{{ formatValue(p.value) }}{{ chart.unit }}</b
           ><small>{{ Math.round((100 * p.value) / sum) }}%</small>
-        </div>
+        </button>
       </div>
     </div>
     <div v-else-if="chart.type === '折线图'" class="trend-layout">
@@ -81,7 +109,7 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
           >最高 {{ formatValue(Math.max(...values.map((item) => item.value))) }}</small
         >
       </div>
-      <svg viewBox="0 0 320 118" role="img" :aria-label="chart.title + '趋势'">
+      <svg viewBox="0 0 320 118" role="group" :aria-label="chart.title + '趋势'">
         <path
           v-for="n in [14, 37, 60, 83, 106]"
           :key="n"
@@ -101,10 +129,15 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
           v-for="(p, i) in values"
           :key="i"
           @pointerenter="picked = i"
-          @click="picked = i"
+          role="button"
+          @click="emit('detail', p)"
+          @keydown.enter.prevent="emit('detail', p)"
+          @keydown.space.prevent="emit('detail', p)"
           @focus="picked = i"
           tabindex="0"
-          :aria-label="p.label + ' ' + formatValue(p.value) + chart.unit"
+          :aria-label="
+            '查看' + p.label + '明细，' + p.count + '条，' + formatValue(p.value) + chart.unit
+          "
         >
           <circle
             :cx="x(i)"
@@ -128,7 +161,16 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
       </div>
     </div>
     <div v-else class="bar-layout">
-      <div v-for="(p, i) in values" :key="i" class="tool-bar">
+      <button
+        type="button"
+        v-for="(p, i) in values"
+        :key="i"
+        class="tool-bar"
+        @click="emit('detail', p)"
+        :aria-label="
+          '查看' + p.label + '明细，' + p.count + '条，' + formatValue(p.value) + chart.unit
+        "
+      >
         <span :title="p.label">{{ p.label }}</span>
         <div>
           <i
@@ -140,13 +182,26 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
           ></i>
         </div>
         <b>{{ formatValue(p.value) }}{{ chart.unit }}</b>
-      </div>
+      </button>
       <small v-if="chart.type === '环形图'">该组数据不适合计算占比，已用柱状图展示。</small>
     </div>
-    <small v-if="series.note">{{ series.note }}</small>
+    <small v-if="values.length" class="chart-count"
+      >按{{ chart.group }}{{ chart.period === '原值' ? '' : ' · 每' + chart.period }}分组 ·
+      {{ series.count }} 条{{ chart.operation === '计数' ? '' : '有效数值' }} ·
+      点选分组看明细</small
+    >
+    <small v-if="series.note" class="chart-count">{{ series.note }}</small>
   </section>
 </template>
 <style scoped>
+.chart-comparison {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-top: 6px;
+  color: var(--tool-ink);
+  font-size: 13px;
+}
 .tool-chart {
   min-width: 0;
   border: 1px solid var(--border);
@@ -222,16 +277,34 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
 .ring-legend,
 .bar-layout {
   display: grid;
-  gap: 10px;
+  gap: 3px;
   flex: 1;
   min-width: 0;
 }
-.ring-legend div {
+.tool-chart .ring-legend button {
   display: grid;
   grid-template-columns: 9px minmax(40px, 1fr) auto auto;
   align-items: center;
   gap: 7px;
   font-size: 13px;
+}
+.tool-chart .ring-legend button,
+.tool-chart button.tool-bar {
+  border: 0;
+  padding: 3px 4px;
+  min-height: 32px;
+  background: none;
+  color: var(--text);
+  text-align: start;
+}
+.tool-chart .ring-legend button:hover,
+.tool-chart button.tool-bar:hover {
+  background: var(--tool-subtle);
+}
+.chart-count {
+  display: block;
+  line-height: 1.5;
+  margin-top: 9px;
 }
 .ring-legend i {
   width: 9px;
@@ -247,7 +320,7 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
 .bar-layout {
   margin-top: 22px;
 }
-.tool-bar {
+.tool-chart button.tool-bar {
   display: grid;
   grid-template-columns: minmax(52px, 23%) minmax(28px, 1fr) auto;
   gap: 10px;
@@ -304,6 +377,10 @@ const selected = computed(() => values.value[picked.value] ?? values.value.at(-1
   }
   .ring-legend {
     width: 100%;
+  }
+  .tool-chart .ring-legend button,
+  .tool-chart button.tool-bar {
+    min-height: 42px;
   }
 }
 </style>

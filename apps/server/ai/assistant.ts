@@ -353,6 +353,7 @@ export function assistant(
     raw: unknown,
     signal: AbortSignal,
     emit: (packet: AiPacket) => void,
+    onCommit?: (id: string) => void,
   ) {
     const req = confirm.parse(raw);
     const entry = get(owner, req.id);
@@ -513,7 +514,7 @@ export function assistant(
             expires: Date.now() + ttl,
           });
         } else {
-          entry.conversation = history.append(owner, input.conversation, expected, context, turn);
+          entry.conversation = history.append(owner, input.conversation, expected, context, turn, onCommit);
         }
         emit({ done: turn, conversation: entry.conversation });
       } finally {

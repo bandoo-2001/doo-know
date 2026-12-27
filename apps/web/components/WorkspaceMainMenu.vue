@@ -141,6 +141,7 @@ function menuKeydown(event: KeyboardEvent) {
           :disabled="item.disabled"
           :class="{ 'rail-apps-button': item.separated }"
           :title="item.title || item.label"
+          :aria-label="item.id.startsWith('object:')?item.title:undefined"
           :aria-current="definition.activeId === item.id ? 'page' : undefined"
           @click="select(item)"
         >

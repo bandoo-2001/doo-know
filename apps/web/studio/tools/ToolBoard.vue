@@ -2,15 +2,23 @@
 import { computed, ref, nextTick, watch } from 'vue';
 import { api, ApiError } from '../../api';
 import Icon from '../../components/Icon.vue';
-import { enumValues, numericKinds, validateCell } from '../../../../shared/mini-fields';
+import { enumValues, numericKinds, validateCell, validDate } from '../../../../shared/mini-fields';
 import type { MiniRow, MiniField } from '../../../../shared/studio';
 import type { RecordChange, RecordResult, ToolData } from '../../../../shared/personal-tools';
-import { formatValue, report } from './statistics';
+import {
+  formatValue,
+  report,
+  previousRange,
+  monthRange,
+  contributors,
+  type Drill,
+  type Point,
+} from './statistics';
 import ToolChart from './ToolChart.vue';
 import './tool-board.css';
 
 const props = defineProps<{ data: ToolData; preview?: boolean }>();
-const emit = defineEmits<{ refresh: [] }>();
+const emit = defineEmits<{ refresh: []; flow: [id: string] }>();
 const profile = computed(() => props.data.profile);
 const fields = computed(() => props.data.fields);
 const primary = computed(
@@ -35,18 +43,82 @@ watch(
 );
 const size = 12;
 const source = computed(() => props.data.rows);
-const filtered = computed(() => {
+const pane = ref<'records' | 'stats'>(props.preview ? 'stats' : 'records');
+const compare = ref(false),
+  drill = ref<Drill>(),
+  listHost = ref<HTMLElement>();
+const preferenceKey =
+  !props.preview && props.data.scope
+    ? 'dooknow.tool-view:' + JSON.stringify([props.data.scope, props.data.id, props.data.table])
+    : '';
+if (preferenceKey) {
+  try {
+    const state = JSON.parse(sessionStorage.getItem(preferenceKey) || 'null');
+    if (state) {
+      if (typeof state.query === 'string') query.value = state.query;
+      if (state.layout === '卡片' || state.layout === '表格') layout.value = state.layout;
+      if (state.pane === 'stats' && profile.value.charts.length) pane.value = state.pane;
+      if (fields.value.some((f) => f.id === state.sort)) sort.value = state.sort;
+      desc.value = state.desc !== false;
+      for (const f of options.value) {
+        const v = state.filters?.[f.id];
+        if (enumValues(f).includes(v)) selected.value[f.id] = v;
+      }
+      if (dates.value.some((f) => f.id === state.date)) {
+        dateKey.value = state.date;
+        if (typeof state.start === 'string' && validDate(state.start)) start.value = state.start;
+        if (typeof state.end === 'string' && validDate(state.end)) end.value = state.end;
+        compare.value = state.compare === true;
+      }
+      if (Number.isSafeInteger(state.page) && state.page > 0) page.value = state.page;
+      const item = state.drill;
+      if (
+        item &&
+        Number.isInteger(item.chartIndex) &&
+        profile.value.charts[item.chartIndex]?.title === item.title &&
+        typeof item.label === 'string' &&
+        Array.isArray(item.keys) &&
+        item.keys.every((k: unknown) => typeof k === 'string')
+      )
+        drill.value = item;
+    }
+  } catch {
+    /* The current tab may not support session storage. */
+  }
+}
+const previous = computed(() =>
+  compare.value ? previousRange(start.value, end.value) : undefined,
+);
+function useMonth(offset: number) {
+  [start.value, end.value] = monthRange(offset);
+  compare.value = true;
+}
+const baseRows = computed(() => {
   const term = query.value.trim().toLocaleLowerCase();
-  const filters = Object.entries(selected.value).filter(([, v]) => !!v);
-  const list = source.value.filter((row) => {
-    if (term && !Object.values(row.cells).some((v) => v.toLocaleLowerCase().includes(term)))
-      return false;
-    if (filters.some(([id, v]) => row.cells[id] !== v)) return false;
-    const date = row.cells[dateKey.value];
-    return (
-      (!start.value || (date && date >= start.value)) && (!end.value || (date && date <= end.value))
-    );
+  const filters = Object.entries(selected.value).filter(([, value]) => !!value);
+  return source.value.filter(
+    (row) =>
+      (!term || Object.values(row.cells).some((v) => v.toLocaleLowerCase().includes(term))) &&
+      filters.every(([id, v]) => row.cells[id] === v),
+  );
+});
+function inRange(from: string, to: string) {
+  if (!from && !to) return baseRows.value;
+  return baseRows.value.filter((row) => {
+    const day = row.cells[dateKey.value];
+    return day && (!from || day >= from) && (!to || day <= to);
   });
+}
+const filtered = computed(() => inRange(start.value, end.value));
+const priorRows = computed(() =>
+  previous.value ? inRange(previous.value[0], previous.value[1]) : [],
+);
+const detail = computed(() => drill.value && profile.value.charts[drill.value.chartIndex]);
+const listRows = computed(() => {
+  const list =
+    detail.value && drill.value
+      ? contributors(fields.value, filtered.value, detail.value, drill.value.keys)
+      : filtered.value.slice();
   const field = fields.value.find((f) => f.id === sort.value);
   if (!field) return desc.value ? list.reverse() : list;
   return list.sort((a, b) => {
@@ -59,20 +131,56 @@ const filtered = computed(() => {
     return desc.value ? -diff : diff;
   });
 });
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size)));
-const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size));
+async function showDetail(index: number, point: Point) {
+  drill.value = { chartIndex: index, keys: point.keys, label: point.label };
+  pane.value = 'records';
+  page.value = 1;
+  await nextTick();
+  listHost.value?.focus({ preventScroll: true });
+  listHost.value?.scrollIntoView({ block: 'nearest' });
+}
+const pages = computed(() => Math.max(1, Math.ceil(listRows.value.length / size)));
+const visible = computed(() => listRows.value.slice((page.value - 1) * size, page.value * size));
 const filterCount = computed(
   () => Object.values(selected.value).filter(Boolean).length + Number(!!(start.value || end.value)),
 );
 const narrowing = computed(() => !!(query.value.trim() || filterCount.value));
 watch(
-  [query, selected, dateKey, start, end, sort, desc],
+  [query, selected, dateKey, start, end, sort, desc, drill],
   () => {
     page.value = 1;
   },
   { deep: true },
 );
-watch(pages, (n) => (page.value = Math.min(page.value, n)));
+watch(pages, (n) => (page.value = Math.min(page.value, n)), { immediate: true });
+watch(
+  [query, selected, dateKey, start, end, sort, desc, layout, pane, page, compare, drill],
+  () => {
+    if (!preferenceKey) return;
+    try {
+      sessionStorage.setItem(
+        preferenceKey,
+        JSON.stringify({
+          query: query.value,
+          filters: selected.value,
+          date: dateKey.value,
+          start: start.value,
+          end: end.value,
+          sort: sort.value,
+          desc: desc.value,
+          layout: layout.value,
+          pane: pane.value,
+          page: page.value,
+          compare: compare.value,
+          drill: drill.value && { ...drill.value, title: detail.value?.title },
+        }),
+      );
+    } catch {
+      /* Preferences are optional. */
+    }
+  },
+  { deep: true },
+);
 function reset() {
   query.value = '';
   selected.value = {};
@@ -81,12 +189,22 @@ function reset() {
   sort.value = '';
   desc.value = true;
   page.value = 1;
+  compare.value = false;
+  drill.value = undefined;
+}
+function clearPreferences() {
+  reset();
+  dateKey.value = dates.value[0]?.id || '';
+  pane.value = 'records';
+  layout.value = profile.value.layout;
+  filtersOpen.value = false;
 }
 const metrics = computed(() =>
-  profile.value.metrics.map((m) => ({
-    ...m,
-    number: report(fields.value, filtered.value, m).total,
-  })),
+  profile.value.metrics.map((m) => {
+    const now = report(fields.value, filtered.value, m);
+    const prior = previous.value ? report(fields.value, priorRows.value, m) : undefined;
+    return { ...m, number: now.total, count: now.count, prior: prior?.total };
+  }),
 );
 type Mode = 'view' | 'create' | 'update' | 'delete';
 const dialog = ref<HTMLDialogElement>();
@@ -98,6 +216,13 @@ const busy = ref(false),
   error = ref(''),
   status = ref(''),
   stale = ref(false);
+const blockedEvent = ref('');
+function openBlockingFlow() {
+  const id = blockedEvent.value;
+  if (!id) return;
+  close();
+  emit('flow', id);
+}
 const editing = computed(() => mode.value === 'create' || mode.value === 'update');
 const changed = computed(() => editing.value && JSON.stringify(cells.value) !== initial.value);
 const title = (row: MiniRow) => row.cells[primary.value.id] || '未填写标题';
@@ -117,12 +242,14 @@ function close() {
   mode.value = undefined;
   error.value = '';
   stale.value = false;
+  blockedEvent.value = '';
 }
 async function show(next: Mode, row?: MiniRow) {
   if (busy.value) return;
   error.value = '';
   status.value = '';
   stale.value = false;
+  blockedEvent.value = '';
   if (row || next === 'create') {
     recordId.value = row?.id ?? crypto.randomUUID();
     cells.value = Object.fromEntries(
@@ -191,6 +318,7 @@ async function save() {
     if (change.action === 'create' && result.row) {
       rows.push(result.row);
       reset();
+      pane.value = 'records';
     } else if (change.action === 'update' && result.row && index >= 0)
       rows.splice(index, 1, result.row);
     else if (change.action === 'delete' && index >= 0) rows.splice(index, 1);
@@ -204,6 +332,8 @@ async function save() {
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
     stale.value = e instanceof ApiError && [404, 409].includes(e.status);
+    if (e instanceof ApiError && typeof e.data.flowEvent === 'string')
+      blockedEvent.value = e.data.flowEvent;
   } finally {
     busy.value = false;
   }
@@ -216,7 +346,12 @@ function reload() {
 }
 </script>
 <template>
-  <div class="tool-board" :data-theme-color="profile.theme" :class="{ 'demo-board': preview }">
+  <div
+    class="tool-board"
+    :data-theme-color="profile.theme"
+    :class="{ 'demo-board': preview }"
+    :data-pane="pane"
+  >
     <header class="tool-identity">
       <div class="tool-mark"><Icon :name="profile.icon" :size="25" /></div>
       <div class="tool-name">
@@ -227,43 +362,16 @@ function reload() {
         <Icon name="plus" :size="17" />新增记录
       </button>
     </header>
-    <section class="tool-kpis" aria-label="数据概览">
-      <article>
-        <span>{{ narrowing ? '匹配记录' : '全部记录' }}</span>
-        <div>
-          <b>{{ formatValue(filtered.length) }}</b
-          ><small>条</small>
-        </div>
-      </article>
-      <article
-        v-for="(m, i) in metrics"
-        :key="i"
-        :title="m.where ? m.where.field + ' = ' + m.where.equals : m.operation + ' ' + m.value"
-      >
-        <span>{{ m.title }}</span>
-        <div>
-          <b>{{ formatValue(m.number) }}</b
-          ><small v-if="m.number !== null">{{ m.unit }}</small>
-        </div>
-      </article>
-    </section>
-    <div
-      v-if="profile.charts.length"
-      class="tool-charts"
-      :class="{ 'charts-below': !source.length }"
-    >
-      <ToolChart
-        v-for="(chart, i) in profile.charts"
-        :key="i"
-        :chart="chart"
-        :fields="fields"
-        :rows="filtered"
-      />
-    </div>
-    <section class="tool-records" aria-label="记录管理">
+    <section class="tool-controls" aria-label="查询与筛选">
+      <div class="tool-panes" role="group" aria-label="工具页面">
+        <button type="button" :aria-pressed="pane === 'records'" @click="pane = 'records'">
+          记录
+        </button>
+        <button type="button" :aria-pressed="pane === 'stats'" @click="pane = 'stats'">统计</button>
+      </div>
       <div class="tool-actions">
         <h3>
-          记录 <small>{{ filtered.length }} / {{ source.length }}</small>
+          <span>记录</span><small>{{ filtered.length }} / {{ source.length }}</small>
         </h3>
         <label class="tool-search"
           ><Icon name="search" :size="16" /><input
@@ -305,6 +413,17 @@ function reload() {
           >
           <label>开始日期<input v-model="start" type="date" :max="end || undefined" /></label>
           <label>结束日期<input v-model="end" type="date" :min="start || undefined" /></label>
+          <div class="period-tools">
+            <button type="button" @click="useMonth(0)">本月</button>
+            <button type="button" @click="useMonth(-1)">上月</button>
+            <label
+              ><input
+                type="checkbox"
+                v-model="compare"
+                :disabled="!previousRange(start, end)"
+              />对比上期</label
+            >
+          </div>
         </template>
         <label
           >排序字段<select v-model="sort">
@@ -314,11 +433,62 @@ function reload() {
         >
         <button type="button" @click="desc = !desc">{{ desc ? '降序' : '升序' }}</button>
         <button type="button" @click="reset">重置</button>
+        <button v-if="!preview" type="button" @click="clearPreferences">恢复默认视图</button>
       </div>
       <p role="status" v-if="status">{{ status }}</p>
       <p v-if="start && end && start > end" role="alert">结束日期不能早于开始日期。</p>
       <div v-if="narrowing" class="tool-summary">
+        <span v-if="dateKey && (start || end)"
+          >{{ dates.find((f) => f.id === dateKey)?.name }} · {{ start || '起始' }} 至
+          {{ end || '不限' }}
+        </span>
+        <span v-if="previous">对比 {{ previous[0] }} 至 {{ previous[1] }}</span>
         图表和指标已按筛选结果更新 <button type="button" @click="reset">清除筛选</button>
+      </div>
+    </section>
+    <section class="tool-kpis" aria-label="数据概览">
+      <article>
+        <span>{{ narrowing ? '匹配记录' : '全部记录' }}</span>
+        <div>
+          <b>{{ formatValue(filtered.length) }}</b
+          ><small>条</small>
+        </div>
+        <small v-if="previous">上期 {{ formatValue(priorRows.length) }} 条</small>
+      </article>
+      <article
+        v-for="(m, i) in metrics"
+        :key="i"
+        :title="m.where ? m.where.field + ' = ' + m.where.equals : m.operation + ' ' + m.value"
+      >
+        <span>{{ m.title }}</span>
+        <div>
+          <b>{{ formatValue(m.number) }}</b
+          ><small v-if="m.number !== null">{{ m.unit }}</small>
+        </div>
+        <small v-if="previous"
+          >上期 {{ formatValue(m.prior ?? null) }}{{ m.prior != null ? m.unit : '' }}</small
+        >
+      </article>
+    </section>
+    <div
+      v-if="profile.charts.length"
+      class="tool-charts"
+      :class="{ 'charts-below': !source.length }"
+    >
+      <ToolChart
+        v-for="(chart, i) in profile.charts"
+        :key="i"
+        :chart="chart"
+        @detail="(point) => showDetail(i, point)"
+        :fields="fields"
+        :rows="filtered"
+        :prior="previous ? priorRows : undefined"
+      />
+    </div>
+    <section class="tool-records" aria-label="记录管理" ref="listHost" tabindex="-1">
+      <div class="tool-drill" v-if="drill && detail" role="status">
+        <span>{{ detail.title }} · {{ drill.label }} · {{ listRows.length }} 条</span>
+        <button type="button" @click="drill = undefined">退出明细</button>
       </div>
       <div v-if="!visible.length" class="tool-empty">
         <Icon :name="source.length ? 'search' : 'table'" :size="28" />
@@ -477,7 +647,10 @@ function reload() {
           <button type="button" :disabled="busy" @click="close">
             {{ mode === 'view' ? '关闭' : '取消' }}
           </button>
-          <button type="button" v-if="stale" @click="reload">重新载入</button>
+          <button type="button" class="tool-primary" v-if="blockedEvent" @click="openBlockingFlow">
+            查看对应流程
+          </button>
+          <button type="button" v-else-if="stale" @click="reload">重新载入</button>
           <button
             type="button"
             class="tool-primary"

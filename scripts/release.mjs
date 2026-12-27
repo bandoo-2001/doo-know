@@ -172,8 +172,9 @@ try {
     builtAt: new Date().toISOString(),
     sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
-    // Earlier readers reject To Doo calendar records with separate VTODO timings.
-    databaseCompatibility: 9,
+    // Generation 9's strict readers reject archived projects, private tool fields
+    // and document-site source IDs, and do not honor cancelled workflow steps.
+    databaseCompatibility: 10,
   };
   writeFileSync(join(stage, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   const name = `dooknow-${version}-linux-x64.tar.gz`;

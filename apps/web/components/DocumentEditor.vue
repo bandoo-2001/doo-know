@@ -40,6 +40,7 @@ const emit = defineEmits<{
   'upload-files': [files: File[]];
   'stats-change': [statistics: DocumentStatistics];
   'replace-image': [target: ImageReplacementTarget];
+  'recognize-image': [src:string];
 }>();
 const root = ref<HTMLElement>(),
   mount = ref<HTMLElement>(),
@@ -934,6 +935,11 @@ function insertTable(rows: number, columns: number) {
   props.session.sealHistory();
   return editor.chain().focus().insertTable({ rows, cols: columns, withHeaderRow: true }).run();
 }
+function recognizeImage(){
+  if(!editor || props.shareToken || props.readOnly || !imageActive.value)return;
+  const node=editor.state.doc.nodeAt(imagePosition);
+  if(node?.type.name==='image')emit('recognize-image',node.attrs.src);
+}
 function requestImageReplacement() {
   if (!editor || props.readOnly || !imageActive.value) return;
   const node = editor.state.doc.nodeAt(imagePosition);
@@ -1212,6 +1218,9 @@ onBeforeUnmount(() => {
           <Icon name="check" :size="15" />应用图片说明
         </button>
         <div class="context-tools-actions">
+          <button v-if="!shareToken&&!readOnly" type="button" aria-label="识别图片文字" @click="recognizeImage">
+            <Icon name="file" :size="15"/>识别文字
+          </button>
           <button type="button" aria-label="预览图片" @click="previewImage">
             <Icon name="eye" :size="15" />预览图片
           </button>

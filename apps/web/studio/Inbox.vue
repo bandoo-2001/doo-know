@@ -5,14 +5,23 @@ import type { NoteDocument } from '../../../shared/contracts';
 import type { InboxItem } from './inbox';
 import { api } from '../api';
 import { uuid } from './mini';
+import { pageMemory } from './page-memory';
 
-const props = defineProps<{ items: InboxItem[]; data: Studio; saving: boolean }>();
+const props = defineProps<{
+  items: InboxItem[];
+  data: Studio;
+  saving: boolean;
+  scope?: string;
+  dirty?: boolean;
+  version?: number;
+}>();
 const emit = defineEmits<{
   save: [];
   open: [item: InboxItem];
   updated: [id: string];
   quick: [id: string];
   projects: [];
+  'task-drafts': [items: { key: string; title: string; noteId?: string }[]];
 }>();
 const scope = ref('全部'),
   query = ref(''),
@@ -24,7 +33,8 @@ const title = ref(''),
   sending = ref(false),
   message = ref(''),
   error = ref('');
-const project = computed(() => props.data.projects.find((p) => p.id === projectId.value));
+const choices = computed(() => props.data.projects.filter((p) => !p.archivedAt));
+const project = computed(() => choices.value.find((p) => p.id === projectId.value));
 const labels = { notes: '笔记与剪藏', files: '文件', tasks: '任务' };
 const filtered = computed(() => {
   const term = query.value.trim().toLocaleLowerCase();
@@ -39,34 +49,202 @@ const filtered = computed(() => {
   );
 });
 watch([query, unassigned, scope], () => (limit.value = 25));
-function associate(item: InboxItem) {
-  const target = project.value?.[item.section];
-  if (!target || target.includes(item.reference) || props.saving) return;
-  error.value = '';
-  if (target.length >= 1000 || item.reference.length > 2048) {
-    error.value = '项目已达到关联数量或路径长度上限。';
-    return;
+const selected = ref<string[]>([]);
+const visibleItems = computed(() => filtered.value.slice(0, limit.value));
+const selection = computed(() => {
+  const selectedKeys = new Set(selected.value);
+  return props.items.filter((item) => selectedKeys.has(item.key));
+});
+const allVisible = computed(
+  () =>
+    visibleItems.value.length > 0 &&
+    visibleItems.value.every((item) => selected.value.includes(item.key)),
+);
+const batchBusy = computed(() => props.saving || props.dirty);
+const report = ref<string[]>([]);
+type BatchLink = { section: InboxItem['section']; reference: string };
+type UndoBatch = {
+  version: number;
+  projectId?: string;
+  links: BatchLink[];
+  reading: Studio['reading'];
+};
+const receipt = pageMemory(props.scope, 'inbox-undo');
+function savedReceipt(): UndoBatch | undefined {
+  try {
+    const r = JSON.parse(receipt.read() || 'null');
+    if (r && r.version === props.version && Array.isArray(r.links) && Array.isArray(r.reading))
+      return r;
+  } catch {
+    /* Ignore invalid legacy state. */
   }
-  target.push(item.reference);
-  message.value = '已关联「' + item.title + '」到「' + project.value!.name + '」';
+}
+const undoBatch = ref<UndoBatch | undefined>(savedReceipt());
+let recording = false;
+function selectVisible() {
+  const next = new Set(selected.value);
+  for (const item of visibleItems.value)
+    if (allVisible.value) next.delete(item.key);
+    else next.add(item.key);
+  selected.value = Array.from(next);
+}
+function clearSelected() {
+  selected.value = [];
+  report.value = [];
+}
+function announce(result: string[], n: number, skipped: number, failures: number) {
+  selected.value = [];
+  report.value = result;
+  message.value = '已处理 ' + n + ' 项 · 跳过 ' + skipped + ' 项 · 失败 ' + failures + ' 项';
+  error.value = '';
+}
+function batch(action: 'project' | 'reading', items = selection.value) {
+  if (batchBusy.value || !items.length || (action === 'project' && !project.value)) return;
+  const target = project.value;
+  const undo: UndoBatch = {
+    version: props.version ?? 0,
+    projectId: action === 'project' ? target?.id : undefined,
+    links: [],
+    reading: [],
+  };
+  const lines: string[] = [];
+  let skipped = 0,
+    failed = 0;
+  for (const item of items) {
+    if (action === 'project' && target) {
+      const values = target[item.section];
+      if (values.includes(item.reference)) {
+        skipped++;
+        lines.push(item.title + ' · 已关联');
+        continue;
+      }
+      if (values.length >= 1000 || item.reference.length > 2048) {
+        failed++;
+        lines.push(item.title + ' · 已达到项目关联或路径长度限制');
+        continue;
+      }
+      values.push(item.reference);
+      undo.links.push({ section: item.section, reference: item.reference });
+    } else {
+      if (!item.canRead || !item.id) {
+        skipped++;
+        lines.push(item.title + ' · 不支持加入阅读');
+        continue;
+      }
+      if (props.data.reading.some((r) => r.source === item.id)) {
+        skipped++;
+        lines.push(item.title + ' · 已在阅读列表');
+        continue;
+      }
+      if (props.data.reading.length >= 2000) {
+        failed++;
+        lines.push(item.title + ' · 阅读列表已满');
+        continue;
+      }
+      const r = {
+        id: uuid(),
+        name: item.title.slice(0, 120),
+        source: item.id,
+        progress: 0,
+        quotes: [],
+      };
+      undo.reading.push({ ...r, quotes: [] });
+      props.data.reading.unshift(r);
+    }
+    lines.push(
+      item.title + ' · ' + (action === 'project' ? '关联到「' + target!.name + '」' : '已加入阅读'),
+    );
+  }
+  const count = undo.links.length + undo.reading.length;
+  announce(lines, count, skipped, failed);
+  if (!count) return;
+  undoBatch.value = undo;
+  recording = true;
   emit('save');
 }
-function readLater(item: InboxItem) {
-  if (!item.canRead || !item.id || item.inReading || props.saving) return;
-  error.value = '';
-  if (props.data.reading.length >= 2000) {
-    error.value = '阅读列表已满，请先整理。';
-    return;
+watch([() => props.version, batchBusy], () => {
+  if (batchBusy.value || !undoBatch.value || props.version === undefined) return;
+  if (recording) {
+    undoBatch.value.version = props.version;
+    recording = false;
+    receipt.write(JSON.stringify(undoBatch.value));
+  } else if (undoBatch.value.version !== props.version) {
+    undoBatch.value = undefined;
+    receipt.write();
   }
-  props.data.reading.unshift({
-    id: uuid(),
-    source: item.id,
-    name: item.title.slice(0, 120),
-    progress: 0,
-    quotes: [],
-  });
-  message.value = '「' + item.title + '」已加入阅读列表';
-  emit('save');
+});
+function undo() {
+  const recent = undoBatch.value;
+  if (
+    !recent ||
+    batchBusy.value ||
+    (props.version !== undefined && props.version !== recent.version)
+  )
+    return;
+  const p = props.data.projects.find((p) => p.id === recent.projectId);
+  if (!confirm('仅撤销上次批量添加的关联或未改动的阅读项，不会删除笔记与文件。继续吗？')) return;
+  let count = 0;
+  if (p)
+    for (const { section, reference } of recent.links) {
+      if (!['notes', 'files', 'tasks'].includes(section)) continue;
+      const i = p[section].indexOf(reference);
+      if (i !== -1) {
+        p[section].splice(i, 1);
+        count++;
+      }
+    }
+  for (const r of recent.reading) {
+    const at = props.data.reading.findIndex(
+      (current) =>
+        current.id === r.id &&
+        current.name === r.name &&
+        current.source === r.source &&
+        current.progress === 0 &&
+        !current.quotes.length &&
+        !current.sourceVersion &&
+        current.page === undefined,
+    );
+    if (at !== -1) {
+      props.data.reading.splice(at, 1);
+      count++;
+    }
+  }
+  const untouched = recent.links.length + recent.reading.length - count;
+  undoBatch.value = undefined;
+  receipt.write();
+  clearSelected();
+  message.value =
+    '已撤销 ' + count + ' 项' + (untouched ? '，保留已变更的 ' + untouched + ' 项' : '');
+  if (count) emit('save');
+}
+function taskDrafts() {
+  if (!selection.value.length || batchBusy.value) return;
+  const drafts = selection.value
+    .filter((item) => item.section !== 'tasks')
+    .map((item) => ({
+      key: item.key,
+      title: item.title.slice(0, 120),
+      noteId: item.section === 'notes' ? item.id : undefined,
+    }));
+  const ignored = selection.value.length - drafts.length;
+  report.value = selection.value
+    .filter((item) => item.section === 'tasks')
+    .map((item) => item.title + ' · 已是任务，跳过');
+  message.value = '待核对 ' + drafts.length + ' 项 · 已是任务 ' + ignored + ' 项';
+  if (drafts.length) emit('task-drafts', drafts);
+  selected.value = [];
+}
+function associate(item: InboxItem) {
+  if (batchBusy.value) return;
+  const previous = selected.value;
+  batch('project', [item]);
+  selected.value = previous;
+}
+function readLater(item: InboxItem) {
+  if (batchBusy.value) return;
+  const previous = selected.value;
+  batch('reading', [item]);
+  selected.value = previous;
 }
 let pending: { title: string; markdown: string; sourceUrl: string; requestId: string } | undefined;
 async function capture() {
@@ -141,20 +319,56 @@ defineExpose({
       <label><input type="checkbox" v-model="unassigned" />仅待分流</label>
       <strong>{{ filtered.length }} 项</strong>
       <div class="ui-toolbar">
-        <select v-if="data.projects.length" aria-label="分流到项目" v-model="projectId">
+        <select v-if="choices.length" aria-label="分流到项目" v-model="projectId">
           <option value="">选择目标项目</option>
-          <option v-for="p in data.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+          <option v-for="p in choices" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
         <button @click="emit('projects')">
           {{ data.projects.length ? '管理项目' : '创建项目' }}
         </button>
       </div>
     </div>
-    <p class="hint">关联项目或加入阅读列表后，原件会留在原处。</p>
+    <div class="batch-actions">
+      <label
+        ><input
+          type="checkbox"
+          aria-label="全选当前显示项"
+          :checked="allVisible"
+          :disabled="!visibleItems.length"
+          @change="selectVisible"
+        />
+        本页全选</label
+      >
+      <strong>已选 {{ selection.length }}</strong>
+      <template v-if="selection.length">
+        <button class="quiet" @click="clearSelected">清空已选</button>
+        <button :disabled="batchBusy || !project" class="accent" @click="batch('project')">
+          {{ project ? '批量关联项目' : '请先选项目' }}
+        </button>
+        <button :disabled="batchBusy" @click="batch('reading')">批量稍后阅读</button>
+        <button :disabled="batchBusy" @click="taskDrafts">生成任务草稿</button>
+      </template>
+      <button v-if="undoBatch" :disabled="batchBusy" @click="undo">撤销上次分流</button>
+    </div>
+    <p class="hint">
+      原件保留。撤销只处理最近一批新关联，工作台再次修改后失效。任务草稿需另行确认。
+    </p>
+    <details v-if="report.length">
+      <summary>分流明细 · {{ report.length }} 项</summary>
+      <p v-for="(line, i) in report" :key="i">{{ line }}</p>
+    </details>
     <p role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
     <p v-if="!filtered.length">暂无符合条件的收集项。</p>
-    <article v-for="item in filtered.slice(0, limit)" class="tile" :key="item.key">
+    <article v-for="item in visibleItems" class="tile" :key="item.key">
+      <label class="item-select">
+        <input
+          type="checkbox"
+          :aria-label="'选择 ' + item.title"
+          v-model="selected"
+          :value="item.key"
+        />
+      </label>
       <div class="inbox-content">
         <button
           v-if="item.id"
@@ -181,12 +395,16 @@ defineExpose({
       <div class="ui-toolbar">
         <button
           v-if="project"
-          :disabled="saving || project[item.section].includes(item.reference)"
+          :disabled="batchBusy || project[item.section].includes(item.reference)"
           @click="associate(item)"
         >
           {{ project[item.section].includes(item.reference) ? '已关联' : '关联项目' }}
         </button>
-        <button v-if="item.canRead && !item.inReading" :disabled="saving" @click="readLater(item)">
+        <button
+          v-if="item.canRead && !item.inReading"
+          :disabled="batchBusy"
+          @click="readLater(item)"
+        >
           稍后阅读
         </button>
       </div>
@@ -195,6 +413,45 @@ defineExpose({
   </section>
 </template>
 <style scoped>
+.batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px;
+}
+.batch-actions button {
+  font-size: 14px;
+}
+.inbox-view .item-select,
+.batch-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 28px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.inbox-content {
+  flex: 1 1 120px;
+}
+.inbox-view article.tile:has(.item-select input:checked) {
+  background: var(--blue-soft);
+}
+@media (max-width: 640px) {
+  .inbox-view article .ui-toolbar {
+    flex: 1 1 100%;
+    padding-inline-start: 35px;
+  }
+  .batch-actions button {
+    flex: auto;
+    min-height: 42px;
+  }
+}
+
 .inbox-view .idea-capture {
   display: grid;
   grid-template-columns: minmax(125px, 1fr) minmax(180px, 2fr) auto;

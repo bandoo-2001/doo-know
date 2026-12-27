@@ -15,11 +15,17 @@ const MCPSettings = asyncPanel(() => import('./MCPSettings.vue'));
 const AccountSettings = asyncPanel(() => import('./AccountSettings.vue'));
 const AboutSettings = asyncPanel(() => import('./AboutSettings.vue'));
 const StatusSettings = asyncPanel(() => import('./StatusSettings.vue'));
-const props = defineProps<{ section: SettingsSection; username: string }>();
+const props = defineProps<{
+  section: SettingsSection;
+  username: string;
+  conflictId?: string;
+  backLabel?: string;
+}>();
 const emit = defineEmits<{
   settings: [section: SettingsSection];
   back: [];
   'sync-settings': [];
+  'open-thread': [id: string];
   logout: [];
   'open-note': [id: string];
   'preferences-changed': [];
@@ -49,9 +55,12 @@ const heading = computed(
               </option>
             </select>
           </label>
-          <AButton class="settings-return-button" aria-label="返回笔记" @click="emit('back')"
+          <AButton
+            class="settings-return-button"
+            :aria-label="backLabel || '返回笔记'"
+            @click="emit('back')"
             ><template #icon><Icon class="settings-button-icon" name="back" :size="16" /></template
-            ><span class="settings-return-full">返回笔记</span
+            ><span class="settings-return-full">{{ backLabel || '返回笔记' }}</span
             ><span class="settings-return-short">返回</span></AButton
           >
         </div>
@@ -69,17 +78,22 @@ const heading = computed(
       @changed="emit('changed')"
     />
     <template v-else-if="section === 'git'">
-      <div><AButton @click="emit('sync-settings')"><Icon name="cloud" :size="16"/>自动同步与隐私范围</AButton></div>
+      <div>
+        <AButton @click="emit('sync-settings')"
+          ><Icon name="cloud" :size="16" />自动同步与隐私范围</AButton
+        >
+      </div>
       <GitSettings @changed="emit('changed')" />
     </template>
     <StatusSettings
+      :conflict-id="conflictId"
       v-else-if="section === 'status'"
       @settings="emit('settings', $event)"
       @open-note="emit('open-note', $event)"
       @changed="emit('changed')"
     />
     <SearchSettings v-else-if="section === 'search'" @open-status="emit('settings', 'status')" />
-    <AiSettings v-else-if="section === 'ai'" />
+    <AiSettings v-else-if="section === 'ai'" @open-thread="(id) => emit('open-thread', id)" />
     <BackupSettings v-else-if="section === 'backup'" @open-note="emit('open-note', $event)" />
     <MCPSettings v-else-if="section === 'mcp'" />
     <AccountSettings

@@ -21,7 +21,7 @@ const routes = {
 } as const;
 export type StudioRoute = keyof typeof routes;
 
-export async function expectStudio(page: Page, name: StudioRoute) {
+export async function expectStudio(page: Page, name: StudioRoute, state = '已同步') {
   const expected = new URLSearchParams(routes[name]);
   await expect(page).toHaveURL(
     ({ searchParams }) =>
@@ -29,7 +29,7 @@ export async function expectStudio(page: Page, name: StudioRoute) {
       ['app', 'tool'].every((key) => searchParams.get(key) === expected.get(key)),
   );
   const studio = page.locator('.studio');
-  await expect(studio.locator('.studio-head .status')).toHaveText('已同步');
+  await expect(studio.locator('.studio-head .status')).toHaveText(state);
   return studio;
 }
 

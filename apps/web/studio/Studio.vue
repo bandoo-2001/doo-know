@@ -2,6 +2,10 @@
 import type { AiLaunch } from '../../../shared/ai-contracts';
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { newestEntries } from '../notebook-home';
+import type { TaskIdea } from '../../../shared/studio-targets';
+import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
+import type { MediaSource } from './media-source';
+import ObjectShortcuts from '../components/ObjectShortcuts.vue';
 import Icon from '../components/Icon.vue';
 import Notifications from './Notifications.vue';
 import { api } from '../api';
@@ -20,6 +24,9 @@ import type { WorkspaceRoute } from '../navigation';
 import type { AppLocation } from '../app-catalog';
 import { asyncPanel } from '../async-panel';
 import './studio.css';
+import { useStudioSave } from './use-studio-save';
+import StudioStorage from './StudioStorage.vue';
+import { completeTaskPages } from './task-pages';
 
 // The dashboard and inbox share a snapshot. Load each independent editor only when opened.
 const Media = asyncPanel(() => import('./Media.vue'));
@@ -35,12 +42,20 @@ const CrossFolders = asyncPanel(() => import('./CrossFolders.vue'));
 
 const props = defineProps<{
   page: StudioPage;
+  previous?: WorkspaceRoute;
+  mediaSource?: MediaSource;
+  backLabel?: string;
   destination: WorkspaceRoute;
   tree: TreeEntry[];
   recentVisits?: string[];
   draftScope?: import('../drafts').DraftScope;
 }>();
 const emit = defineEmits<{
+  'task-drafts': [items: TaskIdea[]];
+  reminder: [card: ToDooReminderCard];
+  conflict: [id?: string];
+  recognize: [source: MediaSource];
+  insert: [text: string];
   file: [id: string, page?: number];
   ask: [input: AiLaunch];
   open: [id: string, line?: number];
@@ -79,12 +94,16 @@ const model = ref<StudioSnapshot>(),
   error = ref(''),
   notice = ref(''),
   loading = ref(false),
-  saving = ref(false),
-  dirty = ref(false),
+  taskProgress = ref(''),
   drag = ref(-1);
+const { initialize, saving, dirty, problem, cached, conflicts, resolve, save } =
+  useStudioSave(model);
+let mounted = true;
+onBeforeUnmount(() => (mounted = false));
 function publication(target: 'blog' | 'sites' | 'light-apps' | 'shares' | 'folders', id?: string) {
   if (target === 'light-apps') emit('go', { app: target, form: id });
-  else if (target === 'blog') emit('go', { app: 'blog' });
+  else if (target === 'blog')
+    emit('go', { app: 'blog', ...(id ? { appSection: 'articles', post: id } : {}) });
   else emit('go', { app: 'blog', tool: target, site: id });
 }
 const entries = computed(() => {
@@ -207,8 +226,8 @@ async function load() {
   notice.value = '';
   try {
     const snapshot = await api<StudioSnapshot>('/api/studio');
-    model.value = snapshot;
-    dirty.value = false;
+    if (!mounted) return;
+    initialize(snapshot);
     linkedEvents.value = undefined;
     if (
       !['今日工作台', '统一收集箱', '关系地图', '项目空间', '排期与统计', 'Mini 数据库'].includes(
@@ -220,10 +239,24 @@ async function load() {
       todo.value = await api<ToDooSnapshot>(
         '/api/to-doo/state?kinds=list,task,occurrence,timeBlock,calendarEvent,habit,habitEntry,focusSession,reminderEvent&limit=1000',
       );
+      if (page.value !== '排期与统计') {
+        try {
+          todo.value = await completeTaskPages(todo.value, (url) => api<ToDooSnapshot>(url), {
+            isCurrent: () => mounted,
+            progress: (n, max) => (taskProgress.value = '补全任务记录 ' + n + ' / ' + max),
+          });
+        } catch (e) {
+          notice.value = '仅显示已载入部分，请刷新后核对。' + (e instanceof Error ? e.message : '');
+        } finally {
+          taskProgress.value = '';
+        }
+      }
       try {
-        if (todo.value)
-          linkedEvents.value = await loadAgendaLinks(todo.value, snapshot.data.projects, (url) =>
-            api<ToDooSnapshot>(url),
+        if (todo.value && mounted)
+          linkedEvents.value = await loadAgendaLinks(
+            todo.value,
+            model.value!.data.projects,
+            (url) => api<ToDooSnapshot>(url),
           );
       } catch (e) {
         notice.value = String(e);
@@ -236,24 +269,6 @@ async function load() {
     error.value = String(e);
   } finally {
     loading.value = false;
-  }
-}
-async function save() {
-  dirty.value = true;
-  if (!model.value || saving.value) return;
-  saving.value = true;
-  error.value = '';
-  try {
-    while (dirty.value) {
-      dirty.value = false;
-      const result = await api<{ version: number }>('/api/studio', 'PUT', model.value);
-      model.value.version = result.version;
-    }
-  } catch (e) {
-    dirty.value = true;
-    error.value = String(e);
-  } finally {
-    saving.value = false;
   }
 }
 function reorder(to: number) {
@@ -277,7 +292,12 @@ defineExpose({
   requestLeave: () =>
     !saving.value &&
     (activeEditor.value?.requestLeave?.() ?? true) &&
-    (!dirty.value || confirm('工作台有未保存的修改，仍要离开吗？')),
+    (!dirty.value ||
+      confirm(
+        cached.value
+          ? '还有未提交的修改，已在本标签页暂存。继续离开？'
+          : '本页修改尚未保存，离开可能丢失。确认离开？',
+      )),
 });
 onMounted(load);
 </script>
@@ -285,11 +305,23 @@ onMounted(load);
   <div class="studio">
     <AppSectionNav
       :destination="destination"
+      :back-label="backLabel"
       @go="emit('go', $event)"
       @settings="emit('settings', $event)"
     >
+      <StudioStorage v-if="model" :data="model.data" />
       <span class="status">{{
-        loading ? '载入中' : saving ? '正在保存' : dirty ? '有未保存的修改' : model ? '已同步' : ''
+        loading
+          ? taskProgress || '载入中'
+          : saving
+            ? '正在保存'
+            : dirty
+              ? '未提交'
+              : editing
+                ? '正在编辑'
+                : model
+                  ? '已同步'
+                  : ''
       }}</span
       ><button
         v-if="page !== '文档站' && page !== '轻应用'"
@@ -304,19 +336,38 @@ onMounted(load);
       </button>
     </AppSectionNav>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div class="line" v-if="dirty && model && !saving">
-      <button @click="save">重试保存</button><button @click="exportCopy">导出编辑副本</button>
-    </div>
+    <section v-if="problem && model && !saving" class="studio-recovery" role="alert">
+      <strong>{{ problem }}</strong>
+      <div v-if="conflicts.length" class="conflict-records">
+        <article v-for="(entry, i) in conflicts" :key="i">
+          <b>{{ entry.path }}</b>
+          <div>本页　{{ entry.local }}</div>
+          <div>服务器　{{ entry.remote }}</div>
+        </article>
+      </div>
+      <div class="ui-toolbar" v-if="dirty">
+        <template v-if="conflicts.length">
+          <button @click="resolve('local')">冲突用本页</button
+          ><button @click="resolve('remote')">冲突用服务器</button>
+        </template>
+        <button v-else class="accent" @click="save">重试保存</button>
+        <button @click="exportCopy">导出编辑副本</button>
+        <small>{{ cached ? '本页已暂存，尚未写入服务器' : '仅保留在当前页面' }}</small>
+      </div>
+    </section>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-else-if="todo?.page.truncated">任务仅统计当前已载入的数据。</p>
     <template v-if="model && (!loading || page === '轻应用')">
       <MiniData
+        :version="model.version"
+        :dirty="dirty"
         ref="activeEditor"
         :location="destination"
         @locate="(location, replace) => emit('locate', location, replace)"
         :scope="model.scope"
         :saving="saving"
         @link="openVisited"
+        @design="(id) => emit('go', { app: 'light-apps', form: id })"
         v-if="page === 'Mini 数据库'"
         :data="model.data"
         :links="links"
@@ -325,6 +376,8 @@ onMounted(load);
       <template v-else-if="page === '排期与统计'"
         ><Planner
           ref="activeEditor"
+          :initial-date="previous?.date"
+          :initial-list="previous?.list"
           v-if="todo"
           :todo="todo"
           :projects="model.data.projects"
@@ -334,6 +387,7 @@ onMounted(load);
           @refresh="load"
       /></template>
       <Relations
+        ref="activeEditor"
         :todo="linkedEvents || todo"
         :entries="entries"
         :scope="model.scope"
@@ -348,6 +402,7 @@ onMounted(load);
         @task="(id) => emit('task', id)"
         @ask="(req) => emit('ask', req)" />
       <Projects
+        :scope="model.scope"
         :selected="destination.project"
         @list="
           (id) => emit('go', { app: 'to-doo', appSection: 'tasks', list: id, taskFilter: 'all' })
@@ -379,9 +434,10 @@ onMounted(load);
         ref="activeEditor"
         :scope="model.scope"
         :version="model.version"
-        @open="id => emit('go',{app:'light-apps',run:id})"
-        @settings="emit('settings','ai')"
+        @open="(id) => emit('go', { app: 'light-apps', run: id })"
+        @settings="emit('settings', 'ai')"
         :selected="destination.form"
+        :event-id="destination.event"
         @select="(form) => emit('locate', { form })"
         :key="model.scope"
         :data="model.data"
@@ -398,23 +454,30 @@ onMounted(load);
       <Media
         ref="activeEditor"
         :key="destination.tool"
+        :source="mediaSource"
+        @insert="(text) => emit('insert', text)"
         :mode="destination.tool === 'ocr' ? 'ocr' : 'reading'"
         v-else-if="page === '媒体与识别'"
         :scope="model.scope"
         :entries="entries"
         @open="(id) => emit('open', id)" />
       <Inbox
+        :scope="model.scope"
+        :dirty="dirty"
+        :version="model.version"
         v-else-if="page === '统一收集箱'"
         ref="activeEditor"
         :data="model.data"
         :items="inbox"
         :saving="saving || dirty"
+        @task-drafts="(items) => emit('task-drafts', items)"
         @open="openCollected"
         @save="save"
         @updated="updated"
         @quick="(id) => emit('quick', id)"
         @projects="emit('go', { app: 'projects' })" />
       <Reading
+        :scope="model.scope"
         ref="activeEditor"
         :saving="saving || loading"
         @clip="(clip) => emit('clip', clip)"
@@ -431,6 +494,7 @@ onMounted(load);
         :scope="model.scope"
         @open="(id) => emit('open', id)" />
       <LibraryReview
+        :entries="entries"
         v-else-if="page === '资料与隐私'"
         ref="activeEditor"
         :key="destination.tool || 'files'"
@@ -441,11 +505,13 @@ onMounted(load);
               ? '同步设置'
               : '文件检查'
         "
+        @recognize="(value) => emit('recognize', value)"
         @navigate="publication"
         :scope="model.scope"
         @settings="(id) => emit('settings', id)"
         @open="(id) => emit('open', id)" />
       <template v-else>
+        <ObjectShortcuts />
         <div class="today-actions ui-section-heading">
           <div>
             <strong :title="today">{{ todayLabel }}</strong>
@@ -587,10 +653,11 @@ onMounted(load);
               v-else
               :scope="model.scope"
               @thread="(id) => emit('ask', { threadId: id, job: 'ask', question: '', noteIds: [] })"
+              @reminder="(card) => emit('reminder', card)"
               @action="
-                (key) => {
-                  if (key === 'flow') emit('go', { app: 'light-apps' });
-                  else if (key === 'status') emit('settings', 'status');
+                (key, id) => {
+                  if (key === 'flow') emit('go', { app: 'light-apps', event: id });
+                  else if (key === 'status') emit('conflict', id);
                   else emit('quick', 'notifications');
                 }
               "

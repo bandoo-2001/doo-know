@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { projectPeriod, type ProjectFocus, type AiLaunch } from '../../../shared/ai-contracts';
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { pageMemory } from './page-memory';
 import type { Studio } from '../../../shared/studio';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
@@ -8,6 +9,7 @@ import { uuid, download } from './mini';
 import { calendarLinks, projectAgenda } from './project-agenda';
 const props = defineProps<{
   data: Studio;
+  scope?: string;
   entries: TreeEntry[];
   todo?: ToDooSnapshot;
   selected?: string;
@@ -97,13 +99,116 @@ const inRange = (at: string) => !range.value || (at >= range.value.first && at <
 const current = ref(props.selected || ''),
   text = ref(''),
   search = ref('');
+type Project = Studio['projects'][number];
+const visibleStatus = ref<'日常' | '进行中' | '已完成' | '已归档'>('日常');
+const projectQuery = ref('');
+const status = (p: Project) => (p.archivedAt ? '已归档' : p.completedAt ? '已完成' : '进行中');
 const project = computed(
-  () => props.data.projects.find((p) => p.id === current.value) || props.data.projects[0],
+  () =>
+    props.data.projects.find((p) => p.id === current.value) ||
+    props.data.projects.find((p) => !p.archivedAt) ||
+    props.data.projects[0],
 );
 const unavailable = computed(() => !!current.value && current.value !== project.value?.id);
+const choices = computed(() =>
+  props.data.projects.filter(
+    (p) =>
+      (visibleStatus.value === '日常' ? !p.archivedAt : status(p) === visibleStatus.value) &&
+      p.name.toLocaleLowerCase().includes(projectQuery.value.trim().toLocaleLowerCase()),
+  ),
+);
 const appointmentDay = ref('');
-const requestLeave = () => !text.value.trim() || confirm('放弃尚未添加到项目的日志？');
-defineExpose({ hasUnsavedChanges: () => !!text.value.trim(), requestLeave });
+const panes = ['概览', '资料', '行动', '日志', '助手'] as const;
+type Pane = (typeof panes)[number];
+const pane = ref<Pane>('概览');
+const journalDay = ref('');
+const logInput = ref<HTMLInputElement>();
+const projectLinks = ref<HTMLDetailsElement>();
+const sectionNav = ref<HTMLElement>();
+const editedLog = ref<{ at: string; previous: string }>();
+const prompts = ref<Record<string, string>>({});
+const cached = ref(false);
+const lastLaunched = ref('');
+let switching = false;
+const currentId = computed(() => (unavailable.value ? undefined : project.value?.id));
+function memory(id: string) {
+  return pageMemory(props.scope, 'project', id);
+}
+function changePane(value: Pane, focusInput = false) {
+  pane.value = value;
+  if (currentId.value) pageMemory(props.scope, 'project-view', currentId.value).write(value);
+  void nextTick(() => {
+    if (focusInput) logInput.value?.focus();
+    else if (sectionNav.value && sectionNav.value.getBoundingClientRect().top < 0)
+      sectionNav.value.scrollIntoView({ block: 'start' });
+  });
+}
+function revealLinks() {
+  if (!projectLinks.value) return;
+  projectLinks.value.open = true;
+  projectLinks.value.scrollIntoView({ block: 'center' });
+  projectLinks.value.querySelector('input')?.focus({ preventScroll: true });
+}
+const customQuestion = computed(() => question.value !== template.value.text);
+const journalDirty = computed(() => !!editedLog.value || !!text.value.trim());
+const changed = computed(() => journalDirty.value || Object.keys(prompts.value).length > 0);
+function stash() {
+  if (!currentId.value || switching) return;
+  cached.value = memory(currentId.value).write(
+    changed.value
+      ? JSON.stringify({
+          questions: prompts.value,
+          template: templateIndex.value,
+          text: text.value,
+          editedLog: editedLog.value,
+        })
+      : undefined,
+  );
+}
+function requestLeave() {
+  if (
+    !changed.value ||
+    (!journalDirty.value && lastLaunched.value === question.value && cached.value)
+  )
+    return true;
+  return confirm(
+    cached.value
+      ? '项目问题或日志尚未提交，已在本标签页暂存。确认离开，稍后继续吗？'
+      : '项目问题或日志尚未提交，无法暂存。仍要放弃并离开吗？',
+  );
+}
+defineExpose({ hasUnsavedChanges: () => changed.value, requestLeave });
+function switchTemplate(e: Event) {
+  const input = e.target as HTMLSelectElement;
+  if (
+    customQuestion.value &&
+    !confirm(
+      cached.value
+        ? '自定义问题已暂存，切回此模板可以继续编辑。确认切换？'
+        : '浏览器未能暂存，仍要切换模板吗？',
+    )
+  ) {
+    input.value = String(templateIndex.value);
+    return;
+  }
+  templateIndex.value = Number(input.value);
+}
+function resetQuestion() {
+  if (!confirm('清除此模板的自定义问题并恢复默认提示？')) return;
+  question.value = template.value.text;
+}
+watch(
+  question,
+  (next) => {
+    if (switching) return;
+    if (next === template.value.text) delete prompts.value[templateIndex.value];
+    else prompts.value[templateIndex.value] = next;
+    lastLaunched.value = '';
+    stash();
+  },
+  { flush: 'sync' },
+);
+watch([text, editedLog], stash, { flush: 'sync' });
 function selectProject(e: Event) {
   const input = e.target as HTMLSelectElement;
   if (requestLeave()) current.value = input.value;
@@ -165,24 +270,62 @@ const canAsk = computed(
         template.value.job === 'ask')),
 );
 watch(
-  () => (unavailable.value ? undefined : project.value?.id),
-  () => {
+  currentId,
+  (id) => {
+    switching = true;
+    prompts.value = {};
+    editedLog.value = undefined;
     text.value = '';
+    templateIndex.value = 0;
+    cached.value = false;
+    pane.value = '概览';
+    lastLaunched.value = '';
+    if (id) {
+      const prior = pageMemory(props.scope, 'project-view', id).read() as Pane;
+      pane.value = panes.includes(prior) ? prior : '概览';
+      const stored = memory(id).read();
+      if (stored)
+        try {
+          const record = JSON.parse(stored);
+          templates.forEach((_, i) => {
+            if (typeof record?.questions?.[i] === 'string')
+              prompts.value[i] = record.questions[i].slice(0, 4000);
+          });
+          if (Number.isInteger(record?.template) && templates[record.template])
+            templateIndex.value = record.template;
+          if (typeof record?.text === 'string') text.value = record.text.slice(0, 16384);
+          if (
+            typeof record.editedLog?.at === 'string' &&
+            typeof record.editedLog?.previous === 'string'
+          )
+            editedLog.value = { at: record.editedLog.at, previous: record.editedLog.previous };
+          cached.value = true;
+        } catch {
+          /* ignore a malformed tab draft */
+        }
+    }
+    journalDay.value = '';
     search.value = '';
     sourceFilter.value = '';
     includeJournal.value = false;
-    includeTasks.value = true;
-    templateIndex.value = 0;
-    question.value = templates[0].text;
+    includeTasks.value = template.value.job === 'ask';
+    question.value = prompts.value[templateIndex.value] ?? template.value.text;
     chosen.value = candidates.value.slice(0, 8).map((e) => e.id!);
+    switching = false;
   },
-  { immediate: true },
+  { immediate: true, flush: 'sync' },
 );
-watch(templateIndex, () => {
-  question.value = template.value.text;
-  includeTasks.value = template.value.job === 'ask';
-  includeJournal.value = false;
-});
+watch(
+  templateIndex,
+  () => {
+    if (switching) return;
+    question.value = prompts.value[templateIndex.value] ?? template.value.text;
+    includeTasks.value = template.value.job === 'ask';
+    includeJournal.value = false;
+    stash();
+  },
+  { flush: 'sync' },
+);
 watch(candidates, (next, old) => {
   const ids = new Set(next.map((n) => n.id!));
   chosen.value = chosen.value.filter((id) => ids.has(id));
@@ -193,6 +336,7 @@ watch(candidates, (next, old) => {
 });
 function launch() {
   if (!canAsk.value) return;
+  lastLaunched.value = question.value;
   emit('ask', {
     job: template.value.job,
     question: question.value.trim(),
@@ -261,7 +405,9 @@ function matches(title: string, selected: boolean) {
   );
 }
 const logs = computed(() => {
-  const lines = project.value.journal.slice();
+  const lines: { at: string; text: string; manual?: boolean }[] = project.value.journal.map(
+    (item) => ({ ...item, manual: true }),
+  );
   for (const note of notes.value)
     if (project.value.notes.includes(note.id!) && note.updatedAt)
       lines.push({ at: note.updatedAt, text: '更新 · ' + note.name });
@@ -285,17 +431,79 @@ function add() {
     return;
   }
   const p = { id: uuid(), name, notes: [], tasks: [], files: [], journal: [] };
+  visibleStatus.value = '日常';
+  projectQuery.value = '';
   props.data.projects.unshift(p);
   current.value = p.id;
   emit('save');
 }
-function log() {
-  if (!text.value.trim()) return;
-  if (project.value.journal.length >= 500) {
-    alert('本项目日志已达 500 条上限');
+function renameProject() {
+  const next = prompt('新项目名称', project.value.name)?.trim();
+  if (!next || next === project.value.name) return;
+  if (next.length > 120 || props.data.projects.some((p) => p.name === next)) {
+    alert('请使用不重复的项目名称，最多 120 字。');
     return;
   }
-  project.value.journal.unshift({ at: new Date().toISOString(), text: text.value.trim() });
+  project.value.name = next;
+  emit('save');
+}
+function complete() {
+  const p = project.value;
+  if (p.completedAt) delete p.completedAt;
+  else {
+    if (!confirm('将项目标为完成？关联的任务和日程保持原状态。')) return;
+    p.completedAt = new Date().toISOString();
+  }
+  visibleStatus.value = '日常';
+  emit('save');
+}
+function archive() {
+  const p = project.value;
+  if (p.archivedAt) delete p.archivedAt;
+  else {
+    if (!confirm('归档后从日常选择中隐藏，原有链接及关联全部保留。确认归档？')) return;
+    p.archivedAt = new Date().toISOString();
+  }
+  visibleStatus.value = p.archivedAt ? '已归档' : '日常';
+  emit('save');
+}
+const visibleLogs = computed(() =>
+  journalDay.value ? logs.value.filter((l) => day(l.at) === journalDay.value) : logs.value,
+);
+function cancelLog() {
+  if (!confirm('放弃本次日志输入？')) return;
+  editedLog.value = undefined;
+  text.value = '';
+}
+function editLog(l: { at: string; text: string }) {
+  if (journalDirty.value && !confirm('放弃上次尚未提交的日志输入，编辑这条记录？')) return;
+  editedLog.value = { at: l.at, previous: l.text };
+  text.value = l.text;
+  changePane('日志', true);
+}
+function log() {
+  const content = text.value.trim();
+  if (!content) return;
+  const journal = project.value.journal;
+  const editing = editedLog.value;
+  if (editing) {
+    const matches = journal.filter(
+      (item) => item.at === editing.at && item.text === editing.previous,
+    );
+    if (matches.length !== 1) {
+      alert('日志已变化或存在相同记录，请复制当前输入后重新核对。');
+      return;
+    }
+    matches[0].text = content;
+  } else {
+    if (journal.length >= 500) {
+      alert('本项目日志已达 500 条上限');
+      return;
+    }
+    journal.unshift({ at: new Date().toISOString(), text: content });
+    journalDay.value = '';
+  }
+  editedLog.value = undefined;
   text.value = '';
   emit('save');
 }
@@ -373,6 +581,19 @@ function review() {
   <div class="project-view">
     <div class="line project-picker">
       <button class="accent" @click="add">新建项目</button>
+      <input
+        v-if="project"
+        v-model="projectQuery"
+        type="search"
+        placeholder="搜索项目"
+        aria-label="搜索项目"
+      />
+      <select v-if="project" v-model="visibleStatus" aria-label="项目范围">
+        <option>日常</option>
+        <option>进行中</option>
+        <option>已完成</option>
+        <option>已归档</option>
+      </select>
       <select
         v-if="project"
         aria-label="项目"
@@ -380,9 +601,14 @@ function review() {
         @change="selectProject"
       >
         <option v-if="unavailable" value="" disabled>重新选择项目</option>
-        <option v-for="p in data.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        <option v-if="!unavailable && !choices.includes(project)" :value="project.id" disabled>
+          {{ project.name }} · 当前
+        </option>
+        <option v-for="p in choices" :key="p.id" :value="p.id">
+          {{ p.name }}{{ status(p) === '进行中' ? '' : ' · ' + status(p) }}
+        </option>
       </select>
-      <button v-if="project && !unavailable" @click="review">导出项目复盘</button>
+      <span class="hint" v-if="project && !choices.length">当前范围没有匹配项目</span>
     </div>
     <div v-if="unavailable" class="ui-panel" role="status">
       <h3>项目已不存在或无权访问</h3>
@@ -396,6 +622,7 @@ function review() {
       <section class="project-summary ui-panel" aria-label="项目概览">
         <div>
           <h3>{{ project.name }}</h3>
+          <span class="project-state">{{ status(project) }}</span>
           <div class="ui-section-heading">
             <span>已完成 {{ done.length }} / {{ periods.length }} 期</span>
             <strong v-if="periods.length">{{ progress }}%</strong>
@@ -426,13 +653,42 @@ function review() {
           <p v-else>暂无后续安排</p>
         </div>
       </section>
+      <div class="project-actions ui-toolbar">
+        <button class="accent" @click="changePane('日志', true)">写进展</button>
+        <button @click="revealLinks">关联资料</button>
+        <button @click="review">导出项目复盘</button>
+        <details class="project-management">
+          <summary>项目管理</summary>
+          <div class="ui-toolbar">
+            <button @click="renameProject">重命名项目</button>
+            <button @click="complete">
+              {{ project.completedAt ? '重新开启项目' : '完成项目' }}
+            </button>
+            <button @click="archive">{{ project.archivedAt ? '恢复项目' : '归档项目' }}</button>
+          </div>
+        </details>
+      </div>
+      <div v-if="changed" role="status" class="project-pending">
+        {{ cached ? '本标签页有未提交的项目草稿。' : '草稿尚未提交，浏览器暂存不可用。' }}
+        <button v-if="journalDirty" @click="changePane('日志', true)">继续日志</button>
+        <button
+          v-for="(_, key) in prompts"
+          :key="key"
+          @click="
+            templateIndex = Number(key);
+            changePane('助手');
+          "
+        >
+          继续{{ templates[Number(key)].label }}
+        </button>
+      </div>
       <div class="project-tools">
         <details>
           <summary>嵌入笔记</summary>
           <p>将以下标记单独放在一行</p>
           <code v-text="'{{项目:' + project.id + '}}'"></code>
         </details>
-        <details class="project-links">
+        <details class="project-links" ref="projectLinks">
           <summary>关联资料和任务</summary>
           <div class="line">
             <input
@@ -528,8 +784,19 @@ function review() {
           </div>
         </details>
       </div>
-      <div class="grid project-lanes">
-        <section class="tile">
+      <nav class="project-nav" ref="sectionNav" aria-label="项目分区">
+        <button
+          type="button"
+          v-for="tab in panes"
+          :key="tab"
+          :aria-pressed="pane === tab"
+          @click="changePane(tab)"
+        >
+          {{ tab }}
+        </button>
+      </nav>
+      <div class="grid project-lanes" v-show="pane !== '助手' && pane !== '日志'">
+        <section v-show="pane === '概览' || pane === '资料'" class="tile">
           <h3>资料</h3>
           <p v-if="!project.notes.length && !project.files.length">尚未关联笔记或文件</p>
           <button
@@ -553,7 +820,7 @@ function review() {
             部分项目资料已移动或暂不可访问，请核对关联。
           </p>
         </section>
-        <section class="tile">
+        <section v-show="pane === '概览' || pane === '行动'" class="tile">
           <h3>任务</h3>
           <p v-if="!tasks.length">暂无关联任务</p>
           <div
@@ -576,7 +843,7 @@ function review() {
             }}</small>
           </button>
         </section>
-        <section class="tile">
+        <section v-show="pane === '概览' || pane === '行动'" class="tile">
           <h3>项目日程</h3>
           <button
             class="item"
@@ -592,12 +859,16 @@ function review() {
           </p>
         </section>
       </div>
-      <div class="project-bottom">
-        <section class="tile">
+      <div
+        class="project-bottom"
+        v-show="pane === '概览' || pane === '助手' || pane === '日志'"
+        :class="{ single: pane !== '概览' }"
+      >
+        <section v-show="pane === '概览' || pane === '助手'" class="tile">
           <h3>项目知识助手</h3>
           <p>仅检索本项目勾选的资料，发送前会核对来源。切换项目时不沿用上一个项目的问答。</p>
           <div class="line">
-            <select aria-label="分析模板" v-model="templateIndex">
+            <select aria-label="分析模板" :value="templateIndex" @change="switchTemplate">
               <option v-for="(item, i) in templates" :key="item.label" :value="i">
                 {{ item.label }}
               </option>
@@ -638,29 +909,148 @@ function review() {
           />
           <div class="line">
             <button class="accent" :disabled="!canAsk" @click="launch">预览项目问答</button>
+            <button v-if="customQuestion" @click="resetQuestion">放弃问题草稿</button>
             <span v-if="!canAsk">请关联并选择可用资料，或勾选有记录的项目任务和日志。</span>
           </div>
         </section>
-        <section class="tile">
-          <h3>工作日志</h3>
+        <section v-show="pane === '概览' || pane === '日志'" class="tile">
+          <div class="ui-section-heading">
+            <h3>工作日志</h3>
+            <label
+              >日期 <input type="date" aria-label="按日志日期筛选" v-model="journalDay"
+            /></label>
+            <button v-if="journalDay" @click="journalDay = ''">全部日期</button>
+          </div>
           <form class="line" @submit.prevent="log">
             <input
+              ref="logInput"
+              aria-label="工作日志内容"
               v-model="text"
               maxlength="16384"
               placeholder="记录进展、问题或经验"
               required
-            /><button>添加日志</button>
+            /><button class="accent" :disabled="!text.trim()">
+              {{ editedLog ? '保存日志修改' : '添加日志' }}
+            </button>
+            <button v-if="journalDirty" type="button" @click="cancelLog">放弃输入</button>
           </form>
-          <p v-for="(l, i) in logs" :key="i">
-            <time>{{ day(l.at) }}</time> {{ l.text }}
-          </p>
-          <p v-if="!logs.length">暂无工作记录</p>
+          <div v-for="(l, i) in visibleLogs" :key="l.at + '-' + i" class="project-log">
+            <p>
+              <time>{{ day(l.at) }}</time> {{ l.text }}
+            </p>
+            <button v-if="l.manual" @click="editLog(l)">编辑日志</button>
+          </div>
+          <p v-if="!visibleLogs.length">暂无工作记录</p>
         </section>
       </div>
     </template>
   </div>
 </template>
 <style scoped>
+.project-view .project-actions {
+  margin: 12px 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-view .project-management {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+}
+.project-management[open] {
+  flex-basis: 100%;
+}
+.project-management .ui-toolbar {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.project-picker input[type='search'] {
+  width: min(165px, 35%);
+  min-width: 120px;
+}
+.project-picker select[aria-label='项目范围'] {
+  flex: 0 1 110px;
+}
+.project-nav {
+  display: flex;
+  gap: 4px;
+  padding: 8px 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  margin: 10px 0;
+}
+.project-view .project-nav button {
+  flex: 0 1 84px;
+  min-width: 0;
+  border: 0;
+  font-size: 14px;
+  padding: 6px 2px;
+}
+.project-state {
+  color: var(--blue);
+  font-size: 13px;
+}
+.project-bottom.single {
+  grid-template-columns: 1fr;
+}
+.project-bottom.single .tile {
+  max-height: none;
+}
+.project-bottom form input[aria-label] {
+  min-width: 130px;
+}
+.project-log,
+.project-pending {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  padding-block: 6px;
+}
+.project-log p {
+  flex: 1;
+  min-width: 120px;
+}
+.project-log button,
+.project-pending button {
+  font-size: 13px;
+  color: var(--blue);
+  background: none;
+  border: 0;
+}
+.project-view .project-pending {
+  padding: 10px;
+  background: var(--blue-soft);
+  font-size: 13px;
+  border-radius: 10px;
+}
+@media (max-width: 640px) {
+  .project-nav button {
+    min-height: 44px;
+  }
+  .project-view .project-picker {
+    gap: 6px;
+  }
+  .project-view .project-picker input[type='search'] {
+    flex: 1 1 100px;
+  }
+  .project-view .project-picker select[aria-label='项目范围'] {
+    order: 1;
+    flex: 1 1 94px;
+  }
+  .project-view .project-actions > * {
+    flex: 1 1 120px;
+    text-align: center;
+  }
+  .project-bottom .ui-section-heading {
+    flex-wrap: wrap;
+  }
+}
+
 .project-view .project-picker {
   margin-top: 0;
 }

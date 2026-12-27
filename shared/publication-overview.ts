@@ -5,6 +5,13 @@ export type SiteOverview = {
   enabled: boolean;
   needsApproval: boolean;
   articles: number;
+  pages?: {
+    id: string;
+    title: string;
+    section: string;
+    sourceNoteId?: string;
+    end: number | null;
+  }[];
   nextExpiry: number | null;
 };
 

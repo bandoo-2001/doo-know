@@ -9,6 +9,7 @@ import {
   formFields,
   formRecord,
   lightSchema,
+  ownerColumns,
   tableSignature,
   targetTable,
   type LightSpec,
@@ -35,7 +36,18 @@ const identity = z.strictObject({
   studioVersion: z.int().nonnegative(),
   id: z.uuid(),
 });
-const creation = identity.extend({ plan: toolPlanSchema });
+const creation = identity.extend({
+  plan: toolPlanSchema,
+  source: z
+    .strictObject({
+      table: z.uuid(),
+      fields: z.array(z.uuid()).min(1).max(24),
+      app: z
+        .strictObject({ version: z.int().positive(), designVersion: z.int().nonnegative() })
+        .optional(),
+    })
+    .optional(),
+});
 const revisions = identity.extend({ version: z.int().positive() });
 const mutation = z.discriminatedUnion('action', [
   revisions.extend({ action: z.literal('delete') }),
@@ -57,6 +69,32 @@ const project = (fields: MiniTable['fields'], row: MiniRow): MiniRow => ({
   id: row.id,
   cells: Object.fromEntries(fields.map((f) => [f.id, row.cells[f.id] ?? ''])),
 });
+
+// Design revisions protect concurrent edits without rotating credentials or queue grants.
+export function designRevision(db: AppDatabase, id: string) {
+  return Number(
+    db.prepare('SELECT revision FROM light_design_revisions WHERE id=?').pluck().get(id) || 0,
+  );
+}
+export function changeDesign(
+  db: AppDatabase,
+  key: string,
+  id: string,
+  version: number,
+  revision: number,
+  spec: LightSpec,
+) {
+  if (designRevision(db, id) !== revision) throw conflict();
+  const updated = db
+    .prepare('UPDATE light_forms SET data=? WHERE id=? AND scope=? AND version=?')
+    .run(JSON.stringify(spec), id, key, version);
+  if (!updated.changes) throw conflict();
+  db.prepare('INSERT OR REPLACE INTO light_design_revisions(id,revision) VALUES(?,?)').run(
+    id,
+    revision + 1,
+  );
+  return revision + 1;
+}
 
 export function registerPersonalTools(
   app: FastifyInstance,
@@ -120,7 +158,7 @@ export function registerPersonalTools(
       formIssue(table, spec)
     )
       throw invalid();
-    const fields = formFields(table, spec);
+    const fields = formFields(table, { ...spec, fields: ownerColumns(spec) });
     return { data, studioVersion, spec, version: config.version, table, fields };
   }
 
@@ -141,34 +179,115 @@ export function registerPersonalTools(
         const epoch = authority();
         const { data, version } = snapshot(key);
         if (version !== body.studioVersion) throw conflict();
+        const { source } = body;
+        const prior = source?.app ? open(key, body.id) : undefined;
         if (
-          data.databases.length >= 100 ||
-          Number(db.prepare('SELECT count(*) FROM light_forms WHERE scope=?').pluck().get(key)) >=
-            100
+          !prior &&
+          ((!source && data.databases.length >= 100) ||
+            Number(db.prepare('SELECT count(*) FROM light_forms WHERE scope=?').pluck().get(key)) >=
+              100)
         )
           throw new HttpError(413, '最多支持 100 个数据库和 100 个轻应用');
-        const table: MiniTable = {
-          id: randomUUID(),
-          name: title,
-          fields: fields.map((f) => ({ ...f, id: randomUUID() })),
-          rows: [],
-          views: [],
-        };
-        const spec: LightSpec = {
-          title,
-          tool,
-          table: table.id,
-          fields: table.fields.map((f) => f.id),
-          published: false,
-          hook: false,
-          sandboxAppend: false,
-          html: '',
-          rule: { field: '', contains: '', steps: [] },
-        };
-        data.databases.push({ id: randomUUID(), name: title, tables: [table] });
+        if (!prior && db.prepare('SELECT 1 FROM light_events WHERE app=?').get(body.id))
+          throw conflict();
+        let table: MiniTable;
+        let spec: LightSpec;
+        let schemaChanged = false;
+        if (source) {
+          const target = data.databases.flatMap((d) => d.tables).find((t) => t.id === source.table);
+          if (!target || new Set(source.fields).size !== source.fields.length) throw invalid();
+          table = target;
+          if (
+            prior &&
+            (prior.table.id !== table.id ||
+              prior.version !== source.app!.version ||
+              JSON.stringify(ownerColumns(prior.spec)) !== JSON.stringify(source.fields) ||
+              designRevision(db, body.id) !== source.app!.designVersion)
+          )
+            throw conflict();
+          // The original columns are identified by ID and cannot be changed by a generated plan.
+          for (const [i, id] of source.fields.entries()) {
+            const old = table.fields.find((f) => f.id === id),
+              f = fields[i];
+            if (
+              !old ||
+              !f ||
+              old.name !== f.name ||
+              old.kind !== f.kind ||
+              old.required !== f.required ||
+              old.options !== f.options
+            )
+              throw invalid();
+          }
+          const extra = fields.slice(source.fields.length);
+          if (extra.some((f) => f.initial || f.required))
+            throw new HttpError(400, '添加字段时必须允许留空且无默认值');
+          const additions = extra.map((f) => ({ ...f, id: randomUUID() }));
+          if (additions.length) {
+            // Only empty, optional, owner-only fields may be appended. Never rebind
+            // a form whose previous schema was stale, or open an extra public field.
+            const before = digest(tableSignature(table));
+            table.fields.push(...additions);
+            const after = digest(tableSignature(table));
+            db.prepare(
+              `UPDATE light_forms SET signature=?
+              WHERE scope=? AND binding=? AND signature=? AND json_extract(data,'$.table')=?
+              AND EXISTS (SELECT 1 FROM light_app_grants g WHERE g.id=light_forms.id AND g.stamp=?)`,
+            ).run(after, key, epoch.binding, before, table.id, epoch.stamp);
+            schemaChanged = true;
+          }
+          spec = prior
+            ? { ...prior.spec, tool }
+            : {
+                title,
+                tool,
+                table: table.id,
+                fields: source.fields,
+                published: false,
+                hook: false,
+                sandboxAppend: false,
+                html: '',
+                rule: { field: '', contains: '', steps: [] },
+              };
+          if (additions.length)
+            spec.privateFields = [...(spec.privateFields ?? []), ...additions.map((f) => f.id)];
+        } else {
+          table = {
+            id: randomUUID(),
+            name: title,
+            fields: fields.map((f) => ({ ...f, id: randomUUID() })),
+            rows: [],
+            views: [],
+          };
+          spec = {
+            title,
+            tool,
+            table: table.id,
+            fields: table.fields.map((f) => f.id),
+            published: false,
+            hook: false,
+            sandboxAppend: false,
+            html: '',
+            rule: { field: '', contains: '', steps: [] },
+          };
+          data.databases.push({ id: randomUUID(), name: title, tables: [table] });
+          schemaChanged = true;
+        }
         const issue = formIssue(table, spec) || miniDataIssue(data.databases);
         if (issue) throw new HttpError(400, issue);
-        update(key, version, data);
+        const studioVersion = schemaChanged ? version + 1 : version;
+        if (schemaChanged) update(key, version, data);
+        if (prior) {
+          const designVersion = changeDesign(
+            db,
+            key,
+            body.id,
+            prior.version,
+            source!.app!.designVersion,
+            spec,
+          );
+          return { id: body.id, studioVersion, designVersion };
+        }
         if (
           !db
             .prepare('INSERT OR IGNORE INTO light_forms VALUES(?,?,?,1,?,?,?)')
@@ -183,7 +302,7 @@ export function registerPersonalTools(
         )
           throw conflict();
         db.prepare('INSERT INTO light_app_grants(id,stamp) VALUES(?,?)').run(body.id, epoch.stamp);
-        return { id: body.id, studioVersion: version + 1 };
+        return { id: body.id, studioVersion };
       })
       .immediate();
   });
@@ -203,7 +322,9 @@ export function registerPersonalTools(
       version,
       scope: key,
       studioVersion,
-      partial: table.fields.some((f) => f.kind !== '公式' && !spec.fields.includes(f.id)),
+      partial: table.fields.some(
+        (f) => f.kind !== '公式' && !fields.some((field) => field.id === f.id),
+      ),
     } satisfies ToolData;
   });
   app.post<{ Params: { id: string } }>(
@@ -223,7 +344,11 @@ export function registerPersonalTools(
           let row: MiniRow | undefined,
             queued = 0;
           if (input.action === 'delete') {
-            if (table.fields.some((f) => f.kind !== '公式' && !spec.fields.includes(f.id)))
+            if (
+              table.fields.some(
+                (f) => f.kind !== '公式' && !fields.some((field) => field.id === f.id),
+              )
+            )
               throw new HttpError(
                 409,
                 '这张表还有未展示的字段，请到 Mini 数据库核对完整记录后删除。',
@@ -240,12 +365,18 @@ export function registerPersonalTools(
               )
             )
               throw new HttpError(409, '其他记录仍在引用这一行，请先解除关联');
-            if (
-              db
-                .prepare('SELECT 1 FROM light_events WHERE scope=? AND row=? AND steps<>done')
-                .get(key, input.id)
-            )
-              throw new HttpError(409, '该记录仍有未完成的流程，请先处理流程收件箱');
+            const eventId = db
+              .prepare(
+                `SELECT e.id FROM light_events e WHERE e.scope=? AND e.row=? AND e.steps<>e.done
+                AND NOT EXISTS (SELECT 1 FROM light_event_cancellations x WHERE x.scope=e.scope AND x.id=e.id)
+                ORDER BY e.at DESC LIMIT 1`,
+              )
+              .pluck()
+              .get(key, input.id);
+            if (eventId)
+              throw new HttpError(409, '该记录仍有未完成的流程，请先处理流程收件箱', {
+                flowEvent: eventId,
+              });
             table.rows.splice(index, 1);
           } else if (input.action === 'create') {
             if (table.rows.length >= 10000) throw new HttpError(413, '单表最多 10000 条记录');
@@ -257,7 +388,7 @@ export function registerPersonalTools(
               throw conflict();
             let cells;
             try {
-              cells = formRecord(table, spec, input.values);
+              cells = formRecord(table, { ...spec, fields: ownerColumns(spec) }, input.values);
             } catch (e) {
               throw new HttpError(400, (e as Error).message);
             }
@@ -276,7 +407,7 @@ export function registerPersonalTools(
               );
           } else {
             row = table.rows[index];
-            if (Object.keys(input.values).some((id) => !spec.fields.includes(id)))
+            if (Object.keys(input.values).some((id) => !fields.some((field) => field.id === id)))
               throw new HttpError(400, '只能修改工具已选择的字段');
             for (const f of fields) {
               const value = input.values[f.id] ?? row.cells[f.id] ?? '';
