@@ -54,7 +54,12 @@ test('blog manual publication keeps the original and public snapshots independen
     fullPage: true,
     animations: 'disabled',
   });
-  await page.getByRole('button', { name: /博客.*把值得分享/ }).click();
+  const publishing = page.getByRole('button', { name: '打开发布中心', exact: true });
+  await publishing.click();
+  await page
+    .getByRole('navigation', { name: '发布中心功能', exact: true })
+    .getByRole('button', { name: '博客', exact: true })
+    .click();
   await expect(page.getByRole('heading', { name: '博客', exact: true })).toBeVisible();
   await expect(
     page.getByText('站点尚未开启。你可以先准备文章，开启后已发布内容才会公开。'),
@@ -130,7 +135,7 @@ test('blog manual publication keeps the original and public snapshots independen
     .getByRole('button', { name: '应用', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /博客.*把值得分享/ }).click();
+  await publishing.click();
   await selectBlogSection(page, '文章');
   await expect(page.locator('.blog-article-detail')).toBeVisible();
   await page.getByRole('button', { name: '编辑原稿', exact: true }).click();
@@ -144,7 +149,7 @@ test('blog manual publication keeps the original and public snapshots independen
     .getByRole('button', { name: '应用', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /博客.*把值得分享/ }).click();
+  await publishing.click();
   await selectBlogSection(page, '文章');
   await expect(page.locator('.blog-article-detail .blog-badge')).toHaveText('有更新待发布');
   await visitor.reload();

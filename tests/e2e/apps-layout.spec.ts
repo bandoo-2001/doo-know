@@ -81,7 +81,12 @@ test('application navigation retains the mounted note, expanded directories and 
   await showMainMenu(page);
   await page.locator('.sidebar-footer').getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('.apps-home')).toBeVisible();
-  await page.getByRole('button', { name: /博客.*把值得分享/ }).click();
+  const publishing = page.getByRole('button', { name: '打开发布中心', exact: true });
+  await publishing.click();
+  await page
+    .getByRole('navigation', { name: '发布中心功能', exact: true })
+    .getByRole('button', { name: '博客', exact: true })
+    .click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await expectApplicationLayout(page, info.project.name === 'mobile');
   await showMainMenu(page);
@@ -101,7 +106,7 @@ test('application navigation retains the mounted note, expanded directories and 
   await showMainMenu(page);
   await page.locator('.sidebar-footer').getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('.apps-home')).toBeVisible();
-  await page.getByRole('button', { name: /博客.*把值得分享/ }).click();
+  await publishing.click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await expectApplicationLayout(page, info.project.name === 'mobile');
   await showMainMenu(page);
