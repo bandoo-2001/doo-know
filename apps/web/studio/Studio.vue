@@ -141,10 +141,10 @@ const taskTitle = (id: string) => taskNames.value.get(id) || '未载入任务';
 const icons: Record<string, string> = {
   今天: 'task',
   日程: 'calendar',
-  习惯: 'star',
-  收集箱: 'folder',
+  习惯: 'habits',
+  收集箱: 'download',
   最近工作: 'file',
-  通知: 'list',
+  通知: 'notifications',
 };
 const visited = computed(() => {
   const names = new Map(links.value.map((l) => [l.id, l.title]));
@@ -165,7 +165,15 @@ const recent = computed(() =>
     8,
   ),
 );
-const recentExpanded = ref(false);
+const expandedWidgets = ref(new Set<string>());
+const previewSize = 4;
+function toggleWidget(name: string) {
+  if (expandedWidgets.value.has(name)) expandedWidgets.value.delete(name);
+  else expandedWidgets.value.add(name);
+}
+function preview<T>(name: string, items: T[] | undefined) {
+  return expandedWidgets.value.has(name) ? items : items?.slice(0, previewSize);
+}
 const recentWork = computed(() => {
   const items = visited.value.map((v) => ({ ...v, kind: '访问' }));
   const edits = [
@@ -191,6 +199,12 @@ const recentWork = computed(() => {
   const duplicate = (e: (typeof changes)[number]) => collected.has(e.id.slice(5));
   return [...items, ...changes.filter((e) => !duplicate(e)), ...changes.filter(duplicate)];
 });
+const widgetSizes = computed<Record<string, number>>(() => ({
+  今天: agenda.value?.due.length ?? 0,
+  日程: agenda.value?.schedule.length ?? 0,
+  习惯: agenda.value?.habits.length ?? 0,
+  最近工作: recentWork.value.length,
+}));
 const todayLabel = computed(() =>
   new Intl.DateTimeFormat('zh-CN', {
     month: 'long',
@@ -202,6 +216,7 @@ const todayLabel = computed(() =>
 function resetLayout() {
   if (!model.value || saving.value) return;
   drag.value = -1;
+  expandedWidgets.value.clear();
   model.value.data.layout = emptyStudio().layout;
   void save();
 }
@@ -271,11 +286,11 @@ async function load() {
     loading.value = false;
   }
 }
-function reorder(to: number) {
+function reorder(to: number, from = drag.value) {
   const layout = model.value?.data.layout;
-  if (!layout || drag.value < 0) return;
-  layout.splice(to, 0, ...layout.splice(drag.value, 1));
   drag.value = -1;
+  if (!layout || from < 0 || from === to || to < 0 || to >= layout.length) return;
+  layout.splice(to, 0, ...layout.splice(from, 1));
   void save();
 }
 function updated(id: string) {
@@ -302,7 +317,7 @@ defineExpose({
 onMounted(load);
 </script>
 <template>
-  <div class="studio">
+  <div class="studio app-section-page">
     <AppSectionNav
       :destination="destination"
       :back-label="backLabel"
@@ -310,19 +325,22 @@ onMounted(load);
       @settings="emit('settings', $event)"
     >
       <StudioStorage v-if="model" :data="model.data" />
-      <span class="status">{{
-        loading
-          ? taskProgress || '载入中'
-          : saving
-            ? '正在保存'
-            : dirty
-              ? '未提交'
-              : editing
-                ? '正在编辑'
-                : model
-                  ? '已同步'
-                  : ''
-      }}</span
+      <span
+        class="status"
+        :class="{ synced: model && !loading && !saving && !dirty && !editing }"
+        >{{
+          loading
+            ? taskProgress || '载入中'
+            : saving
+              ? '正在保存'
+              : dirty
+                ? '未提交'
+                : editing
+                  ? '正在编辑'
+                  : model
+                    ? '已同步'
+                    : ''
+        }}</span
       ><button
         v-if="page !== '文档站' && page !== '轻应用'"
         type="button"
@@ -511,50 +529,57 @@ onMounted(load);
         @settings="(id) => emit('settings', id)"
         @open="(id) => emit('open', id)" />
       <template v-else>
-        <ObjectShortcuts />
         <div class="today-actions ui-section-heading">
           <div>
             <strong :title="today">{{ todayLabel }}</strong>
             <p v-if="agenda">
-              {{ agenda.due.length }} 项今日待办 · {{ agenda.schedule.length }} 个日程
+              {{ agenda.due.length }} 项今日待办 · {{ agenda.schedule.length }} 个日程 ·
+              {{ agenda.habits.filter((h) => h.status === '待打卡').length }} 项待打卡
             </p>
           </div>
           <div class="ui-toolbar">
             <button class="accent" @click="emit('quick', 'note')">
               <Icon name="plus" :size="15" />新建笔记
             </button>
-            <button @click="emit('quick', 'task')">新建任务</button>
-            <button @click="emit('quick', 'schedule')">新建日程</button>
-            <button @click="emit('quick', 'whiteboard')">新建白板</button>
-          </div>
-        </div>
-        <details class="layout-toggle">
-          <summary>调整首页布局</summary>
-          <button :disabled="saving" @click="resetLayout">恢复默认布局</button>
-          <div
-            class="line"
-            v-for="(w, i) in model.data.layout"
-            :key="w.name"
-            draggable="true"
-            @dragstart="drag = i"
-            @dragover.prevent
-            @drop.prevent="reorder(i)"
-            @dragend="drag = -1"
-          >
-            <strong>⠿ {{ w.name }}</strong
-            ><label><input type="checkbox" v-model="w.hidden" @change="save" />隐藏</label
-            ><label><input type="checkbox" v-model="w.wide" @change="save" />整行</label
-            ><button
-              :disabled="!i"
-              @click="
-                drag = i;
-                reorder(i - 1);
-              "
-            >
-              上移
+            <button @click="emit('quick', 'task')"><Icon name="task" :size="16" />新建任务</button>
+            <button @click="emit('quick', 'schedule')">
+              <Icon name="calendar" :size="16" />新建日程
+            </button>
+            <button @click="emit('quick', 'whiteboard')">
+              <Icon name="matrix" :size="16" />新建白板
             </button>
           </div>
-        </details>
+        </div>
+        <div class="today-tools">
+          <ObjectShortcuts />
+          <details class="layout-toggle">
+            <summary>调整首页布局</summary>
+            <button :disabled="saving" @click="resetLayout">恢复默认布局</button>
+            <div
+              class="layout-widget"
+              v-for="(w, i) in model.data.layout"
+              :key="w.name"
+              role="group"
+              :aria-label="w.name"
+              draggable="true"
+              @dragstart="drag = i"
+              @dragover.prevent
+              @drop.prevent="reorder(i)"
+              @dragend="drag = -1"
+            >
+              <strong><Icon :name="icons[w.name] || 'file'" :size="16" />{{ w.name }}</strong>
+              <label><input type="checkbox" v-model="w.hidden" @change="save" />隐藏</label>
+              <label><input type="checkbox" v-model="w.wide" @change="save" />整行</label>
+              <button :disabled="!i" @click="reorder(i - 1, i)">上移</button>
+              <button :disabled="i === model.data.layout.length - 1" @click="reorder(i + 1, i)">
+                下移
+              </button>
+            </div>
+          </details>
+        </div>
+        <p v-if="model.data.layout.every((w) => w.hidden)">
+          已隐藏全部卡片。展开“调整首页布局”可重新显示，或恢复默认布局。
+        </p>
         <div class="grid today-grid">
           <section
             v-for="w in model.data.layout.filter((i) => !i.hidden)"
@@ -577,25 +602,25 @@ onMounted(load);
               </button>
               <button
                 class="quiet"
+                v-else-if="w.name === '习惯'"
+                @click="emit('go', { app: 'to-doo', appSection: 'habits' })"
+              >
+                习惯打卡
+              </button>
+              <button
+                class="quiet"
                 v-else-if="w.name === '收集箱'"
                 @click="emit('go', { tool: 'inbox' })"
               >
                 整理全部 {{ inbox.length }} 项
               </button>
-              <button
-                class="quiet"
-                v-else-if="w.name === '最近工作' && recentWork.length > 4"
-                :aria-expanded="recentExpanded"
-                @click="recentExpanded = !recentExpanded"
-              >
-                {{ recentExpanded ? '收起' : '查看全部' }}
-              </button>
             </div>
             <template v-if="w.name === '今天'"
               ><button
                 class="item"
-                v-for="o in agenda?.due"
+                v-for="o in preview(w.name, agenda?.due)"
                 :key="o.id"
+                :title="o.titleOverride || taskTitle(o.taskId)"
                 @click="emit('task', o.taskId, o.id)"
               >
                 {{ o.titleOverride || taskTitle(o.taskId) }}
@@ -605,8 +630,9 @@ onMounted(load);
             <template v-else-if="w.name === '日程'"
               ><button
                 class="item"
-                v-for="e in agenda?.schedule"
+                v-for="e in preview(w.name, agenda?.schedule)"
                 :key="e.id"
+                :title="e.title || '任务时间块'"
                 @click="emit('calendar', today)"
               >
                 <time>{{ e.time }}</time> {{ e.title || '任务时间块' }}
@@ -614,7 +640,7 @@ onMounted(load);
               <p v-if="agenda && !agenda.schedule.length">暂无今日日程</p></template
             >
             <template v-else-if="w.name === '习惯'"
-              ><p class="habit-brief" v-for="h in agenda?.habits" :key="h.id">
+              ><p class="habit-brief" v-for="h in preview(w.name, agenda?.habits)" :key="h.id">
                 <span
                   >{{ h.name }}<span v-if="h.date !== today">（{{ h.date }}）</span></span
                 >
@@ -624,8 +650,16 @@ onMounted(load);
             >
             <template v-else-if="w.name === '收集箱'">
               <template v-for="item in inbox.slice(0, 4)" :key="item.key">
-                <button v-if="item.id" class="item" @click="openCollected(item)">
-                  {{ item.section === 'tasks' ? '任务 · ' : '' }}{{ item.title }}
+                <button
+                  v-if="item.id"
+                  class="item"
+                  :title="item.title"
+                  @click="openCollected(item)"
+                >
+                  <small>{{
+                    item.section === 'tasks' ? '任务' : item.section === 'files' ? '文件' : '笔记'
+                  }}</small>
+                  {{ item.title }}
                 </button>
                 <a
                   v-else
@@ -640,7 +674,7 @@ onMounted(load);
             <template v-else-if="w.name === '最近工作'">
               <button
                 class="item"
-                v-for="v in recentWork.slice(0, recentExpanded ? undefined : 4)"
+                v-for="v in preview(w.name, recentWork)"
                 :key="v.id"
                 :title="v.title"
                 @click="openVisited(v.id)"
@@ -662,7 +696,17 @@ onMounted(load);
                 }
               "
             />
-          </section></div></template
-    ></template>
+            <button
+              v-if="widgetSizes[w.name] > previewSize"
+              class="quiet widget-more"
+              :aria-expanded="expandedWidgets.has(w.name)"
+              @click="toggleWidget(w.name)"
+            >
+              {{ expandedWidgets.has(w.name) ? '收起' : '查看全部 ' + widgetSizes[w.name] + ' 项' }}
+            </button>
+          </section>
+        </div></template
+      ></template
+    >
   </div>
 </template>

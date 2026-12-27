@@ -105,5 +105,9 @@ test('工作台窄屏可辨认记录、日期和状态，切换甘特图不改�
   await area.getByRole('button', { name: '检查引用、索引与附件' }).click();
   const files = area.getByRole('table', { name: '附件检查结果' });
   await expect(files.getByText('项目材料清单.txt')).toBeVisible();
+  await area.getByLabel('附件筛选').selectOption('内容重复');
+  await expect(files).not.toBeVisible();
+  await area.getByRole('button', { name: '清除筛选' }).click();
+  await expect(files.getByText('项目材料清单.txt')).toBeVisible();
   expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });

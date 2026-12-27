@@ -7,12 +7,10 @@ const props = defineProps<{ destination: WorkspaceRoute; backLabel?: string }>()
 const emit = defineEmits<{ go: [next: WorkspaceRoute]; settings: [id: string] }>();
 const compactLabels: Record<string, string> = {
   公开范围: '概览',
-  文档站: '文档站',
   分享链接: '链接',
   已发布目录: '目录',
   文件检查: '检查',
   图片识别: '识别',
-  导入导出: '导入导出',
   存储与整理: '整理',
 };
 const group = computed(() => sectionGroup(props.destination));
@@ -43,8 +41,11 @@ const group = computed(() => sectionGroup(props.destination));
           tab.tool !== destination.tool && emit('go', { app: destination.app, tool: tab.tool })
         "
       >
-        <span class="full">{{ tab.label }}</span
-        ><span class="short">{{ compactLabels[tab.label] || tab.label }}</span>
+        <template v-if="compactLabels[tab.label]">
+          <span class="full">{{ tab.label }}</span>
+          <span class="short">{{ compactLabels[tab.label] }}</span>
+        </template>
+        <span v-else>{{ tab.label }}</span>
       </button>
       <button
         v-if="destination.tool === 'planner'"
@@ -79,13 +80,14 @@ const group = computed(() => sectionGroup(props.destination));
   flex-wrap: wrap;
 }
 .app-heading h1 {
-  font-size: clamp(18px, 2vw, 24px);
+  font-size: clamp(19px, 2vw, 26px);
   line-height: 1.4;
   margin: 0;
   font-weight: 670;
 }
 .app-actions {
   margin-left: auto;
+  min-width: 0;
   gap: 6px;
   color: var(--muted);
   font-size: 13px;
@@ -96,7 +98,7 @@ const group = computed(() => sectionGroup(props.destination));
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 38px;
+  min-height: max(38px, var(--ui-control));
   padding: 5px 12px;
   line-height: 1.4;
   font-size: 14px;
@@ -111,10 +113,30 @@ const group = computed(() => sectionGroup(props.destination));
   padding-inline: 0 8px;
   color: var(--blue);
 }
+.app-section-head .app-heading .back-apps:hover,
+.app-actions :deep(button:enabled:hover) {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.app-section-head .app-actions :deep(button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  padding: 4px;
+  min-width: max(38px, var(--ui-control));
+  min-height: max(38px, var(--ui-control));
+  background: transparent;
+  color: var(--muted);
+  border: none;
+}
+.app-section-head button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .app-section-tabs {
   gap: 4px;
   border-bottom: 1px solid var(--border);
-  padding-block: 10px 8px;
+  padding-block: 8px;
 }
 .app-section-head .app-section-tabs button:is([aria-pressed='true'], :hover) {
   color: var(--blue);
@@ -126,13 +148,16 @@ const group = computed(() => sectionGroup(props.destination));
 @media (max-width: 720px) {
   .app-section-head .app-section-tabs button {
     padding: 6px 9px;
-    min-height: 42px;
+    min-height: 44px;
   }
   .app-heading {
     gap: 4px;
   }
   .app-heading .app-actions {
     gap: 2px;
+  }
+  .app-section-tabs {
+    padding-block: 4px;
   }
 }
 .app-section-tabs .short {
@@ -153,6 +178,17 @@ const group = computed(() => sectionGroup(props.destination));
     flex: auto;
     min-width: 36px;
     padding: 6px 4px;
+  }
+}
+@media (max-width: 370px) {
+  .app-heading h1 {
+    font-size: 17px;
+  }
+  .app-section-head .app-heading .back-apps {
+    padding-right: 4px;
+  }
+  .app-heading .app-actions {
+    gap: 0;
   }
 }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageState from '../components/PageState.vue';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import { publicationRows, expiring, type PublicationTarget } from './publication-catalog';
@@ -33,7 +34,7 @@ const report = ref<AuditReport>(),
   busy = ref(false),
   error = ref(''),
   q = ref(''),
-  mode = ref('全部'),
+  mode = ref<'全部' | '内容重复' | '未发现直接引用'>('全部'),
   by = ref('目录');
 const sections = ['文件检查', '公开范围', '同步设置'] as const;
 const chosenSection = ref<(typeof sections)[number]>();
@@ -127,6 +128,18 @@ const exposed = computed(() =>
     today.value,
   ),
 );
+const exposureFilters = computed(
+  () => query.value || target.value || accessFilter.value !== '全部状态',
+);
+const exceptions = computed(() => [
+  { name: '7 天内到期', count: exposed.value.filter((row) => expiring(row, today.value)).length },
+  { name: '需核对', count: exposed.value.filter((row) => row.repair).length },
+]);
+function resetExposure(filter = '全部状态') {
+  query.value = '';
+  target.value = '';
+  accessFilter.value = filter;
+}
 const matched = computed(() => {
   const term = query.value.trim().toLocaleLowerCase();
   return exposed.value.filter((item) => {
@@ -485,14 +498,18 @@ const counts = computed(() => {
     if (file.hash) result.set(file.hash, (result.get(file.hash) || 0) + 1);
   return result;
 });
+const fileGroups = computed(() => {
+  const all = report.value?.files ?? [];
+  return {
+    全部: all,
+    内容重复: all.filter((f) => f.hash && (counts.value.get(f.hash) || 0) > 1),
+    未发现直接引用: all.filter((f) => !f.refs.length),
+  };
+});
 const files = computed(() => {
-  const matching = (report.value?.files || []).filter(
-    (f) =>
-      f.path.toLowerCase().includes(q.value.toLowerCase()) &&
-      (mode.value === '全部' ||
-        (mode.value === '内容重复'
-          ? f.hash && (counts.value.get(f.hash) || 0) > 1
-          : !f.refs.length)),
+  const needle = q.value.toLowerCase();
+  const matching = fileGroups.value[mode.value].filter((f) =>
+    f.path.toLowerCase().includes(needle),
   );
   if (mode.value === '内容重复') {
     matching.sort(
@@ -595,7 +612,25 @@ const sizes = computed(() => {
         <p v-if="!busy && failures.length" role="alert">
           {{ failures.join('、') }}暂时无法读取，请刷新或前往对应入口核对。
         </p>
-        <h4>按来源核对公开范围</h4>
+        <div class="ui-section-heading review-filter-head">
+          <h4>按来源核对公开范围</h4>
+          <div class="ui-toolbar">
+            <template v-for="entry in exceptions" :key="entry.name">
+              <button
+                v-if="!busy && entry.count"
+                :aria-pressed="accessFilter === entry.name && !query && !target"
+                @click="
+                  resetExposure(
+                    accessFilter === entry.name && !query && !target ? undefined : entry.name,
+                  )
+                "
+              >
+                {{ entry.name }} · {{ entry.count }}
+              </button>
+            </template>
+            <button class="quiet" v-if="exposureFilters" @click="resetExposure()">清除筛选</button>
+          </div>
+        </div>
         <div class="publication-filters">
           <input
             type="search"
@@ -619,6 +654,18 @@ const sizes = computed(() => {
           </select>
         </div>
         <p v-if="busy" role="status">正在读取公开范围…</p>
+        <PageState
+          v-else-if="!matched.length && !failures.length"
+          inline
+          role="status"
+          :icon="exposureFilters ? 'search' : 'shield'"
+          :title="exposureFilters ? '没有匹配项' : '暂无可核对的发布记录'"
+          :description="
+            exposureFilters
+              ? '尝试其他关键词，或清除来源和状态筛选。'
+              : '上方可分别管理分享、目录、博客、文档站和公开表单。'
+          "
+        />
         <p v-else role="status">
           {{ failures.length ? '已载入的来源中，' : ''
           }}{{
@@ -739,9 +786,7 @@ const sizes = computed(() => {
           <div>
             <strong>{{ s.folder }} · /{{ s.slug }}</strong>
             <p>
-              {{
-                s.entry === 'expired' ? '已到期' : s.entry === 'unavailable' ? '不可用' : '公开'
-              }}
+              {{ s.entry === 'expired' ? '已到期' : s.entry === 'unavailable' ? '不可用' : '公开' }}
               ·
               {{ s.expiresAt ? new Date(s.expiresAt).toLocaleString() : '长期' }}
             </p>
@@ -760,15 +805,23 @@ const sizes = computed(() => {
       </button>
     </section>
     <section v-else class="ui-panel review-files">
-      <div class="ui-section-heading">
+      <PageState
+        v-if="!report"
+        inline
+        icon="hard-drive"
+        title="引用与附件"
+        description="检查 Markdown 直接引用、文件重复和索引状态。完成后可核对附件来源，再决定是否整理。"
+      >
+        <button class="accent" :disabled="busy" @click="checkFiles">
+          {{ busy ? '正在读取…' : '检查引用、索引与附件' }}
+        </button>
+      </PageState>
+      <div v-else class="ui-section-heading">
         <h3>引用与附件</h3>
         <button class="accent" :disabled="busy" @click="checkFiles">
           {{ busy ? '正在读取…' : '检查引用、索引与附件' }}
         </button>
       </div>
-      <p v-if="!report" class="hint">
-        检查 Markdown 直接引用、文件重复和索引状态。检查完成后可筛选附件、核对来源和批量整理。
-      </p>
       <template v-if="report">
         <p>已检查 {{ report.scanned }} 项。仅统计普通 Markdown 直接引用，不据此判定文件可删除。</p>
         <p role="alert" v-if="report.partial">部分文件超出检查范围或读取失败，统计不完整。</p>
@@ -784,15 +837,25 @@ const sizes = computed(() => {
             :disabled="busy"
             placeholder="查找附件"
           /><select :disabled="busy" aria-label="附件筛选" v-model="mode">
-            <option>全部</option>
-            <option>内容重复</option>
-            <option>未发现直接引用</option>
+            <option v-for="(group, label) in fileGroups" :key="label" :value="label">
+              {{ label }} · {{ group.length }}
+            </option>
           </select>
           <select v-model="by" aria-label="统计维度">
             <option>目录</option>
             <option>类型</option>
             <option>月份</option>
           </select>
+          <button
+            v-if="q || mode !== '全部'"
+            class="quiet"
+            @click="
+              q = '';
+              mode = '全部';
+            "
+          >
+            清除筛选
+          </button>
         </div>
         <details class="review-stats">
           <summary>存储统计 · {{ files.length }} 个文件</summary>
@@ -927,6 +990,15 @@ const sizes = computed(() => {
   </section>
 </template>
 <style scoped>
+.review-filter-head {
+  margin: var(--ui-pad) 0 8px;
+}
+.review-filter-head h4 {
+  margin: 0;
+}
+.review-filter-head button {
+  font-size: 14px;
+}
 .publication-filters {
   display: grid;
   gap: 9px;

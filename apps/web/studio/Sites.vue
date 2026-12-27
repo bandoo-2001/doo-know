@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageState from '../components/PageState.vue';
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 import {
@@ -38,6 +39,12 @@ const directory = ref<DirectoryEntry[]>([]),
   batch = ref<MailBatch>();
 const replies = ref<Record<string, { text: string; revision: string }>>({});
 const dirty = computed(() => !!current.value && JSON.stringify(current.value) !== baseline.value);
+const showIntro = computed(() => !current.value && !directory.value.length && !!scope.value);
+const intro = {
+  icon: 'monitor',
+  title: '从笔记创建文档站',
+  description: '先设置站点标题和路径，再添加文章副本。核对正文和公开范围后，选择发布或保留为草稿。',
+};
 const drafts = computed(() => dirty.value || Object.keys(replies.value).length > 0);
 const publishedIds = computed(
   () => new Set(report.value ? published(report.value.site, now.value).map((p) => p.id) : []),
@@ -357,7 +364,7 @@ function title(id: string) {
 </script>
 
 <template>
-  <div class="ui-section-heading">
+  <div v-if="current || directory.length" class="ui-section-heading">
     <h3 class="section-title">文档站</h3>
     <span class="hint" v-if="current"
       >当前状态 ·
@@ -365,29 +372,29 @@ function title(id: string) {
       }}{{ dirty ? ' · 有未保存的修改' : '' }}</span
     >
   </div>
-  <div class="line site-actions" role="group" aria-label="文档站管理">
-    <button class="accent" @click="create" :disabled="busy || !scope">新建文档站</button>
-    <button
-      @click="requestLeave() && run(() => load(report?.site.id || selected))"
-      :disabled="busy"
-    >
-      重新载入站点
-    </button>
-    <button
-      v-for="entry in directory"
-      :key="entry.id"
-      :aria-pressed="entry.id === current?.id"
-      :disabled="busy"
-      @click="requestLeave() && run(() => load(entry.id))"
-    >
-      {{ entry.title }}
-    </button>
+  <div role="group" aria-label="文档站管理">
+    <component :is="showIntro ? PageState : 'div'" v-bind="showIntro ? intro : { class: 'line' }">
+      <button class="accent" @click="create" :disabled="busy || !scope">新建文档站</button>
+      <button
+        @click="requestLeave() && run(() => load(report?.site.id || selected))"
+        :disabled="busy"
+      >
+        重新载入站点
+      </button>
+    </component>
+    <div v-if="directory.length" class="line site-actions">
+      <button
+        v-for="entry in directory"
+        :key="entry.id"
+        :aria-pressed="entry.id === current?.id"
+        :disabled="busy"
+        @click="requestLeave() && run(() => load(entry.id))"
+      >
+        {{ entry.title }}
+      </button>
+    </div>
   </div>
   <p v-if="message" role="status">{{ message }}</p>
-  <section v-if="!current && !busy" class="ui-panel">
-    <h3>从笔记创建文档站</h3>
-    <p>先设置站点标题和路径，再添加文章副本。核对正文和公开范围后，选择发布或保留为草稿。</p>
-  </section>
   <p v-if="report?.needsApproval" role="alert">
     绑定、授权或域名已变化。旧公开入口已停止，请核对副本和域名后重新授权。
   </p>

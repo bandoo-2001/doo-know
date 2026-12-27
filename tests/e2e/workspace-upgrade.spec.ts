@@ -280,6 +280,16 @@ test('收集箱批量分流可撤销并逐条确认关联任务', async ({ page 
   await page.getByLabel('搜索收集箱').fill(prefix);
   const select = page.getByLabel('全选当前显示项');
   await select.check();
+  const search = page.getByLabel('搜索收集箱');
+  await search.fill(prefix + '准备资料');
+  const batch = page.locator('.inbox-view .batch-actions');
+  await expect(batch).toContainText('另有 1 项未显示');
+  await batch.getByRole('button', { name: '仅保留当前显示项' }).click();
+  await expect(batch).toContainText('已选 1');
+  await search.fill(prefix);
+  await expect(select).toHaveJSProperty('indeterminate', true);
+  await select.click();
+  await expect(batch).toContainText('已选 2');
   await button(page, '批量稍后阅读').click();
   const matching = async () =>
     (await studio(page)).data.reading.filter((r: any) => ids.includes(r.source)).length;

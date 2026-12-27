@@ -13,6 +13,8 @@ import type {
 } from '../../../shared/folder-views';
 import { api } from '../api';
 import { copyText } from '../copy-text';
+import PageState from './PageState.vue';
+import Icon from './Icon.vue';
 
 const props = defineProps<{ folder: string; inline?:boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -39,6 +41,29 @@ const slug = ref(''),
   listing = ref(false),
   confirmed = ref(false);
 const current = computed(() => result.value?.items.find((s) => s.folder === folder.value));
+const folderQuery = ref('');
+const directoryState = ref<'all' | 'active' | 'inactive'>('all');
+const visibleSites = computed(() => {
+  const list = result.value?.items || [];
+  if (!props.inline) return list;
+  const needle = folderQuery.value.trim().normalize('NFKC').toLowerCase();
+  return list.filter(site => {
+    if (directoryState.value !== 'all' && accessible(site) !== (directoryState.value === 'active'))
+      return false;
+    return [site.folder, '/' + site.slug + '/'].some(value =>
+      value.normalize('NFKC').toLowerCase().includes(needle),
+    );
+  });
+});
+function closePreview() {
+  folder.value = '';
+  fileFilter.value = '';
+  preview.value = undefined;
+  confirmed.value = false;
+  slug.value = '';
+  days.value = null;
+  listing.value = false;
+}
 const matches = computed(() => {
   const needle = fileFilter.value.trim().normalize('NFKC').toLowerCase();
   return (
@@ -153,8 +178,9 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
   >
     <div class="resource-panel">
       <div class="line">
-        <strong>{{ folder || '发布管理' }}</strong>
-        <AButton :disabled="busy" size="small" @click="run(load)">刷新清单</AButton>
+        <h2 v-if="inline" class="settings-section-title"><Icon name="folder" :size="18" />已发布目录</h2>
+        <strong v-else>{{ folder || '发布管理' }}</strong>
+        <AButton :disabled="busy" :size="inline ? 'middle' : 'small'" @click="run(load)">刷新清单</AButton>
       </div>
       <p v-if="result" class="hint">
         {{
@@ -163,6 +189,10 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
             : '当前使用只读预览，HTML 禁止执行脚本。运行脚本需配置独立资源域名。'
         }}
       </p>
+      <div v-if="inline && folder" class="line">
+        <strong>{{ folder }}</strong>
+        <AButton :disabled="busy" @click="closePreview">收起文件清单</AButton>
+      </div>
       <p v-if="overlaps.length" class="warning">
         有重叠的发布目录（{{ overlaps.join('、') }}）。停止一处发布不会关闭其他地址。
       </p>
@@ -257,9 +287,34 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
       <p v-if="problem" role="alert">{{ problem }}</p>
       <p v-if="message" role="status">{{ message }}</p>
       <template v-if="result">
-        <b v-if="folder">全部已发布目录</b>
-        <p v-if="!result.items.length" class="hint">暂无已发布目录</p>
-        <div v-for="site in result.items" :key="site.id" class="publication">
+        <b v-if="folder && !inline">全部已发布目录</b>
+        <PageState
+          v-if="inline && !result.items.length"
+          inline
+          icon="folder"
+          title="暂无已发布目录"
+          description="在笔记本中打开目录菜单，选择“发布目录资源”。发布后可在这里复制链接、检查有效期或停止发布。"
+        />
+        <p v-else-if="!result.items.length" class="hint">暂无已发布目录</p>
+        <div v-if="inline && result.items.length" class="folder-filters">
+          <AInput
+            v-model:value="folderQuery"
+            allow-clear
+            aria-label="搜索已发布目录"
+            placeholder="按目录或发布路径搜索"
+          />
+          <select v-model="directoryState" aria-label="目录发布状态">
+            <option value="all">全部状态</option>
+            <option value="active">可访问</option>
+            <option value="inactive">已到期或失效</option>
+          </select>
+          <span class="hint" role="status">{{ visibleSites.length }} / {{ result.items.length }} 个目录</span>
+          <AButton v-if="folderQuery || directoryState !== 'all'" @click="folderQuery = ''; directoryState = 'all'">
+            清除筛选
+          </AButton>
+        </div>
+        <p v-if="result.items.length && !visibleSites.length" class="hint">没有符合筛选条件的目录。</p>
+        <div v-for="site in visibleSites" :key="site.id" class="publication">
           <div class="line">
             <strong>{{ site.folder }}</strong
             ><span class="kind">{{ kinds[site.entry] }}</span>
@@ -278,7 +333,7 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
             路径 /{{ site.slug }}/ ·
             {{ site.entry === 'files' ? '请在文件清单中复制直链' : '当前链接不可用' }}
           </p>
-          <div class="line">
+          <div class="line publication-actions">
             <AButton
               v-if="accessible(site) && site.folder !== folder"
               size="small"
@@ -302,6 +357,42 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
 </template>
 <style scoped>
 .settings-card .resource-panel { max-height:none; }
+.folder-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: var(--ui-pad) 0;
+}
+.folder-filters > :first-child {
+  flex: 1 1 200px;
+}
+.folder-filters > select {
+  min-height: var(--ui-control);
+  font-size: 14px;
+}
+.settings-card .publication-actions {
+  justify-content: flex-start;
+}
+.settings-card .publication-actions button {
+  min-height: var(--ui-control);
+  padding-inline: 12px;
+}
+.settings-card .publication-actions button:last-child {
+  margin-inline-start: auto;
+}
+@media (max-width: 700px) {
+  .folder-filters > :first-child {
+    flex-basis: 100%;
+    min-height: 42px;
+  }
+  .settings-card .publication-actions button {
+    flex: 1 1 auto;
+  }
+  .settings-card .files li {
+    flex-wrap: wrap;
+  }
+}
 .resource-panel {
   max-height: 70dvh;
   overflow: auto;

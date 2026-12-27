@@ -457,6 +457,11 @@ test('workbench layout resets sizes, order and hidden widgets after a reload', a
   const layout = studio.locator('.layout-toggle');
   const synced = () => expect(studio.locator('.studio-head .status')).toHaveText('已同步');
   await layout.locator('summary').click();
+  await layout.getByRole('button', { name: '下移' }).first().click();
+  await synced();
+  await expect(studio.locator('.widget-title').first()).toHaveText('日程');
+  await layout.getByRole('button', { name: '上移' }).nth(1).click();
+  await synced();
   await layout.getByLabel('隐藏').first().check();
   await synced();
   await layout.getByLabel('整行').nth(1).check();

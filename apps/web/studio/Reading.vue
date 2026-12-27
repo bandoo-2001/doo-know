@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageState from '../components/PageState.vue';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { pageMemory } from './page-memory';
 import type { Studio } from '../../../shared/studio';
@@ -420,7 +421,7 @@ function remove(id: string) {
       网页使用浏览器文字定位。需要持久高亮时，请先剪藏为笔记。
     </p>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div class="line reading-filters">
+    <div v-if="data.reading.length" class="line reading-filters">
       <input
         type="search"
         maxlength="500"
@@ -432,10 +433,24 @@ function remove(id: string) {
       <button @click="exportQuotes">导出摘录</button>
     </div>
     <p v-if="visible.length !== filtered.length">正在编辑的资料已保留在首位，不计入筛选导出。</p>
-    <p v-if="!visible.length && !data.reading.length" class="ui-panel">
-      选择库内资料或粘贴网页地址，加入稍后阅读。
-    </p>
-    <p v-else-if="!visible.length">没有符合筛选条件的阅读资料。</p>
+    <PageState
+      v-if="!data.reading.length"
+      icon="book"
+      title="建立阅读列表"
+      description="选择库内资料或粘贴网页地址，加入稍后阅读。阅读时可以记录进度、摘录和批注。"
+    >
+      <button v-if="!adding" class="accent" @click="adding = true">添加第一份资料</button>
+    </PageState>
+    <PageState v-else-if="!visible.length" icon="search" title="没有符合筛选条件的阅读资料">
+      <button
+        @click="
+          query = '';
+          unread = false;
+        "
+      >
+        清除筛选
+      </button>
+    </PageState>
     <section class="tile reading-entry" v-for="item in visible" :key="item.id">
       <div class="reading-head">
         <div class="reading-title">

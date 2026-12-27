@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from './Icon.vue';
 import { DOO_ASSETS_DIRECTORY } from '../../../shared/storage-paths';
 import { withOperationPreviews } from '../diagrams/operation-previews';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -176,6 +177,16 @@ async function search() {
     pageCursors.value = [null];
     pageIndex.value = 0;
   }
+}
+async function resetFilters() {
+  if (locked.value || loading.value) return;
+  if (activeQuery.value) {
+    if (!(await loadPage(null, ''))) return;
+    pageIndex.value = 0;
+    pageCursors.value = [null];
+  }
+  query.value = '';
+  availability.value = 'all';
 }
 async function refresh() {
   if (!locked.value && !loading.value) await loadPage();
@@ -484,7 +495,7 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="loading && !page" class="empty" role="status">正在读取回收站…</p>
     <template v-if="page">
-      <div v-show="!compact || batchOpen" id="trash-selection" class="selection-bar">
+      <div v-if="page.items.length" v-show="!compact || batchOpen" id="trash-selection" class="selection-bar">
         <label class="check-label"
           ><input
             type="checkbox"
@@ -590,6 +601,7 @@ onBeforeUnmount(() => {
         </li>
       </ul>
       <div v-else-if="!loading && !listError" class="empty">
+        <Icon :name="filtersActive ? 'search' : 'trash'" :size="32" />
         <h2>
           {{
             page.items.length
@@ -612,8 +624,11 @@ onBeforeUnmount(() => {
                   : '删除的笔记和文件夹会显示在这里。'
           }}
         </p>
+        <button v-if="filtersActive" class="action" :disabled="locked" @click="resetFilters">
+          清除筛选
+        </button>
       </div>
-      <nav class="pagination" aria-label="回收站分页">
+      <nav v-if="pageIndex || page.nextCursor" class="pagination" aria-label="回收站分页">
         <button
           class="action"
           :disabled="locked || loading || pageIndex === 0"
@@ -925,6 +940,14 @@ input[type='checkbox'] {
 .empty {
   text-align: center;
   padding: 45px 12px;
+}
+.empty > svg {
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.empty .action {
+  margin-top: 12px;
+  color: var(--blue);
 }
 .empty h2 {
   margin-bottom: 10px;

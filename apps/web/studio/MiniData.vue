@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageState from '../components/PageState.vue';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import Icon from '../components/Icon.vue';
 import type { MiniResult } from '../../../shared/mini-query';
@@ -1016,11 +1017,23 @@ function commitImport() {
         <Icon name="plus" />
       </button>
     </div>
-    <div v-else class="ui-panel mini-blank">
-      <h3>创建第一张表</h3>
-      <p>记录项目资料、资产或阅读清单，也可以导入已有数据库。</p>
-      <button class="accent" @click="createDb">新建数据库</button>
-    </div>
+    <PageState
+      v-if="!unavailable && !table"
+      icon="table"
+      :title="db ? '导入已有数据库' : '创建第一张表'"
+      :description="db ? '导入会创建新库，保留原有数据。' : '新建数据库后即可填写资料，也可以导入 2 MB 以内的关联数据库 JSON 文件。'"
+    >
+      <button v-if="!db" class="accent" @click="createDb">新建数据库</button>
+      <label class="mini-import" :class="{ disabled: reading || transfer || saving }">
+        <Icon name="download" :size="16" />导入关联数据库 JSON
+        <input
+          type="file"
+          accept=".json"
+          :disabled="reading || !!transfer || saving"
+          @change="ingest"
+        />
+      </label>
+    </PageState>
     <details v-if="!unavailable && db && !table">
       <summary>管理库表</summary>
       <div class="line">
@@ -1032,15 +1045,6 @@ function commitImport() {
       </div>
     </details>
     <p v-if="message" role="status" class="mini-message">{{ message }}</p>
-    <label v-if="!unavailable && !table"
-      >导入关联数据库 JSON
-      <input
-        type="file"
-        accept=".json"
-        :disabled="reading || !!transfer || saving"
-        @change="ingest"
-      />
-    </label>
     <section v-if="transfer" class="tile">
       <p :role="importTooBig ? 'alert' : 'status'">{{ importHint }}</p>
       <h3>核对关联数据库</h3>
@@ -1657,6 +1661,37 @@ function commitImport() {
 .mini-filters,
 .mini-blank {
   margin-block: var(--ui-gap);
+}
+.mini-data .mini-import {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  min-height: var(--ui-control);
+  color: var(--blue);
+  border: 1px solid var(--ui-field-line);
+  border-radius: var(--ui-radius);
+  cursor: pointer;
+}
+.mini-import:not(.disabled):hover {
+  background: var(--blue-soft);
+}
+.mini-import:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mini-import.disabled {
+  opacity: .55;
+  cursor: default;
+}
+.mini-import input[type='file'] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: inherit;
 }
 .mini-tool-sections {
   display: grid;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageState from '../components/PageState.vue';
 import { projectPeriod, type ProjectFocus, type AiLaunch } from '../../../shared/ai-contracts';
 import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import { pageMemory } from './page-memory';
@@ -579,7 +580,7 @@ function review() {
 </script>
 <template>
   <div class="project-view">
-    <div class="line project-picker">
+    <div v-if="project || unavailable" class="line project-picker">
       <button class="accent" @click="add">新建项目</button>
       <input
         v-if="project"
@@ -610,14 +611,21 @@ function review() {
       </select>
       <span class="hint" v-if="project && !choices.length">当前范围没有匹配项目</span>
     </div>
-    <div v-if="unavailable" class="ui-panel" role="status">
-      <h3>项目已不存在或无权访问</h3>
-      <p>请核对当前资料库，或重新选择项目。</p>
-    </div>
-    <div v-else-if="!project" class="ui-panel">
-      <h3>创建第一个项目</h3>
-      <p>把笔记、任务和日程关联到同一项目，在这里跟进进度和记录工作日志。</p>
-    </div>
+    <PageState
+      v-if="unavailable"
+      role="status"
+      icon="folder"
+      title="项目已不存在或无权访问"
+      description="请核对当前资料库，或重新选择项目。"
+    />
+    <PageState
+      v-else-if="!project"
+      icon="folder"
+      title="创建第一个项目"
+      description="把笔记、任务和日程放在一起，跟进项目进度并记录工作日志。"
+    >
+      <button class="accent" @click="add">新建项目</button>
+    </PageState>
     <template v-else>
       <section class="project-summary ui-panel" aria-label="项目概览">
         <div>

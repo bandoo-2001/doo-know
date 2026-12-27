@@ -69,8 +69,6 @@ const size = (v: number) =>
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-height: 38px;
-  min-width: 30px;
   color: var(--muted);
 }
 .studio .app-heading .quota-trigger.warn {

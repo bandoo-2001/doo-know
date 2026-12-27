@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { copyText } from '../../copy-text';
 import Icon from '../Icon.vue';
-import { onMounted, onBeforeUnmount, ref } from 'vue';
+import PageState from '../PageState.vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import {
   Alert as AAlert,
   Button as AButton,
@@ -25,6 +26,17 @@ const items = ref<ManagementShare[]>([]),
   error = ref(''),
   notice = ref('');
 const now = ref(Date.now());
+const applied = ref({ query: '', filter: 'all' });
+const hasFilter = computed(() => !!applied.value.query || applied.value.filter !== 'all');
+const pendingFilter = computed(
+  () => q.value.trim() !== applied.value.query || filter.value !== applied.value.filter,
+);
+function clearFilters() {
+  if (loading.value) return;
+  q.value = '';
+  filter.value = 'all';
+  if (hasFilter.value) void load();
+}
 let expiryTimer: ReturnType<typeof setInterval> | undefined;
 function shareState(item: ManagementShare) {
   if (item.state === 'revoked' || item.state === 'private') return item.state;
@@ -44,10 +56,12 @@ async function load(more = false) {
   error.value = '';
   try {
     const params = new URLSearchParams();
-    if (q.value) params.set('q', q.value);
-    if (filter.value !== 'all') params.set('enabled', filter.value);
+    const search = more ? applied.value : { query: q.value.trim(), filter: filter.value };
+    if (search.query) params.set('q', search.query);
+    if (search.filter !== 'all') params.set('enabled', search.filter);
     if (more && cursor.value) params.set('cursor', cursor.value);
     const result = await api<ManagementPage<ManagementShare>>('/api/manage/shares?' + params);
+    applied.value = search;
     items.value = more ? [...items.value, ...result.items] : result.items;
     cursor.value = result.nextCursor;
   } catch (e) {
@@ -92,22 +106,22 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (expiryTimer) clearInterval(expiryTimer);
 });
-defineExpose({hasUnsavedChanges:()=>!!busy.value, requestLeave:()=>!busy.value});
+defineExpose({ hasUnsavedChanges: () => !!busy.value, requestLeave: () => !busy.value });
 </script>
 <template>
   <section class="settings-card">
     <h2 class="settings-section-title"><Icon name="share" :size="18" />共享链接</h2>
     <p class="settings-muted">查看链接的访问权限和有效期，并撤销不再需要的访问。</p>
-    <form class="settings-actions" @submit.prevent="load(false)">
+    <form class="settings-actions share-filters" @submit.prevent="load(false)">
       <AInput
         v-model:value="q"
         aria-label="查找共享链接"
         placeholder="按标题或路径查找"
-        style="flex: 1; min-width: 140px"
+        class="share-query"
       /><ASelect
         v-model:value="filter"
         aria-label="共享链接状态"
-        style="min-width: 120px"
+        class="share-state"
         :options="[
           { value: 'all', label: '全部状态' },
           { value: 'true', label: '可访问' },
@@ -117,12 +131,32 @@ defineExpose({hasUnsavedChanges:()=>!!busy.value, requestLeave:()=>!busy.value})
         ><template #icon><Icon class="settings-button-icon" name="search" :size="15" /></template
         >查找链接</AButton
       >
+      <AButton
+        class="share-reset"
+        v-if="pendingFilter || hasFilter"
+        :disabled="loading"
+        @click="clearFilters"
+        >清除筛选</AButton
+      >
     </form>
     <AAlert v-if="error" type="error" :message="error" show-icon />
     <p v-if="notice" class="settings-success" role="status">{{ notice }}</p>
     <p v-if="loading && !items.length" role="status">正在读取共享链接…</p>
-    <p v-else-if="!items.length && !error" class="settings-muted">没有符合条件的共享链接。</p>
-    <ul class="settings-list">
+    <p v-else-if="pendingFilter && !loading && !error" role="status" class="settings-muted">
+      条件已更改，点击“查找链接”更新结果。
+    </p>
+    <PageState
+      v-else-if="!items.length && !error"
+      inline
+      :icon="hasFilter ? 'search' : 'link'"
+      :title="hasFilter ? '没有符合条件的共享链接' : '还没有共享链接'"
+      :description="
+        hasFilter
+          ? '可清除筛选或尝试其他标题、路径和状态。'
+          : '打开一篇笔记，点击“分享”并设置权限和有效期。创建的链接会显示在这里。'
+      "
+    />
+    <ul v-if="items.length" class="settings-list">
       <li v-for="item in items" :key="item.id">
         <div class="settings-item-header">
           <div>
@@ -180,8 +214,9 @@ defineExpose({hasUnsavedChanges:()=>!!busy.value, requestLeave:()=>!busy.value})
         </div>
       </li>
     </ul>
-    <div class="settings-actions">
-      <AButton v-if="cursor" :loading="loading" @click="load(true)">加载更多链接</AButton
+    <div v-if="(cursor && !pendingFilter) || error" class="settings-actions">
+      <AButton v-if="cursor && !pendingFilter" :loading="loading" @click="load(true)"
+        >加载更多链接</AButton
       ><AButton v-if="error" :loading="loading" @click="load(false)"
         ><template #icon><Icon class="settings-button-icon" name="refresh" :size="15" /></template
         >重新读取</AButton
@@ -190,6 +225,31 @@ defineExpose({hasUnsavedChanges:()=>!!busy.value, requestLeave:()=>!busy.value})
   </section>
 </template>
 <style scoped>
+.share-filters .share-query {
+  flex: 1 1 180px;
+}
+.share-filters .share-state {
+  min-width: 120px;
+}
+@media (max-width: 700px) {
+  .settings-actions.share-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .share-filters .share-query,
+  .share-filters .share-reset {
+    grid-column: 1 / -1;
+  }
+  .share-filters :is(.share-state, button) {
+    min-width: 0;
+    width: 100%;
+  }
+  .share-filters :is(.share-query, button),
+  .share-filters :deep(.ant-select-selector) {
+    min-height: 42px;
+  }
+}
 .share-access-meta {
   display: flex;
   flex-wrap: wrap;

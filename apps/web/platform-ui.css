@@ -47,6 +47,22 @@
   :root, :root[data-theme='dark'] { --ui-control: var(--todo-touch-target); }
 }
 /* Opt-in layout primitives for owner pages. Never change rendered note or blog content. */
+.app-section-page:is(.studio, .app-management) {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: clamp(10px, 1.8vw, 26px) var(--ui-gutter) var(--ui-gutter);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .app-section-page:is(.studio, .app-management) {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+}
 .ui-toolbar, .ui-section-heading {
   display: flex;
   gap: 8px;

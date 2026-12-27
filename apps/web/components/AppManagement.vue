@@ -23,7 +23,7 @@ defineExpose({
 });
 </script>
 <template>
-  <section class="app-management settings-workspace">
+  <section class="app-section-page app-management settings-workspace">
     <AppSectionNav
       :destination="destination"
       @go="emit('go', $event)"
@@ -50,15 +50,3 @@ defineExpose({
     </div>
   </section>
 </template>
-<style scoped>
-.app-management {
-  width: 100%;
-  max-width: 1160px;
-  min-width: 0;
-  flex: none;
-  margin-inline: auto;
-  padding: var(--ui-gutter);
-  overflow-wrap: anywhere;
-  color: var(--text);
-}
-</style>

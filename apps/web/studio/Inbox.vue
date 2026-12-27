@@ -6,6 +6,7 @@ import type { InboxItem } from './inbox';
 import { api } from '../api';
 import { uuid } from './mini';
 import { pageMemory } from './page-memory';
+import PageState from '../components/PageState.vue';
 
 const props = defineProps<{
   items: InboxItem[];
@@ -36,6 +37,12 @@ const title = ref(''),
 const choices = computed(() => props.data.projects.filter((p) => !p.archivedAt));
 const project = computed(() => choices.value.find((p) => p.id === projectId.value));
 const labels = { notes: '笔记与剪藏', files: '文件', tasks: '任务' };
+const filtering = computed(() => !!query.value || scope.value !== '全部' || unassigned.value);
+function resetFilters() {
+  query.value = '';
+  scope.value = '全部';
+  unassigned.value = false;
+}
 const filtered = computed(() => {
   const term = query.value.trim().toLocaleLowerCase();
   return props.items.filter(
@@ -55,10 +62,13 @@ const selection = computed(() => {
   const selectedKeys = new Set(selected.value);
   return props.items.filter((item) => selectedKeys.has(item.key));
 });
+const selectedHere = computed(() => {
+  const keys = new Set(selected.value);
+  return visibleItems.value.filter((item) => keys.has(item.key)).map((item) => item.key);
+});
+const hiddenCount = computed(() => selection.value.length - selectedHere.value.length);
 const allVisible = computed(
-  () =>
-    visibleItems.value.length > 0 &&
-    visibleItems.value.every((item) => selected.value.includes(item.key)),
+  () => visibleItems.value.length > 0 && selectedHere.value.length === visibleItems.value.length,
 );
 const batchBusy = computed(() => props.saving || props.dirty);
 const report = ref<string[]>([]);
@@ -306,19 +316,21 @@ defineExpose({
         <button type="button" @click="emit('quick', 'task')">新建任务</button>
       </div>
     </form>
-    <div class="line inbox-filters">
+    <div v-if="items.length || filtering" class="line inbox-filters">
       <input
         type="search"
         v-model="query"
-        placeholder="按标题、路径或项目搜索"
+        placeholder="搜索收集项"
+        title="按标题、路径或项目搜索"
         aria-label="搜索收集箱"
       />
       <select v-model="scope" aria-label="收集箱类型">
         <option v-for="name in ['全部', ...Object.values(labels)]" :key="name">{{ name }}</option>
       </select>
       <label><input type="checkbox" v-model="unassigned" />仅待分流</label>
-      <strong>{{ filtered.length }} 项</strong>
-      <div class="ui-toolbar">
+      <span class="hint" role="status">{{ filtered.length }} 项</span>
+      <button v-if="filtering" class="quiet" @click="resetFilters">清除筛选</button>
+      <div class="ui-toolbar" :class="{ 'create-project': !choices.length }">
         <select v-if="choices.length" aria-label="分流到项目" v-model="projectId">
           <option value="">选择目标项目</option>
           <option v-for="p in choices" :key="p.id" :value="p.id">{{ p.name }}</option>
@@ -328,21 +340,26 @@ defineExpose({
         </button>
       </div>
     </div>
-    <div class="batch-actions">
+    <div v-if="visibleItems.length || selection.length || undoBatch" class="batch-actions">
       <label
         ><input
           type="checkbox"
           aria-label="全选当前显示项"
           :checked="allVisible"
+          :indeterminate="!!selectedHere.length && !allVisible"
           :disabled="!visibleItems.length"
           @change="selectVisible"
         />
         本页全选</label
       >
       <strong>已选 {{ selection.length }}</strong>
+      <div v-if="hiddenCount" class="selection-note" role="status">
+        <span>另有 {{ hiddenCount }} 项未显示，批量操作也会包含这些项目。</span>
+        <button @click="selected = selectedHere">仅保留当前显示项</button>
+      </div>
       <template v-if="selection.length">
         <button class="quiet" @click="clearSelected">清空已选</button>
-        <button :disabled="batchBusy || !project" class="accent" @click="batch('project')">
+        <button v-if="choices.length" :disabled="batchBusy || !project" class="accent" @click="batch('project')">
           {{ project ? '批量关联项目' : '请先选项目' }}
         </button>
         <button :disabled="batchBusy" @click="batch('reading')">批量稍后阅读</button>
@@ -350,7 +367,7 @@ defineExpose({
       </template>
       <button v-if="undoBatch" :disabled="batchBusy" @click="undo">撤销上次分流</button>
     </div>
-    <p class="hint">
+    <p class="hint" v-if="selection.length || undoBatch">
       原件保留。撤销只处理最近一批新关联，工作台再次修改后失效。任务草稿需另行确认。
     </p>
     <details v-if="report.length">
@@ -359,7 +376,16 @@ defineExpose({
     </details>
     <p role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
-    <p v-if="!filtered.length">暂无符合条件的收集项。</p>
+    <PageState
+      v-if="!filtered.length"
+      :icon="filtering ? 'search' : 'download'"
+      :title="filtering ? '没有符合条件的收集项' : '收集箱是空的'"
+      :description="
+        filtering
+          ? '清除筛选可查看所有收集项，已勾选的项目会保留。'
+          : '在上方记下想法，或把笔记和文件放入 00-Inbox。收集后可关联项目、加入阅读列表或生成任务草稿。'
+      "
+    />
     <article v-for="item in visibleItems" class="tile" :key="item.key">
       <label class="item-select">
         <input
@@ -426,6 +452,25 @@ defineExpose({
 .batch-actions button {
   font-size: 14px;
 }
+.batch-actions .selection-note {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--ui-warning-text);
+  font-size: 14px;
+}
+.inbox-filters input[type='search'] {
+  flex: 1 1 240px;
+}
+.inbox-filters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui-control);
+  cursor: pointer;
+}
 .inbox-view .item-select,
 .batch-actions label {
   display: inline-flex;
@@ -441,11 +486,7 @@ defineExpose({
 .inbox-view article.tile:has(.item-select input:checked) {
   background: var(--blue-soft);
 }
-@media (max-width: 640px) {
-  .inbox-view article .ui-toolbar {
-    flex: 1 1 100%;
-    padding-inline-start: 35px;
-  }
+@media (max-width: 700px) {
   .batch-actions button {
     flex: auto;
     min-height: 42px;
@@ -521,12 +562,20 @@ defineExpose({
     margin-inline-start: 0;
   }
 }
-@media (max-width: 600px) {
+@media (max-width: 700px) {
   .inbox-view .idea-capture {
     grid-template-columns: minmax(0, 1fr);
   }
   .inbox-view article.tile {
     flex-wrap: wrap;
+  }
+  .inbox-view article.tile .ui-toolbar {
+    flex: 1 1 100%;
+    padding-inline-start: 44px;
+    gap: 6px;
+  }
+  .inbox-view article .ui-toolbar:empty {
+    display: none;
   }
   .inbox-view .ui-toolbar button {
     padding-inline: 8px;
@@ -538,11 +587,30 @@ defineExpose({
     flex: 1 1 auto;
     padding-inline: 4px;
   }
-  .inbox-filters input[type='search'] {
-    flex: 1 1 45%;
+  .inbox-filters > .hint {
+    margin-inline-end: auto;
+  }
+  .inbox-view .inbox-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px 10px;
+  }
+  .inbox-filters > :is(input, select) {
+    width: 100%;
+  }
+  .inbox-filters > select {
+    grid-column: 2 / -1;
   }
   .inbox-filters > .ui-toolbar {
+    grid-column: 1 / -1;
     width: 100%;
+  }
+  .inbox-filters > .create-project {
+    grid-column: 3;
+    justify-content: end;
+  }
+  .inbox-filters > .quiet + .create-project {
+    grid-column: 1 / -1;
   }
   .inbox-filters .ui-toolbar select {
     flex: 1;

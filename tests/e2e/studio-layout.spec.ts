@@ -79,6 +79,12 @@ test('工作台各功能页在明暗主题、窄屏和桌面均能访问且保�
         scale: 'css',
       });
   }
+  await studio.getByRole('button', { name: '返回设置', exact: true }).click();
+  await expect(page).toHaveURL(
+    ({ searchParams }) =>
+      searchParams.get('view') === 'settings' && searchParams.get('section') === 'git',
+  );
+  await switchStudio(page, '今日工作台');
   await studio.getByRole('button', { name: '应用', exact: true }).click();
   await expect(page.locator('.apps-grid .app-card')).toHaveCount(9);
   await expect(studio).toHaveCount(0);

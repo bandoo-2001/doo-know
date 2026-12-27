@@ -141,9 +141,11 @@ test('跨目录搜索属性只显示选中目录，权限中心停止单篇分�
     await area.getByRole('checkbox', { name: '00-Inbox', exact: true }).check();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(marker + '甲');
-    await area
-      .getByRole('checkbox', { name: '30-Knowledge/个人知识管理/方法', exact: true })
-      .check();
+    await area.getByLabel('搜索目录').fill('30-Knowledge/个人知识管理/方法');
+    await area.getByRole('button', { name: /勾选匹配的/ }).click();
+    await expect(
+      area.getByRole('checkbox', { name: '30-Knowledge/个人知识管理/方法', exact: true }),
+    ).toBeChecked();
     await expect(rows).toHaveCount(2);
     await switchStudio(page, '公开范围');
     const control = area
