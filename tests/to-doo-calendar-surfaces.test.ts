@@ -335,6 +335,26 @@ function planFixture() {
   return { model, confirm, view: calendar(null, 'UTC', [], { model, confirm }) };
 }
 
+test('week lanes tolerate a plan-only snapshot and react when calendar collections arrive', () => {
+  const { model, view } = planFixture();
+  const day = '2026-11-02';
+  expect(view.weekEvents(day)).toEqual([]);
+  expect(view.weekLaneCounts[0]).toBe(1);
+  Object.assign(model.state.snapshot, {
+    timeBlocks: [block('morning', '09:00', 60)],
+  });
+  expect(view.weekEvents(day).map((item: { id: string }) => item.id)).toEqual(['morning']);
+  Object.assign(model.state.snapshot, {
+    calendarEvents: [
+      event({
+        start: { date: day, time: '09:15', timeZone: 'UTC' },
+        end: { date: day, time: '09:45', timeZone: 'UTC' },
+      }),
+    ],
+  });
+  expect(view.weekLaneCounts[0]).toBe(2);
+});
+
 test('applying a clean plan checks all verified tasks, including linked tasks outside the calendar', async () => {
   const f = planFixture();
   const original = JSON.parse(JSON.stringify(f.model.state.preview));

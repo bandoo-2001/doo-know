@@ -185,7 +185,7 @@ function blockSegment(block: ToDooEntityMap['timeBlock'], date: string) {
 }
 function blocks(date: string) {
   return (
-    state.snapshot?.timeBlocks.filter((block) => !block.deletedAt && blockSegment(block, date)) ||
+    state.snapshot?.timeBlocks?.filter((block) => !block.deletedAt && blockSegment(block, date)) ||
     []
   );
 }
@@ -228,7 +228,7 @@ function monthExternalLabel(event: ToDooEntityMap['calendarEvent']) {
 }
 function timelineBlocks(item: ToDooItem) {
   return item.blocks.flatMap((value) => {
-    const block = state.snapshot?.timeBlocks.find((b) => b.id === value.id) || value;
+    const block = state.snapshot?.timeBlocks?.find((b) => b.id === value.id) || value;
     const occupied = timelineDays.value
       .map((day, index) => (blockSegment(block, day) ? index : -1))
       .filter((index) => index >= 0);
@@ -366,7 +366,7 @@ function due(date: string) {
 }
 function external(date: string) {
   return showExternal.value
-    ? state.snapshot?.calendarEvents.filter(
+    ? state.snapshot?.calendarEvents?.filter(
         (e) =>
           !e.deletedAt &&
           !e.seriesMaster &&
@@ -531,7 +531,7 @@ function drag(event: DragEvent, id: string) {
 async function drop(event: DragEvent, date: string, time?: string) {
   event.preventDefault();
   const id = event.dataTransfer?.getData('application/x-to-doo-block'),
-    b = state.snapshot?.timeBlocks.find((b) => b.id === id);
+    b = state.snapshot?.timeBlocks?.find((b) => b.id === id);
   if (!b) return;
   const moved = {
     ...(b.allDay ? b.start : toDooDisplayTime(b.start, state.snapshot!.settings.timeZone)),
@@ -852,7 +852,20 @@ watch(gridScroll,(element,_,cleanup)=>{
   observer.observe(element);
   cleanup(()=>observer.disconnect());
 });
-watch([anchor,weekMode,()=>props.view,mobilePresentation,()=>weekLayout.value.minimumWidth],alignWeek,{flush:'post'});
+// Do not project a full week for a plan preview, a timeline or an unmounted grid.
+watch(
+  [
+    anchor,
+    weekMode,
+    () => props.view,
+    mobilePresentation,
+    () => gridScroll.value && props.view === 'week' && !props.timeline
+      ? weekLayout.value.minimumWidth
+      : undefined,
+  ],
+  alignWeek,
+  { flush: 'post' },
+);
 const weekViewport = ref<HTMLElement>();
 const hasWeekAllDay = computed(() =>
   weekDays.value.some(
@@ -1500,7 +1513,7 @@ watch(
     </AModal>
   </template>
   <div
-    v-if="showHabits && state.snapshot?.habits.some((h) => !h.deletedAt)"
+    v-if="showHabits && state.snapshot?.habits?.some((h) => !h.deletedAt)"
     class="todo-calendar-habits todo-panel"
   >
     <div class="todo-between">
