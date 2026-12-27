@@ -316,6 +316,15 @@ function createTasks() {
     emit('tasks');
   });
 }
+defineExpose({
+  hasUnsavedChanges: () =>
+    busy.value ||
+    mode.value === 'save' ||
+    proposed.value.some((item) => {
+      const original = props.turn.tasks[item.slot];
+      return !item.created && (item.title !== original.title || item.date !== original.date);
+    }),
+});
 </script>
 <template>
   <article class="ai-turn">

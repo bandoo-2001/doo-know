@@ -571,6 +571,23 @@ async function exportReading(print = false) {
     readingExportBusy.value = false;
   }
 }
+const exportActions = computed(() => {
+  const busy = loading.value || saving.value || readingExportBusy.value;
+  const actions = [
+    { label: '导出 HTML', icon: 'code', disabled: busy, run: () => exportReading(false) },
+    { label: '打印', icon: 'printer', disabled: busy, run: () => exportReading(true) },
+  ];
+  if (state.value?.type === 'whiteboard' && !props.embedded) {
+    actions.push({
+      label: '生成 Markdown 预览笔记',
+      icon: 'file',
+      disabled: exporting.value || dirty.value || !editable.value,
+      run: createPreviewCopy,
+    });
+  }
+  actions.push({ label: '导出 PNG', icon: 'image', disabled: exporting.value || !editable.value, run: png });
+  return actions;
+});
 async function portable() {
   try {
     await save();
@@ -672,15 +689,23 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
             <Icon name="back" :size="18" />
           </button>
         </slot>
-        <DocumentBreadcrumb
-          v-if="!embedded && relativePath"
-          :relative-path="relativePath"
-          :title="state?.title || '图形文档'"
-          @root="emit('root')"
-          @folder="emit('folder', $event)"
-        />
-        <h1 v-else class="document-title">{{ state?.title || '图形文档' }}</h1>
-        <div class="toolbar">
+        <button
+          v-if="$slots.navigation && !embedded"
+          type="button"
+          class="icon-button diagram-back"
+          aria-label="返回目录"
+          title="返回目录"
+          @click="close"
+        ><Icon name="back" :size="18" /></button>
+        <div class="diagram-title-status">
+          <DocumentBreadcrumb
+            v-if="!embedded && relativePath"
+            :relative-path="relativePath"
+            :title="state?.title || '图形文档'"
+            @root="emit('root')"
+            @folder="emit('folder', $event)"
+          />
+          <h1 v-else class="document-title">{{ state?.title || '图形文档' }}</h1>
           <span
             class="save-state"
             :class="{ dirty, 'has-error': !!error }"
@@ -689,6 +714,8 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
             :title="saveStatus"
             >● {{ saveStatus }}</span
           >
+        </div>
+        <div class="toolbar">
           <button
             v-if="!embedded"
             class="icon-button"
@@ -753,12 +780,13 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
               <button
                 type="button"
                 :disabled="loading || saving"
+                aria-label="下载完整文档"
                 @click="
                   closeActions();
                   portable();
                 "
               >
-                <Icon name="download" />下载完整文档
+                <Icon name="download" /><span>下载完整文档<small>含图形原件与引用附件</small></span>
               </button>
               <button
                 type="button"
@@ -769,7 +797,7 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
                   download(true);
                 "
               >
-                <Icon name="file" />下载 Markdown 原文
+                <Icon name="file" /><span>下载 Markdown<small>仅原文，不含附件</small></span>
               </button>
               <button
                 type="button"
@@ -781,6 +809,15 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
               >
                 <Icon :name="diagramIcon" />下载原件
               </button>
+              <div class="diagram-compact-exports">
+                <button
+                  v-for="action in exportActions"
+                  :key="action.label"
+                  type="button"
+                  :disabled="action.disabled"
+                  @click="closeActions(); action.run()"
+                ><Icon :name="action.icon" />{{ action.label }}</button>
+              </div>
             </div>
           </NPopover>
         </div>
@@ -796,39 +833,15 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
           <span class="format-divider" aria-hidden="true"></span>
           <div class="format-group">
             <button
+              v-for="action in exportActions"
+              :key="action.label"
               type="button"
-              aria-label="导出 HTML"
-              title="导出 HTML"
-              :disabled="loading || saving || readingExportBusy"
-              @click="exportReading(false)"
+              :aria-label="action.label"
+              :title="action.label"
+              :disabled="action.disabled"
+              @click="action.run()"
             >
-              <Icon name="code" :size="18" />
-            </button>
-            <button
-              type="button"
-              aria-label="打印"
-              title="打印"
-              :disabled="loading || saving || readingExportBusy"
-              @click="exportReading(true)"
-            >
-              <Icon name="printer" :size="18" />
-            </button>
-            <button
-              type="button"
-              v-if="state?.type==='whiteboard'&&!embedded"
-              aria-label="生成 Markdown 预览笔记"
-              title="生成 Markdown 预览笔记"
-              :disabled="exporting||dirty||!editable"
-              @click="createPreviewCopy"
-            ><Icon name="file" :size="18"/></button>
-            <button
-              type="button"
-              aria-label="导出 PNG"
-              title="导出 PNG"
-              :disabled="exporting || !editable"
-              @click="png"
-            >
-              <Icon name="image" :size="18" />
+              <Icon :name="action.icon" :size="18" />
             </button>
           </div>
         </div>
@@ -968,7 +981,81 @@ defineExpose({ save, discard, settleSave: () => saveJob, reload:load, requestClo
 }
 .diagram-document-menu {
   max-height: calc(100dvh - 100px);
+  max-width: calc(100vw - 54px);
   overflow-y: auto;
+}
+.diagram-document-menu button { min-height: var(--ui-control, 36px); }
+.diagram-document-menu small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--ui-caption, 12px);
+}
+.diagram-compact-exports,
+.note-header .icon-button.diagram-back { display: none; }
+.diagram-title-status { display: contents; }
+@media (max-width: 800px) {
+  .diagram-compact-exports {
+    display: block;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+  .diagram-document-controls > .format-toolbar { display: none; }
+  .note-header .diagram-document-controls {
+    min-height: 0;
+    gap: 0;
+    padding: 0 8px;
+  }
+  .note-header .diagram-document-controls > .mode-row {
+    min-height: 0;
+    overflow-x: auto;
+    border-bottom: 0;
+  }
+  .diagram-document-controls .mode-tabs button {
+    min-height: 32px;
+    white-space: nowrap;
+  }
+}
+@container document-area (max-width: 700px) {
+  .note-header .note-topline {
+    gap: 4px;
+    flex-wrap: nowrap;
+    padding: 5px 8px;
+    min-height: 48px;
+  }
+  .note-header .icon-button.diagram-back { display: inline-flex; flex-shrink: 0; }
+  .diagram-title-status {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .diagram-title-status :deep(.document-breadcrumb) { flex: none; gap: 3px; }
+  .diagram-title-status :deep(.document-title) {
+    flex: 1 1 auto;
+    font-size: 13px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .diagram-title-status .save-state {
+    margin: 0;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .note-header .toolbar {
+    /* The regular note toolbar takes a full row on phones. This header stays on one line. */
+    gap: 2px;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    max-width: none;
+  }
+  .note-header .toolbar .ant-btn.share-button.is-shared { min-width: 52px; padding-inline: 4px; }
+  .note-header .toolbar .share-button.is-shared :deep(.ant-btn-icon) { display: none; }
+}
+@container document-area (max-width: 460px) {
+  .diagram-title-status :deep(.document-breadcrumb > :not(.document-title)) { display: none; }
 }
 .diagram-document-error button,
 .diagram-document-close button {

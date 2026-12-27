@@ -27,8 +27,7 @@ test('owner pairs a watch, sees its task completion and can revoke access', asyn
     expect(pairing.ok()).toBe(true);
     const { userCode, deviceCode } = await pairing.json();
 
-    await page.goto('/?view=apps&app=to-doo&appSection=settings');
-    await page.getByRole('tab', { name: '提醒与连接' }).click();
+    await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=connections');
     await page.getByRole('tab', { name: '手表', exact: true }).click();
     const panel = page.getByRole('region', { name: '手表配对', exact: true });
     await panel.getByLabel('手表配对码').fill(userCode);

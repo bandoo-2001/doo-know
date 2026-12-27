@@ -2,7 +2,7 @@ import type { MindElixirInstance, Topic } from 'mind-elixir';
 import './mindmap-controls.css';
 
 /** Only expose operations representable by the plain-text Markdown outline. */
-export function installMindmapControls(mind: MindElixirInstance) {
+export function installMindmapControls(mind: MindElixirInstance, fit: () => void) {
   const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const toolbar = document.createElement('div');
   toolbar.className = 'mindmap-controls';
@@ -30,9 +30,15 @@ export function installMindmapControls(mind: MindElixirInstance) {
   }
   const actionsTrigger = button('节点操作', '脑图节点操作');
   const helpTrigger = button('快捷键', '脑图快捷键');
+  const fitTrigger = button('适应画布');
+  fitTrigger.onclick = () => {
+    close();
+    fit();
+    mind.container.focus({ preventScroll: true });
+  };
   actionsTrigger.setAttribute('aria-haspopup', 'menu');
   helpTrigger.setAttribute('aria-haspopup', 'dialog');
-  toolbar.append(actionsTrigger, helpTrigger);
+  toolbar.append(fitTrigger, actionsTrigger, helpTrigger);
 
   function close(restoreFocus = false) {
     menu.hidden = help.hidden = true;

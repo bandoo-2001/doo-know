@@ -1,3 +1,4 @@
+import { expectStudio, switchStudio } from '../support/studio-navigation';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 
@@ -23,30 +24,41 @@ test('工作台各功能页在明暗主题、窄屏和桌面均能访问且保�
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/?view=apps');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const studio = page.locator('.studio');
-  const nav = studio.getByRole('navigation', { name: '工作台功能' });
-  await expect(studio.locator('.studio-head .status')).toHaveText('已同步');
+  await expect(page.locator('.apps-grid .app-card')).toHaveCount(9);
+  await page.getByRole('button', { name: '个人工作台', exact: true }).click();
+  const studio = await expectStudio(page, '今日工作台');
+  const nav = studio.locator('.app-section-tabs');
+  await expect(nav.getByRole('button')).toHaveText(['今日工作台', '统一收集箱']);
   const pages = [
-    '今日工作台',
-    '统一收集箱',
-    '排期与统计',
-    '项目空间',
-    'Mini 数据库',
-    '跨目录笔记',
-    '阅读与摘录',
-    '媒体与识别',
-    '离线笔记',
-    '关系地图',
-    '文档站',
-    '轻应用',
-    '资料与隐私',
-  ];
-  for (const [number, name] of pages.entries()) {
-    const tab = nav.getByRole('button', { name, exact: true });
-    await tab.click();
-    await expect(tab).toHaveAttribute('aria-pressed', 'true');
-    await expect(tab).toBeInViewport({ ratio: 0.98 });
+    ['今日工作台', '个人工作台', '今日工作台'],
+    ['统一收集箱', '个人工作台', '统一收集箱'],
+    ['排期与统计', 'To Doo', '排期与统计'],
+    ['项目空间', '项目空间'],
+    ['Mini 数据库', 'Mini 数据库'],
+    ['跨目录笔记', '笔记', '跨目录笔记'],
+    ['阅读中心', '阅读中心', '阅读与摘录'],
+    ['电子书与音视频', '阅读中心', '电子书与音视频'],
+    ['离线笔记', '笔记', '离线笔记'],
+    ['关系地图', '知识图谱', '关系地图'],
+    ['文档站', '发布中心', '文档站'],
+    ['轻应用', '轻应用'],
+    ['资料中心', '资料中心', '文件检查'],
+    ['图片识别', '资料中心', '图片识别'],
+    ['公开范围', '发布中心', '公开范围'],
+    ['同步设置', '同步设置'],
+  ] as const;
+  for (const [number, [name, title, active]] of pages.entries()) {
+    if (number === 1) {
+      await nav.getByRole('button', { name, exact: true }).click();
+      await expectStudio(page, name);
+    } else if (number > 1) await switchStudio(page, name);
+    await expect(studio.locator('.studio-head h1')).toHaveText(title);
+    await expect(studio.locator('.back-apps')).toBeInViewport({ ratio: 0.95 });
+    if (active) {
+      const tab = nav.getByRole('button', { name: active, exact: true });
+      await expect(tab).toHaveAttribute('aria-pressed', 'true');
+      await expect(tab).toBeInViewport({ ratio: 0.98 });
+    } else await expect(nav).toHaveCount(0);
     await page.evaluate(async () => {
       await document.fonts.ready;
       await new Promise(requestAnimationFrame);
@@ -67,7 +79,8 @@ test('工作台各功能页在明暗主题、窄屏和桌面均能访问且保�
         scale: 'css',
       });
   }
-  await studio.getByRole('button', { name: '‹ 应用' }).click();
+  await studio.getByRole('button', { name: '应用', exact: true }).click();
+  await expect(page.locator('.apps-grid .app-card')).toHaveCount(9);
   await expect(studio).toHaveCount(0);
   expect(errors).toEqual([]);
 });

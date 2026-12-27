@@ -81,13 +81,32 @@ async function selectCombinedDestination(directory: Awaited<ReturnType<typeof op
   await button.click();
 }
 
+export function activeSettingsCategory(page: Page, label: string) {
+  const settings = page.locator('.todo-settings');
+  return settings.getByRole('tab', { name: label, exact: true, selected: true }).or(
+    settings.locator('.todo-settings-path').getByRole('heading', { name: label, exact: true }),
+  );
+}
+
 /** Older flows use this name for controls that now live inside each page. */
 export async function selectToDooContext(page: Page, label: string, _legacyDirectoryName?: string) {
   await closeToDooDirectory(page);
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expect(app).toBeVisible();
   const section = new URL(page.url()).searchParams.get('appSection');
-  if (section === 'settings' || section === 'notifications') {
+  if (section === 'settings') {
+    await expect(app.locator('.todo-settings')).toBeVisible();
+    const back = app.getByRole('button', { name: '返回设置分类' });
+    const fromDetail = await back.isVisible();
+    if (fromDetail) await back.click();
+    const categories = app.getByRole('navigation', { name: 'To Doo 设置分类' });
+    if (fromDetail || (await categories.isVisible()))
+      await categories.getByRole('button', { name: label, exact: true }).click();
+    else await app.getByRole('tab', { name: label, exact: true }).click();
+    await expect(activeSettingsCategory(page, label)).toBeVisible();
+    return;
+  }
+  if (section === 'notifications') {
     await app.getByRole('tab', { name: label, exact: true }).click();
     return;
   }

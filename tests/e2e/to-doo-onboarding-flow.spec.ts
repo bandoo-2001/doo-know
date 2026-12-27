@@ -113,8 +113,12 @@ test('one navigation reaches the main tools and Today always returns to its task
   test.setTimeout(120_000);
   page.setDefaultTimeout(10_000);
   await page.goto('/?view=apps&app=to-doo&appSection=tasks&taskFilter=today');
+  await expect(page.locator('.todo-main')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.workspace-main-menu[data-menu-id="to-doo"]')).toHaveCount(0);
-  await expect(page.locator('.workspace > #notebook-navigation')).toHaveCount(0);
+  // The notebook sidebar stays mounted for draft recovery. It must not be reachable in To Doo.
+  const notebook = page.locator('.workspace > #notebook-navigation');
+  await expect(notebook).toBeHidden();
+  await expect(notebook).toHaveJSProperty('inert', true);
   for (const section of [
     'calendar',
     'habits',

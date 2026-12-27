@@ -13,157 +13,6 @@
   min-width: 0;
   container-type: inline-size;
 }
-.todo-habit-workspace .todo-habit-cards {
-  gap: 20px;
-}
-.to-doo-workspace .todo-habit-workspace .todo-habit-today-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-.todo-habit-workspace .todo-habit-today-heading {
-  margin: 0 0 4px;
-  font-size: 13px;
-}
-.todo-habit-intention {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding: 18px 20px;
-  margin-bottom: 24px;
-  border-radius: var(--todo-radius);
-  background: color-mix(in srgb, var(--todo-accent) 4%, var(--todo-paper));
-  border: 1px solid var(--todo-line);
-}
-.todo-habit-intention-copy {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-.todo-habit-intention-copy > p {
-  margin: 0 0 10px;
-  color: var(--todo-muted);
-  font-size: 12px;
-}
-.todo-habit-intention-counts {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 12px 28px;
-  font-size: 13px;
-}
-.todo-habit-intention-counts > span {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.todo-habit-intention-counts strong {
-  font-size: 24px;
-  font-weight: 550;
-  color: var(--todo-ink);
-  font-variant-numeric: tabular-nums;
-}
-.todo-habit-date-tools {
-  display: flex;
-  align-items: start;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.todo-habit-date-browser {
-  min-width: 0;
-}
-.todo-habit-date-browser > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0;
-  font-size: 12px;
-  color: var(--todo-accent);
-  cursor: pointer;
-  list-style: none;
-}
-.todo-habit-date-browser > summary::-webkit-details-marker {
-  display: none;
-}
-.todo-habit-week {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  width: min(340px, 100%);
-  padding-top: 12px;
-}
-.todo-habit-week-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--todo-muted);
-}
-.todo-habit-week-days {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
-}
-.todo-habit-week-days > button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 56px;
-  padding: 6px 4px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--todo-paper);
-  color: var(--todo-muted);
-  cursor: pointer;
-  font-size: 11px;
-}
-.todo-habit-week-days > button > strong {
-  font-size: 13px;
-  font-weight: 550;
-  color: var(--todo-ink);
-}
-.todo-habit-week-days > button[aria-pressed='true'] {
-  border-color: var(--todo-accent);
-  color: var(--todo-accent);
-  background: color-mix(in srgb, var(--todo-accent) 8%, var(--todo-paper));
-}
-.todo-habit-week-days > button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.todo-habit-week-days > button:focus-visible,
-.todo-habit-date-browser > summary:focus-visible,
-.todo-habit-fold-heading:focus-visible {
-  outline: 2px solid var(--todo-accent);
-  outline-offset: 2px;
-}
-.todo-habit-workspace .todo-habit-period-help {
-  margin: -2px 0 4px;
-  color: var(--todo-muted);
-  font-size: 12px;
-}
-.to-doo-workspace .todo-habit-workspace details.todo-habit-today-list {
-  display: block;
-}
-.todo-habit-fold-heading {
-  cursor: pointer;
-  padding: 12px 0;
-  color: var(--todo-muted);
-  font-size: 12px;
-}
-.todo-habit-fold-heading small {
-  margin-inline-start: 6px;
-  font-size: 11px;
-}
-.todo-habit-today-list[open] > .todo-habit-card {
-  margin-top: 8px;
-}
 .todo-habit-detail-slot {
   position: sticky;
   top: 12px;
@@ -197,27 +46,6 @@
     padding: 0;
   }
 }
-@media (max-width: 600px) {
-  .todo-habit-intention {
-    padding: 14px;
-    gap: 12px;
-  }
-  .todo-habit-intention-copy {
-    flex-basis: 100%;
-  }
-  .todo-habit-intention-counts {
-    gap: 8px 20px;
-  }
-  .todo-habit-date-tools {
-    width: 100%;
-  }
-  .todo-habit-date-browser {
-    flex: 1;
-  }
-  .todo-habit-detail-slot {
-    width: 100%;
-  }
-}
 /* Keep the detail's own scroll area above the app's persistent mobile navigation. */
 @media (max-width: 720px),
   (max-width: 960px) and (max-height: 500px),
@@ -228,311 +56,272 @@
   }
 }
 
-/* A readable canvas and two clear lanes give everyday actions room to breathe. */
 .to-doo-workspace .todo-page-habits {
   width: 100%;
-  max-width: 1440px;
+  max-width: 1184px;
   margin-inline: auto;
-  padding: 28px 40px 40px;
+  padding: 22px 32px 40px;
 }
-.to-doo-workspace .todo-page-habits > .todo-page-heading {
-  margin-bottom: 16px;
-}
-.to-doo-workspace .todo-page-habits > .todo-page-heading h1 {
-  font-size: var(--todo-heading-size);
-  letter-spacing: -0.025em;
-}
-.todo-page-habits .todo-life-toolbar {
-  margin-bottom: 20px;
-}
-.todo-page-habits .todo-habit-intention {
-  padding: 24px 28px;
-  margin-bottom: 28px;
-  border-radius: calc(var(--todo-radius) + 4px);
-  border-color: color-mix(in srgb, var(--todo-accent) 12%, var(--todo-line));
-  background: linear-gradient(
-    110deg,
-    color-mix(in srgb, var(--todo-accent) 6%, var(--todo-paper)),
-    var(--todo-paper) 78%
-  );
+.to-doo-workspace .todo-page-habits:has(.has-detail) { max-width: 1440px; }
+.to-doo-workspace .todo-page-habits > .todo-page-heading { margin-bottom: 10px; }
+.todo-page-habits .todo-life-toolbar { margin-bottom: 18px; }
+.todo-habit-intention {
+  display: grid;
   align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 24px;
+  padding: 18px 24px;
+  border: 1px solid color-mix(in srgb, var(--todo-accent) 14%, var(--todo-line));
+  border-radius: 14px;
+  background: linear-gradient(115deg, var(--todo-tint), var(--todo-paper) 70%);
 }
-.todo-habit-intention-copy {
+.todo-habit-intention-heading,
+.todo-habit-intention-counts,
+.todo-habit-intention-counts > span,
+.todo-habit-date-browser > summary,
+.todo-habit-week-heading,
+.todo-week-total {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 24px;
+  gap: 6px;
 }
 .todo-habit-intention-heading {
-  min-width: 150px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
-.todo-habit-intention-heading > p {
-  margin: 0 0 6px;
-  color: var(--todo-muted);
-  font-size: 12px;
-}
-.to-doo-workspace .todo-habit-intention-heading > h2 {
+.to-doo-workspace .todo-habit-intention-heading h2 {
+  margin: 0;
   font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-.todo-habit-intention-counts {
-  gap: 28px;
-  padding-inline: 24px;
-}
-.todo-habit-intention-counts > span {
-  gap: 12px;
-  align-items: center;
-}
-.todo-habit-intention-counts strong {
-  font-size: 32px;
-  line-height: 1;
-  color: var(--todo-accent);
-}
-.todo-habit-intention-counts > span:nth-child(2) strong {
-  color: var(--todo-green);
-}
-.todo-habit-intention-counts > span > span {
-  font-size: 13px;
-  color: var(--todo-ink);
-}
-.todo-habit-intention-counts small {
-  display: block;
-  margin-top: 3px;
-  color: var(--todo-muted);
-  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 650;
 }
 .todo-habit-date-browser > summary {
-  border: 1px solid var(--todo-line);
+  gap: 2px;
+  min-height: 32px;
+  padding-inline: 6px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--todo-accent);
   border-radius: var(--todo-control-radius);
-  background: var(--todo-paper);
-  padding: 9px 12px;
 }
+.todo-habit-date-browser > summary::-webkit-details-marker { display: none; }
+.todo-habit-date-browser > summary:hover { background: var(--todo-paper); }
+.todo-habit-date-browser > summary svg:last-child { transform: rotate(90deg); }
+.todo-habit-date-browser[open] > summary svg:last-child { transform: rotate(-90deg); }
+.todo-habit-date-browser[open] { display: flex; align-items: center; gap: 4px; }
+.to-doo-workspace .todo-habit-date-browser .todo-ant-date { width: 150px; }
+.todo-habit-intention-counts,
+.todo-habit-intention-copy > p {
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 12px 0 0;
+  color: var(--todo-muted);
+  font-size: 13px;
+}
+.todo-habit-intention-counts strong {
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--todo-ink);
+  font-variant-numeric: tabular-nums;
+}
+.todo-habit-intention-counts svg { color: var(--todo-accent); }
+.todo-habit-intention-counts > span:nth-child(2) svg { color: var(--todo-green); }
+.todo-habit-week { min-width: 0; }
+.todo-habit-week-heading {
+  justify-content: space-between;
+  margin: 0 36px 6px;
+  font-size: 12px;
+  color: var(--todo-muted);
+}
+.todo-habit-week-strip, .todo-habit-week-days {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+.todo-habit-week-days { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.todo-habit-week-days > button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px 0;
+  min-width: 0;
+  min-height: 60px;
+  border: 1px solid transparent;
+  border-radius: var(--todo-radius);
+  background: transparent;
+  color: var(--todo-muted);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.todo-habit-week-days > button > strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--todo-ink);
+}
+.todo-habit-week-days > button:not(:disabled):hover { border-color: var(--todo-accent); }
+.todo-habit-week-days > button[aria-pressed='true'] {
+  color: var(--todo-on-accent);
+  background: var(--todo-accent);
+}
+.todo-habit-week-days > button[aria-pressed='true'] strong { color: inherit; }
+.todo-habit-week-days > button:disabled { opacity: .5; cursor: default; }
+.todo-habit-week-days > button::after, .todo-week-total::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.todo-habit-week-days > .recorded::after, .todo-week-total::before { background: var(--todo-green); }
+.todo-habit-week-days > .recorded[aria-pressed='true']::after { background: currentColor; }
+.todo-habit-week-days > button:focus-visible,
+.todo-habit-date-browser > summary:focus-visible,
+.todo-habit-fold-heading:focus-visible {
+  outline: 2px solid var(--todo-accent);
+  outline-offset: 2px;
+}
+
+/* Groups share the full available width, including when only one group has items. */
 .todo-habit-workspace .todo-habit-cards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px;
+  margin-top: 20px;
 }
-.todo-habit-workspace .todo-habit-cards > .ant-empty {
-  grid-column: 1 / -1;
-}
-.to-doo-workspace .todo-habit-workspace section.todo-habit-today-list {
+.todo-habit-today-list {
   container-type: inline-size;
-  padding: 20px;
-  border: 1px solid var(--todo-line);
-  border-radius: calc(var(--todo-radius) + 4px);
-  gap: 12px;
-  background: var(--todo-paper);
+  min-width: 0;
 }
-.todo-habit-workspace .todo-habit-today-heading {
+section.todo-habit-today-list {
+  display: grid;
+  gap: 10px;
+  padding-block: 4px 6px;
+}
+.todo-habit-workspace .todo-habit-today-heading,
+.todo-habit-fold-heading {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0;
-  margin: 0 0 4px;
+  gap: 8px;
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
+  line-height: 24px;
 }
-.todo-habit-workspace .todo-habit-today-heading::before {
+.todo-habit-today-heading > svg { color: var(--todo-accent); }
+[data-group='period'] .todo-habit-today-heading > svg { color: var(--todo-green); }
+.todo-habit-today-heading small, .todo-habit-fold-heading small {
+  min-width: 22px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 21px;
+  font-weight: 500;
+  color: var(--todo-muted);
+  background: var(--todo-soft);
+}
+.todo-habit-fold-heading {
+  background: var(--todo-soft);
+  color: var(--todo-muted);
+  cursor: pointer;
+  border-radius: var(--todo-radius);
+  padding: 10px 14px;
+  font-size: 14px;
+}
+.todo-habit-fold-heading::-webkit-details-marker { display: none; }
+.todo-habit-fold-heading::after {
   content: '';
   width: 7px;
   height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-  background: var(--todo-accent);
+  margin-inline-start: auto;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
 }
-.todo-habit-workspace [data-group='period'] .todo-habit-today-heading::before {
-  background: var(--todo-green);
+[open] > .todo-habit-fold-heading::after { transform: rotate(45deg); }
+.todo-habit-fold-heading small { background: var(--todo-paper); }
+.todo-habit-today-list[open] > .todo-habit-card { margin-top: 8px; }
+
+.todo-habit-workspace .todo-habit-table { overflow: hidden; border-radius: 12px; }
+.todo-habit-table .todo-habit-row {
+  grid-template-columns: minmax(180px, 2.8fr) repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 14px 18px;
 }
-.todo-habit-workspace .todo-habit-today-heading small {
-  display: grid;
-  place-items: center;
-  min-width: 24px;
-  height: 22px;
-  padding-inline: 6px;
-  border-radius: 6px;
-  background: var(--todo-soft);
-  font-size: 11px;
-  color: var(--todo-muted);
+.todo-history-name { display: flex; align-items: center; gap: 12px; }
+.todo-history-name, .todo-history-name > div { min-width: 0; overflow-wrap: anywhere; }
+.todo-history-name .todo-habit-card-icon {
+  color: var(--habit-color);
+  background: color-mix(in srgb, var(--habit-color) 10%, var(--todo-paper));
+  font-size: 20px;
 }
-.todo-habit-workspace .todo-habit-period-help {
-  margin: -2px 0 2px;
-  font-size: 12px;
-  line-height: 18px;
+.todo-history-name .todo-task-title.ant-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
-.to-doo-workspace .todo-habit-workspace details.todo-habit-today-list {
-  grid-column: 1 / -1;
+.todo-habit-row.head [aria-current='date'],
+.todo-habit-row.head [aria-current='date'] small { color: var(--todo-accent); font-weight: 650; }
+.todo-habit-table .todo-habit-cell { min-width: 0; }
+.todo-habit-table .todo-habit-check {
+  width: 100%;
+  max-width: 68px;
+  min-width: 0;
+  min-height: 38px;
+  height: auto;
+  padding: 4px 2px;
+  border-color: transparent;
   border-radius: var(--todo-radius);
-  background: color-mix(in srgb, var(--todo-soft) 72%, var(--todo-paper));
-  border: 1px solid transparent;
-}
-.todo-habit-fold-heading {
-  padding: 11px 14px;
+  background: var(--todo-soft);
   font-size: 13px;
-  line-height: 22px;
+  overflow-wrap: anywhere;
 }
-.todo-habit-fold-heading small {
-  float: right;
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--todo-paper);
-  font-size: 11px;
-}
-.todo-habit-today-list[open] > .todo-habit-card {
-  width: calc(100% - 24px);
-  margin: 0 12px 8px;
-}
-@container (min-width: 1040px) {
-  .todo-habit-workspace-main > .todo-habit-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px 24px;
-  }
-}
-.todo-habit-workspace.has-detail .todo-habit-cards {
-  grid-template-columns: minmax(0, 1fr);
-}
-@media (max-width: 1100px) {
-  .to-doo-workspace .todo-page-habits {
-    padding-inline: 24px;
-  }
-  .todo-habit-intention-counts {
-    padding-inline: 0;
-  }
-}
-@media (max-width: 600px) {
-  .to-doo-workspace .todo-page-habits {
-    padding: 20px 16px 32px;
-  }
-  .todo-page-habits .todo-habit-intention {
-    padding: 18px;
-    gap: 16px;
-    margin-bottom: 20px;
-  }
-  .todo-habit-intention-copy {
-    display: grid;
-    gap: 18px;
-  }
-  .todo-habit-intention-counts {
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .todo-habit-intention-counts strong {
-    font-size: 28px;
-  }
-  .todo-habit-date-browser > summary {
-    justify-content: center;
-  }
-  .to-doo-workspace .todo-habit-workspace section.todo-habit-today-list {
-    padding: 14px;
-    border-radius: calc(var(--todo-radius) + 4px);
-    gap: 10px;
-  }
-}
-@media (max-width: 600px) {
-  .todo-page-habits .todo-habit-intention {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 16px 12px;
-  }
-  .todo-habit-intention-copy {
-    display: contents;
-  }
-  .todo-habit-intention-heading {
-    grid-column: 1;
-    grid-row: 1;
-    min-width: 0;
-  }
-  .to-doo-workspace .todo-habit-intention-heading > h2 {
-    font-size: 18px;
-  }
-  .todo-habit-intention-counts {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    width: 100%;
-  }
-  .todo-habit-intention > .todo-habit-date-tools {
-    grid-column: 2;
-    grid-row: 1;
-    width: auto;
-  }
-  .todo-habit-date-browser > summary {
-    padding: 4px 0;
-    border: 0;
-    background: transparent;
-    white-space: nowrap;
-    font-size: 11px;
-  }
-  .todo-habit-intention > .todo-habit-date-tools:has(.todo-habit-date-browser[open]),
-  .todo-habit-intention > .todo-habit-date-tools:has(> .ant-btn) {
-    grid-column: 1 / -1;
-    grid-row: 3;
-    width: 100%;
-  }
-}
-/* Compact labels stay with familiar icons; longer explanations live in detail/tooltips. */
-.todo-habit-workspace .todo-habit-today-heading::before {
-  content: none;
-}
-.todo-habit-today-heading > svg {
-  color: var(--todo-accent);
-  flex: none;
-}
-[data-group='period'] .todo-habit-today-heading > svg {
+.todo-habit-table .is-today .todo-habit-check { border-color: var(--todo-accent); }
+.todo-habit-table .todo-habit-check.recorded { color: var(--todo-accent); background: var(--todo-tint); }
+.todo-habit-table .todo-habit-check.checked {
   color: var(--todo-green);
+  background: color-mix(in srgb, var(--todo-green) 14%, var(--todo-paper));
 }
-.todo-habit-fold-heading > svg {
-  margin-inline-end: 8px;
-  vertical-align: -3px;
+.todo-habit-table .todo-habit-check:disabled { opacity: .5; }
+.todo-habit-table .todo-habit-check:enabled:hover { border-color: var(--todo-accent); }
+@container (max-width: 800px) {
+  .todo-habit-intention { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 16px; }
+  .todo-habit-intention-counts { margin-top: 6px; }
+  .todo-habit-week { border-top: 1px solid var(--todo-line); padding-top: 10px; }
 }
-.todo-habit-intention-heading > h2 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+@container (max-width: 660px) {
+  .todo-habit-table .todo-habit-row { grid-template-columns: repeat(7, minmax(0,1fr)); padding: 12px 8px; gap: 4px; }
+  .todo-habit-table .todo-history-name { grid-column: 1/-1; margin: 0 0 6px; }
+  .todo-habit-table .todo-habit-row.head > span:first-child { display: none; }
+  .todo-habit-table .todo-habit-row.head small { font-size: 10px; }
+  .todo-habit-table .todo-habit-check { flex-direction: column; gap: 0; font-size: 12px; }
 }
-.todo-habit-intention-heading > h2 > svg {
-  color: var(--todo-muted);
-  flex: none;
+@container (max-width: 460px) {
+  .todo-habit-intention { padding: 12px; gap: 10px; }
+  .todo-habit-intention-heading { gap: 4px; }
+  .todo-habit-intention-counts { gap: 6px 12px; font-size: 12px; }
+  .todo-habit-intention-counts > span { gap: 4px; }
+  .todo-habit-intention-counts svg { display: none; }
+  .todo-habit-intention-counts strong { font-size: 16px; }
+  .todo-habit-week-heading { margin-inline: 0; }
+  .todo-habit-week-strip { grid-template-columns: 1fr; position: relative; }
+  .todo-habit-week-strip .todo-icon-button.ant-btn { position: absolute; top: -36px; width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+  .todo-habit-week-strip .todo-icon-button:first-child { left: 0; }
+  .todo-habit-week-strip .todo-icon-button:last-child { right: 0; }
+  .todo-habit-week-heading { justify-content: center; margin-bottom: 10px; min-height: 22px; gap: 12px; }
+  .todo-habit-week-days { gap: 1px; }
+  .todo-habit-week-days > button { font-size: 11px; }
+  .todo-habit-week-days > button > strong { font-size: 12px; }
+  .todo-habit-workspace .todo-habit-cards { margin-top: 14px; gap: 10px; }
 }
-.todo-habit-intention-counts > span {
-  gap: 8px;
-}
-.todo-habit-intention-counts strong {
-  font-size: 28px;
-}
-.todo-habit-intention-counts small {
-  margin: 0;
-  font-size: 12px;
-}
-.todo-habit-intention-counts > span > svg {
-  color: var(--todo-accent);
-}
-.todo-habit-intention-counts > span:nth-child(2) > svg {
-  color: var(--todo-green);
-}
-.todo-page-habits .todo-habit-intention {
-  padding-block: 18px;
-}
-.todo-habit-date-browser > summary {
-  min-height: 32px;
-  padding: 6px 8px;
+@media (max-width: 800px) {
+  .to-doo-workspace .todo-page-habits { padding: 14px 14px 32px; }
+  .todo-page-habits .todo-life-toolbar { margin-bottom: 12px; }
 }
 @media (max-width: 600px) {
-  .todo-page-habits .todo-habit-intention {
-    gap: 14px 10px;
-    padding: 16px;
-  }
-  .todo-habit-intention-heading > h2 {
-    gap: 6px;
-  }
-  .todo-habit-intention-heading > h2 > svg {
-    display: none;
-  }
-  .todo-habit-intention-counts strong {
-    font-size: 24px;
-  }
+  .todo-habit-detail-slot { width: 100%; }
 }

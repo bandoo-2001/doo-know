@@ -19,6 +19,7 @@ const props = defineProps<{ section: SettingsSection; username: string }>();
 const emit = defineEmits<{
   settings: [section: SettingsSection];
   back: [];
+  'sync-settings': [];
   logout: [];
   'open-note': [id: string];
   'preferences-changed': [];
@@ -67,7 +68,10 @@ const heading = computed(
       @open-note="emit('open-note', $event)"
       @changed="emit('changed')"
     />
-    <GitSettings v-else-if="section === 'git'" @changed="emit('changed')" />
+    <template v-else-if="section === 'git'">
+      <div><AButton @click="emit('sync-settings')"><Icon name="cloud" :size="16"/>自动同步与隐私范围</AButton></div>
+      <GitSettings @changed="emit('changed')" />
+    </template>
     <StatusSettings
       v-else-if="section === 'status'"
       @settings="emit('settings', $event)"

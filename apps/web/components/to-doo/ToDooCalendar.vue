@@ -163,7 +163,7 @@ const label = (date: string) =>
 function move(delta: number) {
   if (props.view === 'week' || props.timeline) {
     emit('navigate', {
-      date: shiftToDooDate(anchor.value, delta * (props.timeline ? 28 : 7)),
+      date: shiftToDooDate(anchor.value, delta * (props.timeline ? timelineLength.value : 7)),
       calendarView: props.view,
     });
     return;
@@ -278,10 +278,10 @@ function timelineSummary(item: ToDooItem) {
   const parts: string[] = [];
   if (!timelineBlocks(item).length)
     parts.push(
-      item.blocks.length ? '已知计划在当前区间外' : '当前区间无计划；其他日期需进入任务详情查看',
+      item.blocks.length ? '计划在当前区间外' : '当前区间无计划，其他日期请查看任务详情',
     );
   const due = deadline(item);
-  if (due && (offset(due.date) < 0 || offset(due.date) >= 28))
+  if (due && (offset(due.date) < 0 || offset(due.date) >= timelineLength.value))
     parts.push('截止在当前区间外：' + deadlineLabel(item));
   return parts.join(' · ');
 }
@@ -521,6 +521,7 @@ watch([agenda, anchor, () => props.view, () => state.loading, mobilePresentation
   scrollToAnchor();
 }, { flush: 'post' });
 function goToToday() {
+  if (props.timeline && timelineScroll.value) timelineScroll.value.scrollLeft = 0;
   if (anchor.value === today.value && !props.timeline) scrollToAnchor();
   emit('navigate', { date: today.value, calendarView: props.view });
 }
@@ -678,9 +679,40 @@ async function applyPlan() {
     applyingPlan.value = false;
   }
 }
+const timelineScroll = ref<HTMLElement>();
+const timelineWidth = ref(0);
+const chosenLength = ref<7 | 28>();
+const timelineLength = computed(() => chosenLength.value ?? (timelineWidth.value && timelineWidth.value < 1100 ? 7 : 28));
 const timelineDays = computed(() =>
-  Array.from({ length: 28 }, (_, i) => shiftToDooDate(anchor.value, i)),
+  Array.from({ length: timelineLength.value }, (_, i) => shiftToDooDate(anchor.value, i)),
 );
+const timelineOverflow = ref(false);
+function measureTimeline() {
+  const scroller = timelineScroll.value;
+  if (!scroller?.clientWidth) return;
+  timelineWidth.value = scroller.clientWidth;
+  timelineOverflow.value = scroller.scrollWidth > scroller.clientWidth + 1;
+}
+watch(timelineScroll, (scroller, _, cleanup) => {
+  if (!scroller) return;
+  measureTimeline();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(measureTimeline);
+  observer.observe(scroller);
+  cleanup(() => observer.disconnect());
+});
+watch([anchor, timelineLength], () => {
+  if (timelineScroll.value) timelineScroll.value.scrollLeft = 0;
+  measureTimeline();
+}, { flush: 'post' });
+function timelineDate(item: ToDooItem) {
+  const due = deadline(item);
+  if (due) return '截止 ' + due.date.slice(5) + (due.time ? ' ' + due.time : '');
+  const block = item.blocks[0];
+  if (!block) return '';
+  const start = block.allDay || !block.start.time ? block.start : toDooDisplayTime(block.start, state.snapshot!.settings.timeZone);
+  return '计划 ' + start.date.slice(5) + (start.time ? ' ' + start.time : '');
+}
 function offset(date: string) {
   return Math.round(
     (Date.parse(date + 'T12:00:00Z') - Date.parse(anchor.value + 'T12:00:00Z')) / 86400000,
@@ -847,7 +879,7 @@ watch(
       <h2>
         {{
           timeline
-            ? anchor + ' 起的 4 周'
+            ? anchor + ' 起的 ' + timelineLength / 7 + ' 周'
             : view === 'week'
               ? label(weekStart) + ' — ' + label(shiftToDooDate(weekStart, 6))
               : anchor.slice(0, 4) + ' 年 ' + Number(anchor.slice(5, 7)) + ' 月'
@@ -990,11 +1022,11 @@ watch(
   </div>
   <template v-if="timeline">
     <ToDooPageToolbar
-      v-if="!contextualNavigation"
-      class="todo-task-toolbar"
-      aria-label="任务展示方式"
+      class="todo-task-toolbar todo-timeline-toolbar"
+      :aria-label="contextualNavigation ? '时间线跨度设置' : '任务展示方式'"
     >
       <ToDooSelect
+        v-if="!contextualNavigation"
         class="todo-view-picker"
         aria-label="任务展示方式"
         value="timeline"
@@ -1007,18 +1039,26 @@ watch(
         ]"
         @change="emit('task-view', $event as 'tasks' | 'board' | 'matrix' | 'timeline')"
       />
+      <ASegmented
+        aria-label="时间线跨度"
+        :value="timelineLength"
+        :options="[{ label: '一周', value: 7 }, { label: '四周', value: 28 }]"
+        @change="chosenLength = $event === 7 ? 7 : 28"
+      />
+      <small v-if="timelineOverflow" class="todo-timeline-hint">左右滑动查看日期</small>
     </ToDooPageToolbar>
     <div
+      ref="timelineScroll"
       class="todo-timeline-scroll"
       role="region"
       aria-label="任务时间线，可横向滚动"
       tabindex="0"
     >
-      <div class="todo-timeline todo-panel">
+      <div class="todo-timeline todo-panel" :style="{ '--timeline-days': timelineLength }">
         <div class="todo-timeline-row todo-timeline-header">
           <span>任务 / 计划与截止</span>
           <div class="todo-timeline-track">
-            <span v-for="day in timelineDays" :key="day" :title="day">{{ day.slice(5) }}</span>
+            <span v-for="day in timelineDays" :key="day" :title="day" :aria-current="day === today ? 'date' : undefined">{{ day.slice(5) }}</span>
           </div>
         </div>
         <template v-for="group in taskGroups" :key="group.id">
@@ -1040,12 +1080,15 @@ watch(
             <div v-for="item in group.items" :key="item.key" class="todo-timeline-row">
               <AButton
                 class="todo-task-body"
+                :aria-label="item.title"
+                :title="item.title"
                 html-type="button"
                 @click="emit('open', item)"
                 type="text"
               >
-                {{ item.title
-                }}<small v-if="!state.filter.listIds?.length">{{
+                <span class="todo-timeline-title">{{ item.title }}</span>
+                <small v-if="timelineDate(item)" class="todo-timeline-date">{{ timelineDate(item) }}</small>
+                <small v-if="!state.filter.listIds?.length">{{
                   item.list?.name || '收集箱'
                 }}</small>
               </AButton>
@@ -1065,7 +1108,7 @@ watch(
                   v-if="
                     deadline(item) &&
                     offset(deadline(item)!.date) >= 0 &&
-                    offset(deadline(item)!.date) < 28
+                    offset(deadline(item)!.date) < timelineLength
                   "
                   class="todo-deadline"
                   type="button"

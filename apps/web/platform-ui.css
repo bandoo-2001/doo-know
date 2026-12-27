@@ -21,6 +21,16 @@
   --workspace-topbar-height: var(--todo-global-header-height);
   --workspace-rail-width: var(--todo-primary-nav-width);
   --ui-radius: var(--todo-radius);
+  --ui-panel-radius: calc(var(--ui-radius) + 4px);
+  --ui-gap: var(--todo-space-12);
+  --ui-pad: var(--todo-space-16);
+  --ui-gutter: clamp(16px, 3vw, 36px);
+  --ui-control: var(--todo-comfort-control-height);
+  --ui-caption: var(--todo-caption-size);
+  --ui-body: var(--todo-font-size);
+  --ui-section: var(--todo-section-size);
+  --ui-title: var(--todo-heading-size);
+  --ui-field-line: color-mix(in srgb, var(--muted) 24%, var(--border));
   --on-accent: var(--todo-on-accent);
   /* Semantic seeds also paint icons/fills; small text needs its own readable
      foreground on soft status surfaces without changing the ToDoo palette. */
@@ -29,6 +39,35 @@
   --ui-danger-text: var(--todo-danger-text);
   color: var(--text);
   background: var(--bg);
+}
+@media (max-width: 700px) {
+  :root, :root[data-theme='dark'] { --ui-pad: var(--todo-space-12); --ui-gap: var(--todo-space-8); --ui-gutter: 14px; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  :root, :root[data-theme='dark'] { --ui-control: var(--todo-touch-target); }
+}
+/* Opt-in layout primitives for owner pages. Never change rendered note or blog content. */
+.ui-toolbar, .ui-section-heading {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+.ui-section-heading { justify-content: space-between; gap: var(--ui-gap); }
+.ui-toolbar > *, .ui-section-heading > * { min-width: 0; max-width: 100%; }
+.ui-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+  background: var(--panel);
+  padding: var(--ui-pad);
+  overflow-wrap: anywhere;
+}
+.ui-toolbar :where(button, a, input, select, summary):focus-visible,
+.ui-panel :where(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 body { color: var(--text); background: var(--bg); }
 h1, h2, h3 { color: var(--text); }

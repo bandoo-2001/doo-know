@@ -281,14 +281,15 @@ test('older reminder summaries leave the phone document body available for editi
   await page.goto('/?note=' + (await created.json()).id);
   await expect(page.locator('.mode-row')).toBeVisible();
   const documentMode = page.getByRole('button', { name: '文档编辑', exact: true });
-  if (await documentMode.isVisible()) await documentMode.click();
+  const rich = await documentMode.isVisible();
+  if (rich) await documentMode.click();
   const summary = page.locator('.reminder-missed');
   await expect(summary).toBeVisible();
   await expect(summary).toHaveAccessibleName(/还有 \d+ 条较早提醒，查看通知中心/);
   const bounds = (await summary.boundingBox())!;
   expect(bounds.x).toBeGreaterThan(page.viewportSize()!.width / 2);
   const document = page.getByRole('textbox', { name: '文档正文', exact: true });
-  const rich = await document.isVisible();
+  // The selected editor may still be loading when the reminder appears.
   const editor = rich ? document : page.getByRole('textbox', { name: 'Markdown 正文', exact: true });
   await expect(editor).toBeVisible();
   await editor.locator(rich ? 'p' : '.cm-line').last().click();
@@ -309,7 +310,7 @@ test('older reminder summaries use the app badge and live cards stay below edit 
   const pending = page.waitForResponse(
     (response) => new URL(response.url()).pathname === '/api/to-doo/reminders/pending',
   );
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   expect((await (await pending).json()).missedCount).toBeGreaterThan(0);
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');

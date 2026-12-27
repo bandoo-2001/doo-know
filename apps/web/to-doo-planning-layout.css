@@ -285,3 +285,224 @@
     min-height: 320px;
   }
 }
+
+/* The matrix follows the space left after opening a directory or task reader. */
+.todo-matrix-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--todo-space-4);
+  margin-block-end: var(--todo-space-8);
+}
+.todo-matrix-tabs > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--todo-space-4);
+  min-width: 0;
+  min-height: var(--ui-control);
+  padding: var(--todo-space-4) var(--todo-space-8);
+  color: var(--todo-ink);
+  font-size: var(--ui-body);
+  border: 1px solid var(--todo-line);
+  border-inline-start: 3px solid var(--todo-zone-color);
+  border-radius: var(--ui-radius);
+  background: var(--todo-paper);
+  cursor: pointer;
+}
+.todo-matrix-tabs > button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--todo-zone-color) 10%, var(--todo-paper));
+  border-color: var(--todo-zone-color);
+  font-weight: 600;
+}
+.todo-matrix-tabs > button > strong {
+  font-size: var(--ui-caption);
+  color: var(--todo-muted);
+  font-variant-numeric: tabular-nums;
+}
+.todo-matrix-tabs > button:focus-visible,
+.to-doo-workspace .todo-board:focus-visible,
+.todo-page-matrix .todo-quadrant-items:focus-visible {
+  outline: 2px solid var(--todo-accent);
+  outline-offset: -2px;
+}
+.to-doo-workspace .todo-page-matrix .todo-quadrants.is-compact {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 168px;
+}
+.to-doo-workspace .todo-page-matrix .is-compact .todo-quadrant .todo-quadrant-action {
+  display: inline;
+  color: var(--todo-muted);
+}
+.to-doo-workspace .todo-page-matrix .is-compact .todo-quadrant .todo-quadrant-heading {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--todo-space-8);
+}
+.to-doo-workspace .todo-page-matrix .is-compact .todo-quadrant .todo-badge { display: none; }
+.to-doo-workspace .todo-quadrant .todo-task-row .todo-task-body,
+.to-doo-workspace .todo-board-card .todo-task-row .todo-task-body {
+  width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--todo-space-4);
+}
+.to-doo-workspace :is(.todo-board-card, .todo-quadrant) .todo-task-row .todo-task-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.to-doo-workspace :is(.todo-board-card, .todo-quadrant) .todo-task-row .todo-task-dates {
+  grid-column: 2 / -1;
+  justify-content: flex-start;
+  align-items: flex-start;
+  max-width: none;
+  gap: var(--todo-space-4) var(--todo-space-12);
+}
+.to-doo-workspace :is(.todo-board-card, .todo-quadrant) .todo-task-row .todo-task-date {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  justify-content: flex-start;
+  text-align: start;
+}
+.to-doo-workspace :is(.todo-board-card, .todo-quadrant) .todo-task-date-value small {
+  display: inline;
+  margin-inline-start: var(--todo-space-4);
+  font-size: inherit;
+}
+
+/* A board can share the viewport with two resizable side panels. Give each
+   column enough space for titles and keep scrolling inside the board. */
+.to-doo-workspace .todo-board {
+  max-width: 100%;
+  min-width: 0;
+  gap: var(--ui-gap);
+}
+@media (min-width: 601px) {
+  .to-doo-workspace .todo-board {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(min(100%, 288px), 1fr);
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    padding-bottom: var(--todo-space-8);
+  }
+}
+@container (max-width: 1200px) {
+  .to-doo-workspace .todo-board-jumps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--todo-space-4);
+    padding-bottom: var(--todo-space-8);
+  }
+  .todo-board-jumps .ant-btn {
+    max-width: 100%;
+    min-height: var(--ui-control);
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+.to-doo-workspace .todo-board-card .todo-task-row .todo-task-meta {
+  max-width: 100%;
+  flex-wrap: wrap;
+  overflow: visible;
+  white-space: normal;
+  gap: var(--todo-space-4) var(--todo-space-8);
+}
+.to-doo-workspace .todo-board-card .todo-task-row .todo-task-meta > .todo-row-list {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.to-doo-workspace .todo-board-card .todo-task-meta :is(.todo-priority-label, .todo-task-value-label) {
+  white-space: nowrap;
+}
+.to-doo-workspace .todo-board-card .todo-task-row > .todo-check {
+  align-self: center;
+  margin-block: 0;
+}
+.to-doo-workspace .todo-board-card .todo-task-row {
+  align-items: start;
+  row-gap: var(--todo-space-4);
+}
+.to-doo-workspace .todo-board-card {
+  padding: var(--todo-space-8);
+  gap: var(--todo-space-8);
+}
+
+/* Keep the task and its key date visible while the time scale scrolls. */
+.to-doo-workspace .todo-timeline-toolbar.todo-task-toolbar {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--todo-space-8);
+}
+.todo-timeline-hint {
+  color: var(--todo-muted);
+  font-size: var(--ui-caption);
+  white-space: nowrap;
+}
+.todo-page-timeline .todo-timeline {
+  --timeline-name: clamp(122px, 34cqi, 216px);
+  --timeline-date: 52px;
+  min-width: calc(var(--timeline-name) + var(--timeline-days) * var(--timeline-date) + 2px);
+}
+.todo-page-timeline .todo-timeline-row {
+  grid-template-columns: var(--timeline-name) minmax(0, 1fr);
+}
+.todo-page-timeline .todo-timeline-track {
+  grid-template-columns: repeat(var(--timeline-days), minmax(var(--timeline-date), 1fr));
+  background-image: linear-gradient(to right, var(--todo-line) 1px, transparent 1px);
+  background-position: left;
+  background-repeat: repeat-x;
+  background-size: calc(100% / var(--timeline-days)) 100%;
+}
+.todo-page-timeline .todo-timeline-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--todo-paper);
+}
+.todo-page-timeline .todo-timeline-header [aria-current='date'] {
+  color: var(--todo-accent);
+  font-weight: 650;
+}
+.todo-page-timeline .todo-timeline-row > .todo-task-body {
+  --todo-timeline-cell-padding: var(--todo-space-8);
+  min-width: 0;
+}
+.todo-page-timeline .todo-timeline-title,
+.todo-page-timeline .todo-timeline-row > .todo-task-body small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  max-width: 100%;
+}
+.todo-page-timeline .todo-timeline-row > .todo-task-body small {
+  -webkit-line-clamp: 1;
+  font-size: var(--ui-caption);
+}
+.todo-page-timeline .todo-timeline-row > .todo-task-body .todo-timeline-date {
+  -webkit-line-clamp: 2;
+  color: var(--todo-accent);
+  font-variant-numeric: tabular-nums;
+}
+.todo-page-timeline .todo-unscheduled {
+  grid-column: 1 / -1;
+  align-self: center;
+  padding-inline: var(--todo-space-8);
+  max-width: min(320px, calc(100cqi - var(--timeline-name) - 2 * var(--todo-page-padding)));
+  white-space: normal;
+}
+.todo-page-timeline .todo-timeline-track .todo-timeline-bar,
+.todo-page-timeline .todo-timeline-track .todo-deadline {
+  min-height: var(--ui-control);
+}

@@ -389,6 +389,11 @@ const ImportContainer = defineComponent({
           );
   },
 });
+function pendingTransfer() { return busy.value || archiveBusy.value || exportBusy.value; }
+defineExpose({
+  hasUnsavedChanges:()=>pendingTransfer() || !!entries.value.length,
+  requestLeave:()=>!pendingTransfer() && (!entries.value.length || confirm('离开将清除本次导入的文件选择，继续吗？')),
+});
 </script>
 <template>
   <div class="settings-stack transfer-panel">

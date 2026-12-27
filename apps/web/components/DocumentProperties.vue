@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { Modal as AModal } from 'ant-design-vue';
 import {
   readDocumentProperties,
@@ -24,6 +24,7 @@ type Field = {
   added?: boolean;
 };
 const parsed = computed(() => readDocumentProperties(props.markdown));
+const form = ref<HTMLFormElement>();
 const fields = ref<Field[]>([]);
 const newKey = ref('');
 const newType = ref<Field['type']>('text');
@@ -91,6 +92,7 @@ function add() {
   newKey.value = '';
   newType.value = 'text';
   message.value = '';
+  void nextTick(() => form.value?.querySelector<HTMLElement>(`#document-property-${fields.value.length - 1}`)?.focus());
 }
 
 function apply() {
@@ -128,10 +130,11 @@ function apply() {
     :footer="null"
     @cancel="!saving && emit('close')"
   >
-    <form class="document-properties" @submit.prevent="apply">
-      <p v-if="fileName" class="properties-description">保存会更新这篇笔记开头的 YAML 属性。</p>
+    <form ref="form" class="document-properties" @submit.prevent="apply">
+      <p v-if="readOnly" class="properties-description">只读查看笔记开头的 YAML 属性。</p>
+      <p v-else-if="fileName" class="properties-description">保存会更新这篇笔记开头的 YAML 属性。</p>
       <p v-else class="properties-description">
-        属性保存在笔记开头的 YAML 中。更改会进入当前草稿，保存笔记后生效。
+        先将 YAML 属性应用到草稿，保存笔记后生效。
       </p>
       <p v-if="parsed.error" role="alert" class="properties-message">{{ parsed.error }}</p>
       <p v-if="!parsed.error && !fields.length" class="properties-description">
@@ -140,14 +143,14 @@ function apply() {
       <div v-for="(field, index) in fields" :key="field.key" class="property-field">
         <label :for="`document-property-${index}`">{{ labels[field.key] || field.key }}</label>
         <span v-if="!field.editable" class="properties-description"
-          >复杂属性，原文已保留；可在源码中编辑。</span
+          >复杂属性已保留，可在源码中编辑。</span
         >
         <textarea
           v-else-if="field.type === 'list'"
           :id="`document-property-${index}`"
           v-model="field.text"
           :readonly="readOnly || saving"
-          rows="3"
+          rows="2"
           placeholder="用逗号、中文逗号或换行分隔"
         />
         <select
@@ -175,6 +178,7 @@ function apply() {
           aria-label="新属性名称"
           placeholder="新属性名称"
           maxlength="128"
+          :disabled="saving"
           @keydown.enter.prevent="add"
         />
         <select v-model="newType" aria-label="新属性类型" :disabled="saving">
@@ -217,6 +221,12 @@ function apply() {
 :global(.document-properties-dialog .ant-modal-header) {
   flex-shrink: 0;
 }
+:global(.document-properties-dialog .ant-modal-title) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-right: 36px;
+}
 :global(.document-properties-dialog .ant-modal-body) {
   min-height: 0;
   overflow: auto;
@@ -224,6 +234,7 @@ function apply() {
 }
 
 .document-properties {
+  container-type: inline-size;
   color: var(--text);
 }
 .properties-description {
@@ -234,20 +245,24 @@ function apply() {
 }
 .property-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 12px 0;
 }
 .property-field label {
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .property-field input,
 .property-field textarea,
 .property-field select,
 .property-add select,
 .property-add input {
+  min-width: 0;
+  min-height: var(--ui-control, 36px);
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--ui-field-line, var(--border));
   border-radius: var(--ui-radius, 8px);
   color: var(--text);
   background: var(--panel, #fff);
@@ -257,27 +272,34 @@ function apply() {
   resize: vertical;
 }
 .property-add {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 8px;
-  margin: 16px 0;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
-.property-add input {
-  min-width: 0;
-  flex: 1;
+.document-properties .btn {
+  min-height: var(--ui-control, 36px);
 }
-.property-add select {
-  width: auto;
+@container (max-width: 330px) {
+  .property-add { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .property-add input { grid-column: 1 / -1; }
 }
-.property-add button {
-  flex-shrink: 0;
+@container (min-width: 430px) {
+  .property-field { grid-template-columns: minmax(80px, 24%) minmax(0, 1fr); }
+  .property-field label { padding-top: 8px; }
 }
 .properties-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 20px;
+  position: sticky;
+  bottom: 0;
+  margin-top: 12px;
+  padding-block: 8px 2px;
+  background: var(--panel);
 }
 .properties-message {
   color: var(--ui-danger-text);

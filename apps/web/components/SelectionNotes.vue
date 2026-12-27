@@ -184,7 +184,7 @@ async function load() {
     message.value = '';
     return true;
   } catch (e) {
-    if (pass === epoch) message.value = '未能同步阅读位置。' + String(e);
+    if (pass === epoch) message.value = '未能读取阅读进度。' + String(e);
     return false;
   } finally {
     if (pass === epoch) loading.value = false;
@@ -242,7 +242,7 @@ async function submit(input: Submission) {
       ? result.preserved
         ? '已保存摘录，保留了另一端更新的阅读进度。'
         : '已保存摘录'
-      : '已记录进度';
+      : '已保存当前位置';
   } catch (e) {
     if (pass !== epoch) return;
     if (e instanceof ApiError && e.status === 409) {
@@ -250,7 +250,7 @@ async function submit(input: Submission) {
       if (synced && pass === epoch)
         message.value = input.quote
           ? '原阅读条目已经变动。请先复制下方未保存的摘录和批注，再核对新条目。'
-          : '其他页面已更新阅读位置。已同步最新进度，若仍要改为本页，请再次记录进度。';
+          : '其他页面已更新阅读位置。已读取最新进度，如要改为本页，请再次保存当前位置。';
     } else message.value = String(e);
   } finally {
     if (pass === epoch) busy.value = false;
@@ -282,10 +282,10 @@ function discard() {
   }
 }
 async function resume() {
-  if (unavailable.value || !(await load())) return;
+  if (busy.value || loading.value || pending.value || !(await load())) return;
   const current = entry.value;
   if (!current) {
-    message.value = '阅读条目已被移除。';
+    message.value = '还没有保存的阅读进度。';
     return;
   }
   if (props.pages) {
@@ -298,15 +298,18 @@ async function resume() {
 </script>
 <template>
   <div class="selection-notes">
-    <button @mousedown.prevent @click="store(false)" :disabled="unavailable">记录进度</button>
-    <button v-if="entry" @click="resume" :disabled="unavailable">
-      继续阅读 {{ entry.page && pages ? '第 ' + entry.page + ' 页' : entry.progress + '%' }}
+    <button class="progress-action" @mousedown.prevent @click="store(false)" :disabled="unavailable">
+      保存当前位置
+    </button>
+    <button
+      class="progress-action"
+      @click="resume"
+      :disabled="busy || loading || !!pending || !!(page && !pages)"
+    >
+      读取已存进度<span v-if="entry"> · {{ entry.page && pages ? '第 ' + entry.page + ' 页' : entry.progress + '%' }}</span>
     </button>
     <button v-if="selection" @mousedown.prevent @click="store(true)" :disabled="unavailable">
       高亮与批注
-    </button>
-    <button v-if="!entry || !base" :disabled="busy || loading || !!pending" @click="load">
-      同步进度
     </button>
     <small v-if="message" role="status">{{ message }}</small>
     <small v-if="sourceChanged" role="alert">原文已有变化，旧摘录和阅读位置可能偏移。</small>
@@ -333,10 +336,10 @@ async function resume() {
 <style>
 .selection-notes {
   display: flex;
-  gap: 8px;
+  gap: 4px 8px;
   align-items: center;
   flex-wrap: wrap;
-  padding: 3px 14px;
+  padding: 3px 10px;
   flex: none;
 }
 .selection-notes button {
@@ -344,6 +347,8 @@ async function resume() {
   color: var(--muted);
   font-size: 13px;
   padding: 5px 8px;
+  min-height: var(--ui-control, 36px);
+  border-radius: var(--ui-radius, 8px);
   background: none;
   border: none;
   cursor: pointer;
@@ -357,7 +362,12 @@ async function resume() {
   background: #899bac20;
 }
 .selection-notes [role='alert'] {
-  color: #bd513e;
+  color: var(--ui-danger-text, #bd513e);
+}
+.selection-notes small { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .selection-notes { padding-inline: 6px; gap: 4px; }
+  .selection-notes button { padding-inline: 4px; }
 }
 .selection-notes .unsaved-quote {
   width: 100%;

@@ -44,12 +44,13 @@ import GraphInspectorContent from './graph/GraphInspector.vue';
 import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
 import Icon from './Icon.vue';
 import { graphLabels as labels, graphTaskErrorLabel } from './graph/labels';
+import { centeredPan, graphNeighbourhood, neighbourPosition } from './graph/GraphViewport';
 import { graphApi } from '../graph-request';
 import { createGraphWorkbench } from '../graph-workbench';
 import { useWorkspaceMainMenu } from '../workspace-main-menu';
 import '../graph.css';
 const props = defineProps<{ tree: TreeEntry[] }>();
-const emit = defineEmits<{ back: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
+const emit = defineEmits<{ back: []; relations: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
 const model = createGraphWorkbench(graphApi),
   { state } = model;
 const canvas = ref<HTMLElement>();
@@ -57,6 +58,17 @@ const view = ref<'graph' | 'list'>('graph');
 const colorBy = ref<'type' | 'community'>('type');
 const panel = ref('');
 const mobile = ref(false);
+const compactCanvas = ref(false);
+const showOverview = ref(false);
+const manualViewport = ref(false);
+const centre = ref('');
+const nearby = computed(() => {
+  const result = state.result, query = state.resultQuery;
+  if (!result || !compactCanvas.value || query?.target || (query?.focus && query.depth === 2))
+    return;
+  return graphNeighbourhood(result, query?.focus || centre.value);
+});
+const localGraph = computed(() => showOverview.value ? undefined : nearby.value);
 const graphError = ref('');
 const draft = ref<GraphModelUpdate>();
 const overlayRef = ref<InstanceType<typeof GraphOverlay>>();
@@ -120,6 +132,7 @@ async function requestLeave(): Promise<boolean> {
   return (await overlayRef.value?.requestClose()) ?? false;
 }
 async function selectHostedMenu(id: string) {
+  if (id === 'relations') return emit('relations');
   if (id === 'knowledge' || id === 'notes') {
     if (!await requestLeave() || disposed) return;
     panel.value = '';
@@ -137,6 +150,7 @@ const hostedNavigation = useWorkspaceMainMenu(computed(() => ({
     { id: 'notes', label: '笔记图谱', icon: 'file', disabled: state.busy },
     { id: 'review', label: '关系审核', icon: 'check', badge: state.status?.suggested, disabled: state.busy },
     { id: 'tasks', label: '后台分析', icon: 'task', badge: state.status?.pending, disabled: state.busy },
+    { id: 'relations', label: '关系地图', icon: 'graph', disabled: state.busy },
     { id: 'ask', label: '图谱问答', icon: 'help', disabled: state.busy },
     { id: 'views', label: '视图与导出', icon: 'star', disabled: state.busy },
   ],
@@ -245,6 +259,7 @@ function changeGraphView(value: string | number) {
   }
 }
 function changeDisplayView(value: string | number) {
+  if (value === 'graph' && state.selectedId) centre.value = state.selectedId;
   view.value = value === 'list' ? 'list' : 'graph';
 }
 function nodeTitle(id: string) {
@@ -255,7 +270,53 @@ let cy: Core | undefined,
   renderGeneration = 0;
 const positionCache = new Map<string, { x: number; y: number }>();
 let hasLaidOut = false;
+let localLayout = false, layoutKey = '', resultKey = '';
+let previousSize = {width:0,height:0};
+let frame = 0;
+function fit() {
+  if (!cy || !cy.nodes().length || !canvas.value?.clientWidth || view.value !== 'graph') return;
+  cy.fit(undefined, localGraph.value ? 16 : 32);
+  if (cy.zoom() > 1.5) {
+    cy.zoom(1.5);
+    cy.center();
+  }
+}
+function resizeCanvas() {
+  const box = canvas.value;
+  if (!box || disposed || view.value !== 'graph' || !box.clientWidth || !box.clientHeight) return;
+  const next = {width:box.clientWidth, height:box.clientHeight};
+  const before = previousSize;
+  previousSize = next;
+  const pan = cy?.pan();
+  cy?.resize();
+  if (!manualViewport.value) {
+    if (!compactCanvas.value && next.width < 700 && state.selectedId) centre.value = state.selectedId;
+    compactCanvas.value = next.width < 700;
+    fit();
+  } else if (cy && pan && before.width && before.height) {
+    cy.pan(centeredPan(pan,before,next));
+  }
+}
+function scheduleResize() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(resizeCanvas);
+}
+function resetViewport() {
+  manualViewport.value = false;
+  resizeCanvas();
+}
+function zoomBy(scale:number) {
+  if (!cy) return;
+  manualViewport.value = true;
+  cy.zoom({level:cy.zoom()*scale, renderedPosition:{x:cy.width()/2,y:cy.height()/2}});
+}
+function toggleOverview() {
+  if (state.selectedId) centre.value = state.selectedId;
+  manualViewport.value=false;
+  showOverview.value=!showOverview.value;
+}
 function rememberPositions() {
+  if (localLayout) return;
   cy?.nodes().forEach((node) => {
     positionCache.delete(node.id());
     positionCache.set(node.id(), { ...node.position() });
@@ -318,6 +379,8 @@ watch(
 );
 function select(id: string) {
   model.select(id);
+  if (id && (view.value==='list' || (localGraph.value && !cy?.getElementById(id).length)))
+    centre.value=id;
   cy?.elements().unselect();
   cy?.nodes().removeClass('neighbor');
   if (id) cy?.getElementById(id).neighborhood('node').addClass('neighbor');
@@ -325,6 +388,9 @@ function select(id: string) {
 }
 function focus(depth: 1 | 2) {
   if (!node.value) return;
+  centre.value=node.value.id;
+  showOverview.value=false;
+  manualViewport.value=false;
   state.query.q = undefined;
   state.query.target = undefined;
   state.query.mode = 'all';
@@ -373,10 +439,13 @@ async function renderGraph() {
   if (!canvas.value || view.value !== 'graph' || disposed) return;
   try {
     const { default: cytoscape } = await import('cytoscape');
-    if (disposed || current !== renderGeneration) return;
+    if (disposed || current !== renderGeneration || view.value !== 'graph') return;
     const color = getComputedStyle(canvas.value).color;
+    const background = getComputedStyle(canvas.value).backgroundColor;
+    const local = localGraph.value;
+    const graph = local || state.result;
     const elements = [
-      ...(state.result?.nodes || []).map((n, i) => ({
+      ...(graph?.nodes || []).map((n, i) => ({
         data: {
           ...n,
           label: n.title,
@@ -390,7 +459,7 @@ async function renderGraph() {
         },
         classes: i < 10 ? 'prominent' : '',
       })),
-      ...(state.result?.edges || []).map((e) => ({
+      ...(graph?.edges || []).map((e) => ({
         data: { ...e, label: e.label || '引用' },
         classes: e.kind === 'similarity' || e.status === 'suggested' ? 'suggested' : '',
       })),
@@ -423,6 +492,12 @@ async function renderGraph() {
             style: { label: 'data(label)' },
           },
           {
+            selector: 'node.local',
+            style: { 'font-size': 13, 'text-max-width': '88px', 'text-background-padding': '2px',
+              'text-background-color': background,'text-background-opacity':0.96 },
+          },
+          {selector:'node.origin',style:{'border-width':3,'border-color':'#527ada','width':30,'height':30}},
+          {
             selector: 'edge',
             style: {
               width: 1,
@@ -452,11 +527,20 @@ async function renderGraph() {
         ],
       });
       cy.on('tap', 'node, edge', (e) => select(e.target.id()));
+      cy.on('dragpan scrollzoom pinchzoom', () => {manualViewport.value=true});
       cy.on('tap', (e) => {
         if (e.target === cy) select('');
       });
     }
     rememberPositions();
+    const upcoming = JSON.stringify(graph?.nodes.map(n=>n.id) ?? []);
+    const changed = layoutKey !== upcoming || localLayout !== !!local;
+    if (localLayout !== !!local) {
+      hasLaidOut = false;
+      manualViewport.value=false;
+    }
+    localLayout=!!local;
+    layoutKey=upcoming;
     const oldIds = new Set(cy.nodes().map((n) => n.id()));
     const zoom = cy.zoom(),
       pan = cy.pan();
@@ -474,9 +558,14 @@ async function renderGraph() {
           old.toggleClass('prominent', element.classes === 'prominent');
         } else cy!.add(element);
       }
+      cy!.nodes().toggleClass('local',!!local).removeClass('origin');
+      if (local) cy!.getElementById(local.root.id).addClass('origin');
     });
-    if (!hasLaidOut && cy.nodes().length) {
-      cy.layout({ name: 'cose', animate: false, padding: 45 }).run();
+    if (local) {
+      if (changed) local.nodes.forEach((n,i)=>cy!.getElementById(n.id).position(neighbourPosition(i,local.nodes.length)));
+    } else if (!hasLaidOut && cy.nodes().length) {
+      cy.layout({ name: 'cose', animate: false, fit:false, nodeDimensionsIncludeLabels:true,
+        idealEdgeLength:()=>90,componentSpacing:70, padding: 36 }).run();
       hasLaidOut = true;
     } else {
       const placed = new Set(oldIds);
@@ -532,29 +621,38 @@ async function renderGraph() {
     }
     rememberPositions();
     cy.style().selector('node').style('color', color).update();
+    cy.style().selector('node.local').style('text-background-color',background).update();
     if (state.selectedId) cy.getElementById(state.selectedId).select();
+    if (!manualViewport.value) fit();
     graphError.value = '';
   } catch {
     graphError.value = '画布加载失败，可使用列表继续探索。';
   }
 }
-watch(
-  () => state.result,
-  () => void renderGraph(),
-);
+watch([() => state.result,localGraph], () => {
+  const next = JSON.stringify(state.resultQuery);
+  if(next!==resultKey) {
+    resultKey=next;
+    manualViewport.value=false;
+    if (!state.selectedId && !state.resultQuery?.focus) centre.value='';
+    scheduleResize();
+  }
+  void renderGraph();
+});
 watch(view, () => {
   if (view.value === 'list') rememberPositions();
-  else void renderGraph();
+  else {scheduleResize();void renderGraph();}
 });
 function screen() {
   mobile.value = window.innerWidth < 800;
-  cy?.resize();
+  scheduleResize();
 }
 onMounted(() => {
   screen();
+  resizeCanvas();
   window.addEventListener('resize', screen);
   void model.initialize().then(() => model.startPolling());
-  resize = new ResizeObserver(() => cy?.resize());
+  resize = new ResizeObserver(scheduleResize);
   if (canvas.value) resize.observe(canvas.value);
   theme = new MutationObserver(() => void renderGraph());
   theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -564,6 +662,7 @@ onBeforeUnmount(() => {
   renderGeneration++;
   clearTimeout(timer);
   clearTimeout(reviewTimer);
+  cancelAnimationFrame(frame);
   resize?.disconnect();
   theme?.disconnect();
   window.removeEventListener('resize', screen);
@@ -682,14 +781,11 @@ onBeforeUnmount(() => {
         ></ASpace
       >
     </div>
-    <AAlert
-      v-if="state.result?.truncated"
-      class="graph-notice"
-      type="info"
-      show-icon
-      :message="`当前显示有限子图，范围内共 ${state.result.totalNodes} 个节点、${state.result.totalEdges} 条关系`"
-      description="最多展示 120 条关系，可通过筛选或局部探索聚焦内容。"
-    />
+    <details v-if="state.result?.truncated && view==='list'" class="graph-explanation">
+      <summary>有限子图的显示范围</summary>
+      范围内共 {{state.result.totalNodes}} 个节点、{{state.result.totalEdges}} 条关系。
+      最多展示 120 条关系，可通过筛选或局部探索聚焦内容。
+    </details>
     <AAlert v-if="state.error" class="graph-notice" type="error" show-icon :message="state.error"
       ><template #action
         ><AButton size="small" type="link" @click="refresh">重试</AButton></template
@@ -706,38 +802,49 @@ onBeforeUnmount(() => {
       <main class="graph-main">
         <ACard v-show="view === 'graph'" class="graph-canvas-card" :body-style="{ padding: 0 }">
           <div class="graph-canvas-wrap">
-            <div
-              ref="canvas"
-              class="graph-canvas"
-              role="region"
-              aria-label="知识关系画布，使用列表可键盘浏览"
-            />
-            <div class="graph-canvas-tools">
+            <div class="graph-canvas-tools ui-toolbar">
               <ASpace :size="2"
                 ><ATooltip title="放大"
                   ><AButton
                     size="small"
                     type="text"
                     aria-label="放大"
-                    @click="cy?.zoom(cy.zoom() * 1.25)"
+                    @click="zoomBy(1.25)"
                     ><Icon name="plus" :size="16" /></AButton></ATooltip
                 ><ATooltip title="缩小"
                   ><AButton
                     size="small"
                     type="text"
                     aria-label="缩小"
-                    @click="cy?.zoom(cy.zoom() / 1.25)"
+                    @click="zoomBy(1/1.25)"
                     >−</AButton
                   ></ATooltip
                 ><ADivider type="vertical" /><AButton
                   size="small"
-                  type="text"
-                  @click="cy?.fit(undefined, 40)"
+                  :type="manualViewport ? 'primary' : 'text'"
+                  @click="resetViewport"
                   >适应画布</AButton
                 ></ASpace
               >
+              <AButton v-if="nearby" size="small" type="link" @click="toggleOverview">
+                {{localGraph?'查看全图':'一层关系'}}
+              </AButton>
             </div>
-            <div class="graph-legend">
+            <div v-if="localGraph" class="graph-focus-label">
+              <span :title="localGraph.root.title">{{localGraph.root.title}}</span>
+              <span>一层关系 · {{localGraph.nodes.length-1}} / {{localGraph.total}}</span>
+            </div>
+            <div
+              ref="canvas"
+              class="graph-canvas"
+              role="region"
+              aria-label="知识关系画布，使用列表可键盘浏览"
+            />
+            <details class="graph-explanation">
+              <summary>图例与说明</summary>
+              <p v-if="localGraph">当前展示起点及最多 6 个直接相邻节点。切换到列表可浏览本次加载的全部资料。</p>
+              <p v-if="state.result?.truncated">范围内共 {{state.result.totalNodes}} 个节点、{{state.result.totalEdges}} 条关系。最多展示 120 条关系，可通过筛选或局部探索聚焦内容。</p>
+              <div class="graph-legend">
               <span
                 v-for="kind in colorBy === 'type' ? ['note', ...graphEntityKinds] : []"
                 :key="kind"
@@ -748,6 +855,7 @@ onBeforeUnmount(() => {
                 }}虚线表示候选或相似线索</span
               >
             </div>
+            </details>
             <AAlert
               v-if="graphError"
               class="graph-canvas-error"

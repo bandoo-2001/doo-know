@@ -16,6 +16,24 @@ const tab = ref('appearance'),
   size = ref('desktop'),
   live = ref(true);
 const dirty = computed(() => props.model.designDirty());
+const panes = ref<HTMLElement>();
+const pane = ref<'edit'|'preview'>('edit');
+function switchPane(next:'edit'|'preview') {
+  pane.value=next;
+  const el=panes.value;
+  if(el) el.scrollLeft=next==='preview'?el.clientWidth:0;
+}
+function trackPane() {
+  const el=panes.value;
+  if(el && el.scrollWidth>el.clientWidth + 1)
+    pane.value=el.scrollLeft>el.clientWidth/2?'preview':'edit';
+}
+watch(panes,(el,_,cleanup)=>{
+  if(!el)return;
+  const observer=new ResizeObserver(()=>switchPane(pane.value));
+  observer.observe(el);
+  cleanup(()=>observer.disconnect());
+},{flush:'post'});
 const previewDialog = ref<HTMLDialogElement>();
 const expanded = ref(false);
 let previewTrigger: HTMLElement | undefined;
@@ -53,11 +71,11 @@ function onPreviewBackdrop(event: MouseEvent) {
 }
 
 const tabs = [
-  ['appearance', '主题与个人资料'],
-  ['modules', '首页模块'],
-  ['collections', '专题合集'],
-  ['links', '导航与链接'],
-  ['projects', '项目作品'],
+  ['appearance', '主题与个人资料','主题'],
+  ['modules', '首页模块','模块'],
+  ['collections', '专题合集','专题'],
+  ['links', '导航与链接','导航'],
+  ['projects', '项目作品','作品'],
 ];
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -139,19 +157,26 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
     <p v-if="state.designLoading" role="status" class="blog-read-status">
       正在读取装修配置，当前修改会保留…
     </p>
-    <div v-if="state.design" class="blog-studio-layout">
-      <div class="blog-studio-editor">
+    <div v-if="state.design" class="blog-studio-switch" role="group" aria-label="装修工作区">
+      <button type="button" :aria-pressed="pane==='edit'" aria-controls="blog-design-fields" @click="switchPane('edit')">编辑</button>
+      <button type="button" :aria-pressed="pane==='preview'" aria-controls="blog-design-view" @click="switchPane('preview')">预览</button>
+    </div>
+    <div v-if="state.design" class="blog-studio-layout" ref="panes" @scroll.passive="trackPane">
+      <div class="blog-studio-editor" id="blog-design-fields">
         <nav class="blog-studio-tabs" aria-label="装修设置">
           <button
-            v-for="[id, label] in tabs"
+            v-for="[id, label, shortLabel] in tabs"
             :key="id"
             type="button"
             class="blog-text-button"
             :class="{ active: tab === id }"
             :aria-pressed="tab === id"
+            :aria-label="label"
+            :title="label"
             @click="tab = id"
           >
-            {{ label }}
+            <span class="blog-tab-full">{{ label }}</span>
+            <span class="blog-tab-short">{{shortLabel}}</span>
           </button>
         </nav>
         <form
@@ -253,7 +278,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
           </div>
         </details>
       </div>
-      <aside class="blog-studio-preview" aria-label="主页实时预览">
+      <aside class="blog-studio-preview" id="blog-design-view" aria-label="主页实时预览">
         <div class="blog-studio-preview-heading">
           <div><strong>访客视角</strong><small>未保存的修改也能预览</small></div>
           <div class="blog-preview-devices">

@@ -59,6 +59,8 @@ it('protects management and prevents drafts and unapproved comments from leaking
       '/api/studio',
       '/api/studio/shares',
       '/api/studio/sites',
+      '/api/studio/sites?overview=1',
+      '/api/studio/apps?overview=1',
       '/api/library-files/audit',
     ])
       expect((await f.app.inject({ url })).statusCode).toBe(401);
@@ -95,6 +97,18 @@ it('protects management and prevents drafts and unapproved comments from leaking
     expect((await view()).body).not.toContain('moderationCheck');
     const report = (await f.app.inject({ url: '/api/studio/sites', headers })).json().items[0];
     expect(report.views.length).toBeGreaterThan(0);
+    expect((await f.app.inject({ url: '/api/studio/sites?overview=1', headers })).json()).toEqual({
+      items: [
+        {
+          id: site.id,
+          title: site.title,
+          enabled: true,
+          articles: 1,
+          nextExpiry: null,
+          needsApproval: false,
+        },
+      ],
+    });
     const approval = await f.app.inject({
       method: 'POST',
       url: '/api/studio/sites/moderate',
@@ -229,6 +243,11 @@ it('append-only forms isolate fields, suppress replays and revoke writes on sche
       payload: { id, spec, version: 0 },
     });
     expect(config.statusCode).toBe(200);
+    const overview = async () =>
+      (await f.app.inject({ url: '/api/studio/apps?overview=1', headers })).json();
+    expect(await overview()).toEqual({
+      items: [{ id, title: spec.title, published: true, changed: false }],
+    });
     const url = '/blog/forms/' + id;
     const form = await f.app.inject({ url });
     expect(form.statusCode).toBe(200);
@@ -276,6 +295,9 @@ it('append-only forms isolate fields, suppress replays and revoke writes on sche
     const next = await get();
     next.data.databases[0].tables[0].fields[0].name = '新字段';
     await save(next);
+    expect(await overview()).toEqual({
+      items: [{ id, title: spec.title, published: false, changed: true }],
+    });
     expect((await submit()).statusCode).toBe(404);
     expect(
       (await f.app.inject({ method: 'DELETE', url: '/api/studio/apps/' + id, headers })).statusCode,
@@ -414,6 +436,11 @@ it('requires the exact host and current grant, even after changing library and s
   const next = await env.owner();
   expect(next.scope).not.toBe(before.scope);
   expect(next.items.every((r: { needsApproval: boolean }) => r.needsApproval)).toBe(true);
+  const summary = (await env.get('/api/studio/sites?overview=1')).json();
+  expect(summary.items).toHaveLength(2);
+  for (const item of summary.items) {
+    expect(item).toMatchObject({ enabled: false, articles: 0, needsApproval: true });
+  }
   expect((await env.save(env.config, 1, before.scope)).statusCode).toBe(409);
   expect((await env.save(env.config, 1, next.scope)).statusCode).toBe(200);
   expect((await env.get(env.base)).statusCode).toBe(200);

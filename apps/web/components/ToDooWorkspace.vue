@@ -16,6 +16,7 @@ import {
   provide,
   reactive,
   ref,
+  useId,
   watch,
   type AsyncComponentLoader,
   type Component,
@@ -62,6 +63,7 @@ import ToDooTaskDetail from './to-doo/ToDooTaskDetail.vue';
 import ToDooEntityEditor from './to-doo/ToDooEntityEditor.vue';
 import ToDooIcon from './to-doo/ToDooIcon.vue';
 import ToDooNavigation from './to-doo/ToDooNavigation.vue';
+import ToDooDirectoryResizer from './to-doo/ToDooDirectoryResizer.vue';
 import ToDooPageHeader from './to-doo/ToDooPageHeader.vue';
 import ToDooDisclosure from './to-doo/ToDooDisclosure.vue';
 import ToDooLoadingState from './to-doo/ToDooLoadingState.vue';
@@ -98,6 +100,7 @@ const emit = defineEmits<{
   back: [];
   'note-created': [id: string];
   'open-mcp-settings': [];
+  planner: [];
 }>();
 const pageAttempts = reactive({ calendar: 0, rhythm: 0, review: 0, settings: 0 });
 function asyncPage<T extends Component>(
@@ -319,6 +322,12 @@ const adjacentTasks = computed(() => {
 const viewportWidth = ref(window.innerWidth);
 const detailOverlay = computed(() => viewportWidth.value < 960);
 const hasTaskDirectory = computed(() => ['tasks', 'board', 'matrix', 'timeline'].includes(props.section));
+const directoryId = 'todo-directory-' + useId();
+const directoryWidth = ref<number>();
+const compactNavigationQuery =
+  '(max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (max-width: 1366px) and (orientation: portrait) and (pointer: coarse)';
+const isCompactNavigation = () => window.matchMedia?.(compactNavigationQuery)?.matches ?? window.innerWidth <= 1000;
+const compactNavigation = ref(isCompactNavigation());
 const directoryCollapsed = ref(false);
 const automaticCondensedNavigation = computed(() => detailOpen.value && !detailOverlay.value &&
   viewportWidth.value < toDooUiScale.collapsedNavWidth + toDooUiScale.navWidth +
@@ -343,13 +352,11 @@ function forgetVisibleSidebarFocus(event: FocusEvent) {
 }
 function resizeDetail() {
   viewportWidth.value = window.innerWidth;
-  const compactNavigation = window.matchMedia?.(
-    '(max-width: 1000px), (max-width: 1100px) and (orientation: portrait), (max-width: 1366px) and (orientation: portrait) and (pointer: coarse)',
-  ).matches;
+  compactNavigation.value = isCompactNavigation();
   const prior = lastSidebarControl;
   if (prior) void nextTick(() => {
     if (prior.getClientRects().length || (document.activeElement !== document.body && document.activeElement !== prior)) return;
-    const selector = compactNavigation
+    const selector = compactNavigation.value
       ? '.todo-topbar .todo-navigation-trigger, .todo-bottom-menu'
       : '.todo-sidebar button[aria-label="展开清单导航"]';
     const opener = [...(workspaceRef.value?.querySelectorAll<HTMLElement>(selector) ?? [])]
@@ -357,7 +364,7 @@ function resizeDetail() {
     lastSidebarControl = undefined;
     if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
   });
-  if (compactNavigation === false && !automaticCondensedNavigation.value && navigationOpen.value) {
+  if (!compactNavigation.value && !automaticCondensedNavigation.value && navigationOpen.value) {
     const restoreNavigationFocus = navigationDialog.value?.contains(document.activeElement);
     navigationCycleActive = false;
     navigationOpen.value = false;
@@ -1410,6 +1417,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
   <section
     ref="workspaceRef"
     class="to-doo-workspace todo-two-level-navigation"
+    :style="directoryWidth ? { '--todo-resized-directory-width': directoryWidth + 'px' } : undefined"
     :class="{
       'todo-compact': density === 'compact',
       'todo-has-detail': detailOpen,
@@ -1450,12 +1458,14 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         <time :datetime="calendarToday">{{ todayLabel }}</time>
       </button>
       <span class="todo-spacer"></span>
+      <AButton v-if="['calendar','timeline','stats'].includes(section)" type="text" size="small" @click="emit('planner')">排期与统计</AButton>
       <AButton type="text" class="todo-return" aria-label="返回 DooKnow" @click="back">
         <ToDooIcon name="back" :size="17" /><span>返回笔记</span>
       </AButton>
       <APopover trigger="click" placement="bottomRight">
         <template #content
-          ><div class="todo-ant-density">
+          ><div class="todo-ant-density todo-workspace-menu">
+            <AButton v-if="!['calendar','timeline','stats'].includes(section)" type="text" @click="emit('planner')">排期与统计</AButton>
             <AButton type="text" :disabled="state.loading || state.busy" @click="model.load()"
               >刷新内容</AButton
             >
@@ -1464,7 +1474,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         <AButton type="text" size="small" aria-label="显示选项"><ToDooIcon name="more" /></AButton>
       </APopover>
     </div>
-    <aside class="todo-sidebar" aria-label="To Doo 侧栏" @focusin="rememberSidebarFocus" @focusout="forgetVisibleSidebarFocus">
+    <aside :id="directoryId" class="todo-sidebar" aria-label="To Doo 侧栏" @focusin="rememberSidebarFocus" @focusout="forgetVisibleSidebarFocus">
       <ToDooNavigation
         layout="split"
         :directory-collapsed="condensedNavigation"
@@ -1499,6 +1509,15 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         "
       />
     </aside>
+    <ToDooDirectoryResizer
+      :active="hasTaskDirectory && !condensedNavigation && !compactNavigation"
+      :controls="directoryId"
+      :viewport-width="viewportWidth"
+      :docked="detailOpen && !detailOverlay"
+      @resize="directoryWidth = $event"
+      @focusin="rememberSidebarFocus"
+      @focusout="forgetVisibleSidebarFocus"
+    />
     <ADrawer
       v-model:open="navigationOpen"
       placement="left"
@@ -1890,6 +1909,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               ref="settingsRef"
               :model="model"
               :context="pageContext || 'preferences'"
+              :has-page="!!pageContext"
+              @back-to-categories="navigate('settings', { ...selection, appPage: undefined })"
               @context-change="changePageContext"
               @resume-outcome="resumeOutcome"
               @delete-list="deleteDirectoryList"

@@ -77,6 +77,10 @@ test('saved direct conditions stay inspectable in board, matrix and timeline, th
     });
     await scope.getByRole('button', { name: '清除筛选', exact: true }).click();
     await request;
+    const quadrants = page.getByRole('tablist', { name: '切换象限' });
+    if (mode === 'matrix' && await quadrants.isVisible()) {
+      await quadrants.getByRole('tab', { name: /^不紧急不重要/ }).click();
+    }
     await expect(page.getByRole('button', { name: new RegExp('^' + other) })).toBeVisible();
     expect(new URL(page.url()).searchParams.get('appSection')).toBe(mode);
     await command(page, 'delete_entity', {

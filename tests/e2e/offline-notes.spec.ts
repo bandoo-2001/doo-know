@@ -1,3 +1,4 @@
+import { openStudio } from '../support/studio-navigation';
 import { test, expect } from '../support/browser-test';
 import { testPassword } from '../support/credentials';
 
@@ -20,9 +21,7 @@ test('another tab signs out only after warning and the offline editor can recove
     expect(session.status()).toBe(200);
   }
   async function openOffline() {
-    await page.goto('/?view=apps');
-    await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-    await page.locator('.studio').getByRole('button', { name: '离线笔记', exact: true }).click();
+    await openStudio(page, '离线笔记');
   }
   const pane = page.locator('.offline-notes');
   async function unlock(button: string) {

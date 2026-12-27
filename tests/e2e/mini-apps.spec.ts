@@ -1,3 +1,4 @@
+import { openStudio, expectStudio } from '../support/studio-navigation';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
@@ -7,21 +8,13 @@ import type { StudioSnapshot } from '../../shared/studio';
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
-async function enter(page: Page, name: string) {
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const studio = page.locator('.studio');
-  await expect(studio.getByText('已同步', { exact: true })).toBeVisible();
-  await studio.getByRole('button', { name, exact: true }).click();
-  return studio;
-}
 async function state(page: Page) {
   const response = await page.request.get('/api/studio');
   expect(response.status()).toBe(200);
   return response.json() as Promise<StudioSnapshot>;
 }
 test('Mini 数据库保留小数、公式和日期，视图可跨刷新使用', async ({ page }) => {
-  const app = await enter(page, 'Mini 数据库');
+  const app = await openStudio(page, 'Mini 数据库');
   const name = '数据录入-' + randomUUID().slice(0, 8);
   const click = async (title: string) =>
     app.getByRole('button', { name: title, exact: true }).click();
@@ -58,7 +51,8 @@ test('Mini 数据库保留小数、公式和日期，视图可跨刷新使用', 
   await app.getByLabel('阶段', { exact: true }).selectOption({ label: '准备' });
   await click('保存记录');
   await synced();
-  await expect(app.locator('tbody').getByText('6.7', { exact: true })).toBeVisible();
+  await app.getByLabel('展示形式').selectOption({ label: '表格' });
+  await expect(app.locator('.mini-grid tbody').getByText('6.7', { exact: true })).toBeVisible();
   const readDb = async () =>
     (await state(page)).data.databases.find((d) => d.name === name)!.tables[0];
   const stored = await readDb();
@@ -73,16 +67,28 @@ test('Mini 数据库保留小数、公式和日期，视图可跨刷新使用', 
   page.once('dialog', (d) => d.accept('交付进度'));
   await click('保存当前视图');
   await synced();
+  await expect(page).toHaveURL((url) =>
+    /^[a-f0-9]{64}$/.test(url.searchParams.get('savedView') || ''),
+  );
+  const bookmark = new URL(page.url()).searchParams;
+  expect(bookmark.get('table')).toBe(stored.id);
+  expect(bookmark.get('database')).toBeTruthy();
   await page.reload();
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  await click('Mini 数据库');
-  await app.getByLabel('选择数据库', { exact: true }).selectOption({ label: name });
-  await click('交付进度');
+  await expectStudio(page, 'Mini 数据库');
+  await expect(app.getByLabel('选择数据库', { exact: true })).toHaveValue(
+    bookmark.get('database')!,
+  );
+  await expect(app.getByLabel('选择数据表', { exact: true })).toHaveValue(stored.id);
+  await expect(app.getByRole('button', { name: '交付进度', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(new URL(page.url()).searchParams.get('savedView')).toBe(bookmark.get('savedView'));
   await expect(app.getByLabel('展示形式')).toHaveValue('看板');
   await expect(app.getByRole('heading', { name: '传感器' })).toBeVisible();
 });
 test('沙箱只能提交候选数据，主页面确认前不入表，流程先试运行再批准', async ({ page }) => {
-  const app = await enter(page, '轻应用');
+  const app = await openStudio(page, '轻应用');
   const title = '试填-' + randomUUID().slice(0, 8);
   const click = async (label: string) =>
     app.getByRole('button', { name: label, exact: true }).click();
@@ -143,7 +149,7 @@ test('沙箱只能提交候选数据，主页面确认前不入表，流程先�
 });
 
 test('导入逐行校验，CSV 预览、确认追加和 Excel 往返都保持标题与小数', async ({ page }) => {
-  const app = await enter(page, 'Mini 数据库');
+  const app = await openStudio(page, 'Mini 数据库');
   const title = '数据交换-' + randomUUID().slice(0, 8);
   const click = (label: string) => app.getByRole('button', { name: label, exact: true }).click();
   const currentRows = async () =>

@@ -490,3 +490,80 @@
   top: 12px;
   right: 16px;
 }
+
+/* Keep related dates together without changing the crop of gallery cards. */
+.todo-anniversary-collection {
+  width: min(100%, calc(var(--todo-date-columns) * 292px));
+  margin-inline: auto;
+}
+.todo-anniversary-collection.has-single-date {
+  width: min(100%, 920px);
+}
+.todo-anniversary-collection.has-single-date .todo-anniversaries {
+  grid-template-columns: minmax(0, 1fr);
+}
+.has-single-date .todo-anniversary[data-card-style] .todo-anniversary-face {
+  aspect-ratio: auto;
+  gap: var(--todo-space-8);
+  padding: var(--ui-pad);
+}
+.has-single-date .todo-anniversary:has(.todo-anniversary-details) .todo-anniversary-face {
+  padding-bottom: calc(var(--ui-control) + 2 * var(--ui-pad));
+}
+.has-single-date .todo-anniversary[data-card-style] .todo-anniversary-name {
+  flex-basis: auto;
+  height: auto;
+  min-height: 24px;
+  font-size: var(--ui-title);
+}
+.has-single-date .todo-anniversary .todo-anniversary-title.ant-btn {
+  min-height: var(--ui-control);
+  height: auto;
+  justify-content: flex-start;
+}
+.has-single-date .todo-anniversary .todo-anniversary-heading:empty { display: none; }
+.has-single-date .todo-anniversary[data-card-style] .todo-anniversary-distance {
+  min-height: 48px;
+  flex-basis: auto;
+}
+.has-single-date .todo-anniversary[data-card-style] .todo-days {
+  padding-block: 0;
+  line-height: 1.2;
+  font-size: clamp(36px, 5cqi, 60px);
+}
+.has-single-date .todo-anniversary .todo-anniversary-dates {
+  min-height: 0;
+}
+.has-single-date .todo-anniversary .todo-anniversary-dates p {
+  font-size: var(--ui-body);
+  line-height: var(--todo-body-line-height);
+  opacity: 1;
+}
+.has-single-date .todo-anniversary[data-card-style] .todo-anniversary-details {
+  padding: 0 var(--ui-pad) var(--ui-pad);
+  margin-top: calc(-1 * (var(--ui-control) + var(--ui-pad)));
+}
+.has-single-date .todo-anniversary-details > summary {
+  min-height: var(--ui-control);
+  line-height: var(--ui-control);
+}
+@container (min-width: 650px) {
+  .has-single-date .todo-anniversary[data-card-style] .todo-anniversary-face {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(220px, 0.7fr);
+    grid-template-areas: "badge distance" "name distance" "dates distance";
+    align-content: center;
+    padding: var(--todo-space-32);
+    min-height: 208px;
+  }
+  .has-single-date .todo-anniversary:has(.todo-anniversary-details) .todo-anniversary-face {
+    padding-bottom: calc(var(--ui-control) + var(--todo-space-32));
+  }
+  .has-single-date .todo-anniversary-heading { grid-area: badge; }
+  .has-single-date .todo-anniversary-name { grid-area: name; }
+  .has-single-date .todo-anniversary-distance { grid-area: distance; justify-content: center; }
+  .has-single-date .todo-anniversary-dates { grid-area: dates; }
+  .has-single-date .todo-anniversary[data-card-style] .todo-anniversary-details {
+    padding-inline: var(--todo-space-32);
+  }
+}

@@ -293,21 +293,39 @@ async function sync(n: OfflineNote) {
   <section
     v-if="scope || stored || recovery || protecting || vault"
     class="offline-notes"
+    :class="{ 'is-locked': !vault }"
     :inert="!!paused"
   >
-    <h3>离线笔记</h3>
-    <p>
-      使用单独口令在此浏览器加密保存，退出账号会清除离线副本。编辑后请点本机保存，联网登录后在工作台逐篇同步。
+    <div class="ui-section-heading">
+      <h3>离线笔记</h3>
+      <span class="vault-state">{{
+        vault
+          ? '已解锁 · ' + notes.length + ' 篇'
+          : stored
+            ? '已锁定'
+            : recovery
+              ? '有临时修改'
+              : '本机加密'
+      }}</span>
+    </div>
+    <p v-if="!vault">
+      {{
+        stored || recovery
+          ? '请输入创建离线区时的独立口令，取回本机的加密内容。'
+          : '为当前浏览器设置独立口令，然后选择需要断网编辑的笔记。'
+      }}
     </p>
+    <p v-else>编辑后点「本机保存」。联网登录后逐篇核对并同步，退出账号前请确认已同步。</p>
     <form v-if="!vault" @submit.prevent="run(() => unlock(!stored && recovery))">
       <input
+        aria-label="独立离线口令"
         type="password"
         v-model="password"
         minlength="12"
         autocomplete="off"
         placeholder="独立离线口令，至少 12 位"
         required
-      /><button :disabled="locked">
+      /><button class="accent" :disabled="locked">
         {{ stored ? '解锁离线笔记' : recovery ? '取回临时修改' : '创建离线笔记区' }}
       </button>
       <button
@@ -321,22 +339,29 @@ async function sync(n: OfflineNote) {
       <button v-if="recovery" type="button" :disabled="locked" @click="discardRecovery">
         丢弃临时修改
       </button>
+      <p class="vault-warning">
+        退出账号会清除常规离线副本。忘记口令或清除浏览器数据后，无法找回未同步的修改。
+      </p>
     </form>
     <template v-else>
-      <select v-if="entries" aria-label="选取离线笔记" v-model="selected">
-        <option value="">选择普通笔记</option>
-        <option
-          v-for="e in entries.filter(
-            (e) => e.id && e.type === 'note' && (!e.documentType || e.documentType === 'markdown'),
-          )"
-          :key="e.id"
-          :value="e.id"
-        >
-          {{ e.path }}
-        </option>
-      </select>
-      <button v-if="entries" :disabled="locked || !selected" @click="run(add)">下载所选笔记</button
-      ><button @click="requestLeave() && lock()" :disabled="locked">锁定</button>
+      <div class="ui-toolbar">
+        <select v-if="entries" aria-label="选取离线笔记" v-model="selected">
+          <option value="">选择普通笔记</option>
+          <option
+            v-for="e in entries.filter(
+              (e) =>
+                e.id && e.type === 'note' && (!e.documentType || e.documentType === 'markdown'),
+            )"
+            :key="e.id"
+            :value="e.id"
+          >
+            {{ e.path }}
+          </option>
+        </select>
+        <button class="accent" v-if="entries" :disabled="locked || !selected" @click="run(add)">
+          下载所选笔记</button
+        ><button @click="requestLeave() && lock()" :disabled="locked">锁定</button>
+      </div>
       <details v-for="n in notes" :key="n.id">
         <summary>{{ n.title }} {{ n.changed ? '· 待同步' : '' }}</summary>
         <textarea v-model="n.content" :disabled="locked" @input="changed(n)" />
@@ -345,7 +370,9 @@ async function sync(n: OfflineNote) {
           核对并同步
         </button>
         <button v-if="n.changed" :disabled="locked" @click="download(n)">下载修改副本</button>
-        <button :disabled="locked" @click="run(() => remove(n))">移除本机副本</button>
+        <button class="danger" :disabled="locked" @click="run(() => remove(n))">
+          移除本机副本
+        </button>
       </details>
     </template>
     <p role="status">{{ message }}</p>
@@ -353,25 +380,73 @@ async function sync(n: OfflineNote) {
 </template>
 <style scoped>
 .offline-notes {
-  margin: 16px auto;
-  max-width: min(90vw, 820px);
+  margin: var(--ui-pad, 16px) auto;
+  max-width: min(100%, 820px);
+  padding: clamp(14px, 3vw, 26px);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius, 12px);
   text-align: left;
+  overflow-wrap: anywhere;
+}
+.offline-notes.is-locked {
+  max-width: min(100%, 520px);
+  margin-top: clamp(18px, 6vh, 60px);
+}
+.offline-notes h3 {
+  margin: 0;
+  font-size: var(--ui-title, 20px);
+}
+.vault-state {
+  font-size: var(--ui-caption, 12px);
+  padding: 3px 9px;
+  border-radius: 7px;
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.offline-notes form {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+.offline-notes p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.offline-notes p.vault-warning {
+  font-size: 13px;
+  margin: 4px 0 0;
 }
 .offline-notes :is(button, input, select) {
+  min-width: 0;
   max-width: 100%;
   font: inherit;
-  padding: 7px;
-  border: 1px solid #889baa66;
-  border-radius: 8px;
+  min-height: var(--ui-control, 38px);
+  padding: 6px 10px;
+  border: 1px solid var(--ui-field-line, var(--border));
+  border-radius: var(--ui-radius, 8px);
   background: var(--surface);
   color: inherit;
-  margin: 4px;
+}
+.offline-notes select {
+  flex: 1 1 200px;
 }
 .offline-notes textarea {
   width: 100%;
   min-height: 35dvh;
+  margin: 10px 0;
 }
 .offline-notes button {
   cursor: pointer;
+}
+.offline-notes button.accent {
+  background: var(--blue);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.offline-notes details button {
+  margin: 4px 6px 4px 0;
 }
 </style>

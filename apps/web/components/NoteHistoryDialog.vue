@@ -108,6 +108,9 @@ async function loadRenderer() {
 }
 
 const revisions = ref<NoteRevision[]>([]);
+const compactHistory = computed(() =>
+  !historyLocked.value && !(historySource.value === 'saved' ? revisions.value.length : git.rows.length),
+);
 const cursor = ref<string>();
 const selected = ref<NoteRevision>();
 const selectedId = computed({
@@ -515,6 +518,7 @@ onBeforeUnmount(() => {
     preset="card"
     aria-label="历史版本"
     class="note-history-dialog"
+    :class="{ 'is-empty': compactHistory }"
     :mask-closable="!historyLocked"
     :close-on-esc="!historyLocked"
     :closable="!historyLocked"
@@ -755,10 +759,9 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <p v-else-if="listLoading" class="note-history-empty" role="status">正在加载历史版本…</p>
-        <div v-else-if="!listError" class="note-history-empty">
-          <span class="note-history-empty-icon"><Icon name="clock" :size="24" /></span>
+        <div v-else-if="!listError" class="note-history-empty" role="status">
           <strong>尚无历史版本</strong>
-          <p>保存笔记修改后，可以在这里查看和恢复之前的内容。</p>
+          <p>下次保存修改后，可在这里查看旧版本。</p>
         </div>
       </template>
       <template v-else>
@@ -902,16 +905,15 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <p v-else-if="git.loading" class="note-history-empty" role="status">正在加载 Git 提交…</p>
-        <div v-else-if="!git.error" class="note-history-empty">
-          <span class="note-history-empty-icon"><Icon name="git-branch" :size="24" /></span
-          ><strong>暂无 Git 提交记录</strong>
-          <p>这篇笔记提交到 Git 后，可以在这里查看变更和恢复历史内容。</p>
+        <div v-else-if="!git.error" class="note-history-empty" role="status">
+          <strong>暂无 Git 提交记录</strong>
+          <p>提交这篇笔记后，可在这里查看变更。</p>
         </div>
       </template>
     </div>
     <template #footer>
       <div class="note-history-footer">
-        <div class="note-history-protection">
+        <div v-if="!compactHistory" class="note-history-protection">
           <Icon name="shield" :size="17" />
           <div>
             <p>恢复前会保留当前原文<span>，并检查版本是否变化。</span></p>
@@ -963,7 +965,7 @@ onBeforeUnmount(() => {
               >确认恢复</AButton
             >
           </template>
-          <template v-else>
+          <template v-else-if="!compactHistory">
             <AButton
               v-if="!git.confirmRestore"
               type="primary"
@@ -1021,7 +1023,20 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   padding: 10px 20px;
   border-top: 1px solid var(--border);
-  background: var(--surface-soft, #fafbfc);
+  background: var(--surface-soft, var(--surface));
+}
+:global(.n-card.note-history-dialog.is-empty) {
+  width: min(580px, calc(100vw - 32px));
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+:global(.note-history-dialog.is-empty > .n-card-content) {
+  flex: none;
+  overflow: visible;
+}
+.note-history-source-pane:has(.note-history-empty) {
+  flex: none;
 }
 :global(.note-history-dialog > .n-card-content > .ant-alert) {
   margin: 12px 20px;
@@ -1585,26 +1600,14 @@ onBeforeUnmount(() => {
 }
 .note-history-empty {
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  gap: 8px;
+  gap: 4px;
   margin: 0;
-  padding: 32px;
-  text-align: center;
+  padding: 20px;
   color: var(--muted);
-}
-.note-history-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 8px);
-  background: var(--surface-soft, #fafbfc);
-  color: var(--blue);
 }
 .note-history-empty strong {
   color: var(--text);
@@ -1622,6 +1625,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+.note-history-footer-actions:only-child {
+  margin-left: auto;
 }
 .note-history-protection {
   display: flex;

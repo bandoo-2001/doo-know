@@ -460,17 +460,34 @@
 }
 .todo-focus-settings-close { margin-top: var(--todo-space-24); }
 
-/* A wide library can keep projects in two short columns and records alongside the overview. */
-@container focus-library (min-width: 960px) {
+/* Keep the task picker and timer together before a second pane fits. */
+@container focus-page (min-width: 800px) and (max-width: 1319.99px) {
+  .todo-focus-console,
+  .todo-focus-library {
+    width: min(100%, 1040px);
+    align-self: center;
+  }
+  .todo-focus-timer {
+    justify-content: center;
+    grid-template-columns: var(--focus-dial-size) auto minmax(0, 300px);
+    border: 1px solid var(--todo-line);
+    border-radius: var(--ui-panel-radius);
+    background: var(--todo-paper);
+    padding: var(--ui-pad);
+  }
+}
+@container focus-library (min-width: 760px) {
   .todo-focus-projects:has(.todo-focus-topic) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-content: start;
-    column-gap: var(--todo-space-24);
+    column-gap: var(--ui-gap);
   }
   .todo-focus-projects > :not(.todo-focus-topic) { grid-column: 1 / -1; }
   .todo-focus-topic + .todo-focus-topic { margin-top: 0; }
   .todo-focus-projects { max-height: var(--focus-pane-room, max(200px, calc(100dvh - 410px))); }
+}
+@container focus-library (min-width: 960px) {
   .todo-focus-records {
     display: grid;
     grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);
@@ -487,7 +504,7 @@
 }
 
 /* Large monitors keep a complete focus console beside the project or history workspace. */
-@container focus-page (min-width: 1480px) {
+@container focus-page (min-width: 1320px) {
   .todo-focus-workspace {
     /* Deduct the page header, padding and pane switch so that filters and the
        record count share the available column height with the scrolling entries. */
@@ -659,6 +676,19 @@
   .todo-focus-retained-note { grid-column: 1 / -1; }
 }
 
+@media (max-height: 920px) {
+  @container focus-page (min-width: 1320px) {
+    .todo-focus-console { padding: var(--ui-pad); top: var(--ui-gap); }
+    .todo-focus-console .todo-focus-timer,
+    .todo-focus-console .todo-focus-timer:not(:has(.todo-focus-primary-task)) {
+      --focus-dial-size: clamp(112px, 19dvh, 172px);
+      gap: var(--todo-space-8);
+    }
+    .todo-focus-today-summary { margin-top: var(--ui-gap); padding-top: var(--ui-gap); }
+    .todo-focus-quick-settings .todo-focus-timer-fields { gap: var(--todo-space-8); }
+    .todo-focus-summary-values { margin-top: var(--todo-space-8); }
+  }
+}
 @container (max-width: 600px) {
   .todo-focus-timer,
   .todo-focus-timer:not(:has(.todo-focus-primary-task)) {

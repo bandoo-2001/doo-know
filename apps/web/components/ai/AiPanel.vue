@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
+import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { Button as AButton, Popconfirm as APopconfirm } from 'ant-design-vue';
 import {
   aiJobs,
@@ -15,12 +15,16 @@ import {
   type AiCitation,
   type AiOrganization,
   type AiLaunch,
-  type ProjectFocus,
 } from '../../../../shared/ai-contracts';
 import type { TreeEntry } from '../../../../shared/contracts';
 import AiSources from './AiSources.vue';
 import { api } from '../../api';
 import { aiPrompts, answerStream, type CapturedText } from '../../ai';
+import {
+  createAssistantSession,
+  shareAssistantSession,
+  readAssistantSession,
+} from './assistant-session';
 import Icon from '../Icon.vue';
 import AiBatch from './AiBatch.vue';
 import AiAnswer from './AiAnswer.vue';
@@ -30,6 +34,7 @@ import './ai.css';
 const props = defineProps<{
   draftScope?: import('../../drafts').DraftScope;
   visible: boolean;
+  workspace?: boolean;
   entries: TreeEntry[];
   launch?: AiLaunch;
   noteId?: string;
@@ -40,52 +45,73 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
+  expand: [launch: AiLaunch];
   settings: [];
   cite: [source: AiCitation];
   refresh: [];
   organize: [source: AiCitation, proposal: AiOrganization];
   move: [source: AiCitation, folder: string];
 }>();
+type LibraryView = 'history' | 'archives' | 'scheduled';
 const config = ref<AiState>(),
-  view = ref<'messages' | 'history' | 'archives'>('messages'),
+  view = ref<'messages' | LibraryView>('messages'),
   pending = ref(false),
   error = ref(''),
   notice = ref('');
-const scope = ref<AiScope>(baseScope()),
-  dir = ref(props.folder),
-  model = ref(''),
-  job = ref<AiJob>('ask'),
-  question = ref('');
-const project = ref<ProjectFocus>(),
-  meeting = ref(false);
-const includeTasks = ref(false),
-  includeMemory = ref(false),
-  includeHistory = ref(true),
-  temporary = ref(false);
-const conversation = ref<string>(),
-  threads = ref<AiThread[]>([]),
-  turns = ref<AiTurn[]>([]),
-  before = ref<number>(),
+const handoff = props.workspace ? readAssistantSession(props.launch) : undefined;
+const session = handoff?.session ?? createAssistantSession(baseScope(), props.folder);
+const {
+  scope,
+  dir,
+  model,
+  job,
+  question,
+  project,
+  meeting,
+  includeTasks,
+  includeMemory,
+  includeHistory,
+  temporary,
+  conversation,
+  turns,
+  before,
+  preview,
+  chosen,
+  captures,
+  captured,
+  picked,
+  last,
+  compare,
+} = session;
+const threads = ref<AiThread[]>([]),
   more = ref(false);
-const preview = ref<AiPreview>(),
-  chosen = ref<number[]>([]),
-  waiting = ref(false),
+const waiting = ref(false),
   streaming = ref(''),
   sentQuestion = ref('');
-const captures = shallowRef<Record<string, CapturedText>>({});
-const picked = ref<string[]>([]),
-  wide = ref(false);
+const wide = ref(false);
 const picker = ref<InstanceType<typeof AiSources>>();
-let handled: AiLaunch | undefined;
-const captured = shallowRef<CapturedText>();
-const last = ref(''),
-  compare = ref(''),
-  body = ref<HTMLElement>(),
+const answers = ref<InstanceType<typeof AiAnswer>[]>([]);
+let handled = handoff ? props.launch : undefined;
+const body = ref<HTMLElement>(),
   inputBox = ref<HTMLTextAreaElement>();
 const available = computed(() =>
   modelOptions(config.value?.connections ?? []).filter((m) => m.enabled),
 );
 const busy = computed(() => pending.value || waiting.value);
+const scheduleTitles = new Set(
+  (['plan', 'weekly', 'organize', 'review'] as const).map((key) => '定时生成' + aiJobs[key]),
+);
+const displayedThreads = computed(() =>
+  view.value === 'scheduled'
+    ? threads.value.filter((t) => scheduleTitles.has(t.title))
+    : threads.value,
+);
+const canPick = computed(
+  () => !!available.value.length && !project.value && !preview.value && !compare.value,
+);
+const reviewTurns = computed(() =>
+  turns.value.filter((turn) => turn.proposals?.length || turn.tasks.length),
+);
 const composing = computed(() => ['expand', 'polish', 'translate', 'explain'].includes(job.value));
 const ready = computed(
   () =>
@@ -141,16 +167,25 @@ async function initialize() {
   await run(async () => {
     config.value = await api('/api/ai/settings');
     if (
-      (!conversation.value && !preview.value && !question.value.trim()) ||
+      (!handoff && !conversation.value && !preview.value && !question.value.trim()) ||
       !available.value.some((v) => v.value === model.value)
     )
       defaultModel();
-    if (!project.value && !preview.value && !conversation.value && props.noteId) {
+    if (
+      !handoff &&
+      !project.value &&
+      !preview.value &&
+      !conversation.value &&
+      !question.value &&
+      (scope.value === 'note' || scope.value === 'selection') &&
+      props.noteId
+    ) {
       captured.value = await props.capture();
       if (captured.value) scope.value = 'selection';
     }
     await nextTick();
-    inputBox.value?.focus({ preventScroll: true });
+    if (!props.workspace) inputBox.value?.focus({ preventScroll: true });
+    else if (handoff && !preview.value) await scroll();
   });
   if (!error.value && props.visible && props.launch && props.launch !== handled)
     await acceptLaunch(props.launch);
@@ -163,7 +198,7 @@ async function acceptLaunch(request: AiLaunch) {
     return;
   }
   if (request.history) {
-    list(false);
+    list('history');
     return;
   }
   newChat();
@@ -219,8 +254,12 @@ watch(
     } else if (waiting.value) abort?.abort();
   },
 );
-watch([() => props.noteId, () => props.folder], () => {
-  if (waiting.value) return;
+let contextNote = props.noteId,
+  contextFolder = props.folder;
+watch([() => props.noteId, () => props.folder, () => props.visible], ([note, folder, visible]) => {
+  if (!visible || waiting.value || (contextNote === note && contextFolder === folder)) return;
+  contextNote = note;
+  contextFolder = folder;
   generation++;
   if (!project.value && !compare.value && scope.value !== 'picked') {
     preview.value = undefined;
@@ -277,7 +316,7 @@ async function check() {
     if ((captured.value?.text.length ?? 0) > 20000) throw Error('选段过长，请缩小到 2 万字以内。');
     if (current !== generation) return;
     if (!comparing && scope.value === 'picked' && !picked.value.length)
-      throw Error('请指定一至八篇笔记');
+      throw Error('请指定一至八份笔记或办公文档');
     const data: AiInput = {
       project: project.value,
       meeting: (meeting.value && job.value === 'tasks') || undefined,
@@ -345,6 +384,8 @@ function newChat() {
     );
   generation++;
   project.value = undefined;
+  includeMemory.value = false;
+  includeHistory.value = true;
   meeting.value = false;
   preview.value = undefined;
   conversation.value = undefined;
@@ -359,15 +400,16 @@ function newChat() {
   view.value = 'messages';
   choose('ask');
 }
-function list(archive: boolean, append = false) {
+function list(target: LibraryView, append = false) {
   void run(async () => {
     const offset = append ? threads.value.length : 0;
+    if (target === 'scheduled' && !append) config.value = await api('/api/ai/settings');
     const result = await api<AiThread[]>(
-      '/api/ai/' + (archive ? 'archives' : 'conversations') + '?offset=' + offset,
+      '/api/ai/' + (target === 'archives' ? 'archives' : 'conversations') + '?offset=' + offset,
     );
     threads.value = [...(append ? threads.value : []), ...result.slice(0, 30)];
     more.value = result.length > 30;
-    view.value = archive ? 'archives' : 'history';
+    view.value = target;
     if (!append && body.value) body.value.scrollTop = 0;
   });
 }
@@ -419,21 +461,125 @@ function archive(id: string) {
   });
 }
 function restore(id: string) {
+  if (!confirmSwitch()) return;
   void run(async () => {
     const result = await api('/api/ai/archives/' + id + '/restore', 'POST', {});
     await openThread(result.id);
     notice.value = '已导入为独立会话，归档中的旧回答不会自动外发。';
   });
 }
+function answerHasDraft() {
+  return answers.value.some((answer) => answer.hasUnsavedChanges());
+}
+function hasUnsavedChanges() {
+  return !!(
+    waiting.value ||
+    preview.value ||
+    compare.value ||
+    (temporary.value && turns.value.length) ||
+    (question.value.trim() && question.value !== aiPrompts[job.value]) ||
+    answerHasDraft()
+  );
+}
+function confirmSwitch() {
+  return (
+    !props.workspace ||
+    !hasUnsavedChanges() ||
+    confirm('放弃当前未发送的内容和临时会话，切换对话？')
+  );
+}
+async function requestLeave() {
+  // A sidebar handoff keeps the composer in memory. Individual answer forms are local to each view.
+  if (handoff && !waiting.value && !answerHasDraft()) return true;
+  return (
+    !hasUnsavedChanges() ||
+    confirm(
+      waiting.value
+        ? '正在生成回答，停止生成并离开知识助手？'
+        : '离开后将丢弃未发送的内容和临时会话，确认离开？',
+    )
+  );
+}
+function startConversation() {
+  if (!busy.value && confirmSwitch()) newChat();
+}
+function selectThread(id: string) {
+  if (conversation.value === id) {
+    showMessages();
+    return;
+  }
+  if (confirmSwitch()) void run(() => openThread(id));
+}
+function showMessages() {
+  view.value = 'messages';
+  if (preview.value && body.value) body.value.scrollTop = 0;
+  else void scroll();
+}
+async function pickResearch() {
+  if (!canPick.value || busy.value) return;
+  view.value = 'messages';
+  if (composing.value || job.value === 'chat') {
+    const text = question.value !== aiPrompts[job.value] ? question.value : '';
+    choose('ask');
+    question.value = text;
+  }
+  scope.value = 'picked';
+  await nextTick();
+  picker.value?.show();
+}
+async function review() {
+  view.value = 'messages';
+  await nextTick();
+  if (preview.value && body.value) body.value.scrollTop = 0;
+  else {
+    const items = body.value?.querySelectorAll<HTMLElement>('[data-review]');
+    items?.[items.length - 1]?.scrollIntoView({ block: 'start' });
+  }
+}
+async function expand() {
+  if (busy.value) return;
+  await run(async () => {
+    const selection =
+      !project.value && props.noteId ? (captured.value ?? (await props.capture())) : undefined;
+    wide.value = false;
+    view.value = 'messages';
+    emit(
+      'expand',
+      shareAssistantSession({
+        session,
+        selection,
+        noteId: props.noteId,
+        dirty: props.dirty,
+        folder: props.folder,
+      }),
+    );
+  });
+}
+defineExpose({
+  hasUnsavedChanges,
+  requestLeave,
+  view,
+  busy,
+  list,
+  showMessages,
+  startConversation,
+  canPick,
+  pickResearch,
+  picked,
+  project,
+  preview,
+  reviewTurns,
+  review,
+});
 </script>
 <template>
   <aside
     class="knowledge-ai"
-    :class="{ 'ai-expanded': wide }"
+    :class="{ 'ai-expanded': wide, 'ai-workspace-panel': workspace }"
     aria-label="AI 知识助手"
     @keydown.esc.stop="!busy && emit('close')"
   >
-    <header class="ai-bar">
+    <header v-if="!workspace" class="ai-bar">
       <h2><Icon name="sparkles" :size="20" />知识助手</h2>
       <button
         class="icon-button ai-widen"
@@ -446,10 +592,19 @@ function restore(id: string) {
       </button>
       <button
         class="icon-button"
+        aria-label="全屏知识助手"
+        title="全屏知识助手"
+        :disabled="busy"
+        @click="expand"
+      >
+        <Icon name="monitor" />
+      </button>
+      <button
+        class="icon-button"
         aria-label="新对话"
         title="新对话"
         :disabled="busy"
-        @click="newChat"
+        @click="startConversation"
       >
         <Icon name="plus" />
       </button>
@@ -458,7 +613,7 @@ function restore(id: string) {
         aria-label="会话历史"
         title="会话历史"
         :disabled="busy"
-        @click="list(false)"
+        @click="list('history')"
       >
         <Icon name="clock" />
       </button>
@@ -478,32 +633,66 @@ function restore(id: string) {
     <div ref="body" class="ai-scroll">
       <template v-if="view !== 'messages'">
         <div class="ai-line">
-          <strong>{{ view === 'history' ? '会话历史' : '库内归档' }}</strong>
-          <button class="ai-link" :disabled="busy" @click="list(view !== 'archives')">
+          <strong>{{
+            { history: '会话历史', archives: '库内归档', scheduled: '定时任务结果' }[view]
+          }}</strong>
+          <button
+            v-if="!workspace"
+            class="ai-link"
+            :disabled="busy"
+            @click="list(view !== 'archives' ? 'archives' : 'history')"
+          >
             {{ view === 'history' ? '库内归档' : '本机会话' }}
           </button>
-          <button
-            class="ai-link"
-            @click="
-              view = 'messages';
-              scroll();
-            "
-          >
-            返回对话
-          </button>
+          <button v-else class="ai-link" :disabled="busy" @click="list(view)">刷新</button>
+          <button class="ai-link" @click="showMessages">返回对话</button>
         </div>
         <p class="ai-tip" v-if="view === 'archives'">
           库内快照可随知识库迁移。只导入你信任的会话，导入不会改变已有记录。
         </p>
-        <p v-if="!threads.length" class="ai-meta">暂无记录</p>
-        <div v-for="t in threads" :key="t.id" class="ai-thread">
+        <template v-if="view === 'scheduled' && config">
+          <div class="ai-box">
+            <div class="ai-line">
+              <strong>运行计划</strong>
+              <button class="ai-link" @click="emit('settings')">打开 AI 设置</button>
+            </div>
+            <small
+              >按服务器时区 {{ config.timeZone }} 运行。请在 AI
+              设置的「定时任务」中管理计划。</small
+            >
+            <p v-if="!config.preferences.schedules.length" class="ai-meta">暂未添加定时任务</p>
+            <div v-for="s in config.preferences.schedules" :key="s.id" class="ai-schedule">
+              <div class="ai-line">
+                <strong>{{ aiJobs[s.job] }}</strong>
+                <span
+                  >{{ s.weekday === -1 ? '每天' : '每周' + '日一二三四五六'[s.weekday] }}
+                  {{ s.time }} · {{ s.enabled ? '已启用' : '已停用' }}</span
+                >
+              </div>
+              <small
+                >{{ s.folder || '整个知识库' }}{{ s.includeTasks ? ' · 含 To Doo' : '' }}</small
+              >
+              <small
+                v-for="run in config.runs.filter((r) => r.id === s.id).slice(0, 1)"
+                :key="run.day"
+              >
+                {{ run.day }} · {{ run.status }}
+              </small>
+            </div>
+          </div>
+          <p class="ai-meta ai-schedule-hint">
+            以下按会话标题筛选「定时生成」的结果，可在会话历史查看全部。
+          </p>
+        </template>
+        <p v-if="!displayedThreads.length" class="ai-meta">
+          {{ more ? '已加载的会话中暂无匹配结果' : '暂无记录' }}
+        </p>
+        <div v-for="t in displayedThreads" :key="t.id" class="ai-thread">
           <strong>{{ t.title }}</strong>
           <div class="ai-line">
             <small>{{ t.updated.slice(0, 10) }} · {{ t.count }} 轮</small>
-            <template v-if="view === 'history'">
-              <button class="ai-link" :disabled="busy" @click="run(() => openThread(t.id))">
-                打开
-              </button>
+            <template v-if="view !== 'archives'">
+              <button class="ai-link" :disabled="busy" @click="selectThread(t.id)">打开</button>
               <APopconfirm
                 title="会话正文和引用将写入知识库，Git 仓库读者也可查看。确认归档？"
                 ok-text="确认归档"
@@ -524,11 +713,11 @@ function restore(id: string) {
             >
           </div>
         </div>
-        <button v-if="more" class="ai-link" @click="list(view === 'archives', true)">
+        <button v-if="more" class="ai-link" :disabled="busy" @click="list(view, true)">
           加载更多
         </button>
       </template>
-      <template v-else-if="preview">
+      <template v-if="view === 'messages' && preview">
         <div class="ai-line">
           <strong>核对发送内容</strong
           ><button class="ai-link" @click="preview = undefined">返回修改</button>
@@ -562,7 +751,7 @@ function restore(id: string) {
           </details>
         </div>
       </template>
-      <template v-else>
+      <div v-show="view === 'messages' && !preview" class="ai-message-pane">
         <div v-if="!turns.length && !waiting && (!project || !available.length)" class="ai-welcome">
           <span class="ai-symbol"><Icon name="sparkles" :size="28" /></span>
           <h3>
@@ -626,6 +815,8 @@ function restore(id: string) {
         </button>
         <template v-for="(turn, i) in turns" :key="turn.id">
           <AiAnswer
+            ref="answers"
+            :data-review="turn.proposals?.length || turn.tasks.length ? '' : undefined"
             :turn="turn"
             :capture="captures[turn.id]"
             :folders="folders"
@@ -654,7 +845,7 @@ function restore(id: string) {
           <div class="ai-question">{{ sentQuestion }}</div>
           <div class="ai-answer">{{ streaming || '正在生成…' }}</div>
         </div>
-      </template>
+      </div>
     </div>
     <div v-if="error" class="ai-error ai-alert" role="alert">{{ error }}</div>
     <div v-if="notice" class="ai-meta ai-alert" role="status">{{ notice }}</div>

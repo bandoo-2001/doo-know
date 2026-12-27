@@ -564,6 +564,15 @@
     display: none;
   }
 }
+@media (max-width: 360px) {
+  .knowledge-ai .ai-bar {
+    gap: 0;
+    padding-inline: 5px;
+  }
+  .knowledge-ai .ai-bar h2 svg {
+    display: none;
+  }
+}
 @media (max-height: 760px) {
   .knowledge-ai .ai-welcome {
     padding-top: 5px;

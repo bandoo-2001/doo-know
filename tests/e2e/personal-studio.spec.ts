@@ -1,3 +1,4 @@
+import { openStudio, switchStudio, expectStudio } from '../support/studio-navigation';
 import { pdf } from '../support/pdf-sample';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
@@ -10,12 +11,9 @@ test('personal workspace creates a database, persists rows and reports stale wri
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const area = page.locator('.studio');
+  const area = await openStudio(page, 'Mini 数据库');
   await expect(area.getByText(/已同步/)).toBeVisible();
   const previous = await (await page.request.get('/api/studio')).json();
-  await area.getByRole('button', { name: 'Mini 数据库' }).click();
   page.once('dialog', (d) => d.accept('测试资料'));
   await area.getByRole('button', { name: '新建数据库' }).click();
   await area.getByRole('button', { name: '录入记录' }).click();
@@ -30,10 +28,9 @@ test('personal workspace creates a database, persists rows and reports stale wri
   });
   expect(stale.status()).toBe(409);
   await page.reload();
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  await area.getByRole('button', { name: 'Mini 数据库' }).click();
+  await expectStudio(page, 'Mini 数据库');
   await expect(area.getByText('项目样例')).toBeVisible();
-  await area.getByRole('button', { name: '资料与隐私' }).click();
+  await switchStudio(page, '资料中心');
   await area.getByRole('button', { name: '检查引用、索引与附件' }).click();
   await expect(area.getByText(/已检查/)).toBeVisible();
   expect(errors).toEqual([]);
@@ -43,26 +40,23 @@ test('studio opens projects, protects public form defaults and handles encrypted
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const area = page.locator('.studio');
+  const area = await openStudio(page, '项目空间');
   await expect(area.getByText(/已同步/)).toBeVisible();
   await expect(area.getByText(/To Doo 暂不可用/)).toHaveCount(0);
   const tab = async (name: string) => area.getByRole('button', { name, exact: true }).click();
-  await tab('项目空间');
   page.once('dialog', (d) => d.accept('工作台测试项目'));
   await tab('新建项目');
   await expect(area.getByText(/已同步/)).toBeVisible();
   await expect(area.getByText('工作日志', { exact: true })).toBeVisible();
-  await tab('排期与统计');
+  await switchStudio(page, '排期与统计');
   await expect(area.getByText('两周甘特图与工作量')).toBeVisible();
-  await tab('跨目录笔记');
+  await switchStudio(page, '跨目录笔记');
   await expect(area.getByText(/选择目录 ·/)).toBeVisible();
-  await tab('阅读与摘录');
+  await switchStudio(page, '阅读中心');
   await area.getByPlaceholder('https://').fill('https://example.org/');
   await tab('稍后阅读');
   await expect(area.getByText(/已同步/)).toBeVisible();
-  await tab('离线笔记');
+  await switchStudio(page, '离线笔记');
   await area.getByPlaceholder(/独立离线口令/).fill('only-for-browser-test');
   await tab('创建离线笔记区');
   const source = area.getByLabel('选取离线笔记');
@@ -76,8 +70,7 @@ test('studio opens projects, protects public form defaults and handles encrypted
   expect(result.status()).toBe(201);
   const target = await result.json();
   await page.reload();
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  await tab('离线笔记');
+  await expectStudio(page, '离线笔记');
   await area.getByPlaceholder(/独立离线口令/).fill('only-for-browser-test');
   await tab('创建离线笔记区');
   await source.selectOption({ value: target.id });
@@ -85,11 +78,11 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await expect(area.getByText('已加密保存到本机')).toBeVisible();
   await tab('锁定');
   await expect(area.getByRole('button', { name: '解锁离线笔记' })).toBeVisible();
-  await tab('关系地图');
+  await switchStudio(page, '关系地图');
   await expect(area.getByText(/关系时间轴/)).toBeVisible();
-  await tab('文档站');
+  await switchStudio(page, '文档站');
   await expect(area.getByText('新建文档站')).toBeVisible();
-  await tab('轻应用');
+  await switchStudio(page, '轻应用');
   await tab('报名模板');
   await expect(area.getByText(/已同步/)).toBeVisible();
   await expect(area.getByLabel('公开标准表单')).not.toBeChecked();
@@ -277,11 +270,8 @@ test('imported EPUB contains only text and chapter bookmarks survive a second op
     ),
     'OEBPS/2.xhtml': strToU8('<html><body><h1>第二节</h1><p>收藏章节</p></body></html>'),
   });
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const studio = page.locator('.studio');
-  await studio.getByRole('button', { name: '媒体与识别' }).click();
-  const input = studio.locator('input[type=file]').first();
+  const studio = await openStudio(page, '电子书与音视频');
+  const input = studio.getByLabel('电子书', { exact: true });
   const file = { name: 'book.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(book) };
   await input.setInputFiles(file);
   await expect(studio.locator('.epub-body')).toContainText('可阅读');
@@ -311,10 +301,7 @@ test('a document site publishes an approved snapshot and can be stopped without 
   });
   expect(post.status()).toBe(201);
   const n = await post.json();
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 ·/ }).click();
-  const studio = page.locator('.studio');
-  await studio.getByRole('button', { name: '文档站', exact: true }).click();
+  const studio = await openStudio(page, '文档站');
   await studio.getByRole('button', { name: '新建文档站' }).click();
   await studio.getByLabel('站点标题').fill('隔离文档站');
   await studio.getByLabel('选择文章').selectOption({ value: n.id });
@@ -361,8 +348,7 @@ test('quick actions create a dated calendar block in the configured time zone an
   page,
 }) => {
   const settings = await (await page.request.get('/api/to-doo/settings')).json();
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
+  await openStudio(page, '今日工作台');
   await page.locator('.studio').getByRole('button', { name: '新建日程', exact: true }).click();
   const modal = page.getByRole('dialog', { name: '新建日程' });
   await expect(
@@ -463,9 +449,8 @@ test('task checklist sync verifies both sources and does not apply a stale compl
 
 test('workbench layout resets sizes, order and hidden widgets after a reload', async ({ page }) => {
   await page.goto('/?view=apps');
-  const open = () => page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  await open();
-  const studio = page.locator('.studio');
+  await page.getByRole('button', { name: '个人工作台', exact: true }).click();
+  const studio = await expectStudio(page, '今日工作台');
   const layout = studio.locator('.layout-toggle');
   const synced = () => expect(studio.locator('.studio-head .status')).toHaveText('已同步');
   await layout.locator('summary').click();
@@ -476,7 +461,7 @@ test('workbench layout resets sizes, order and hidden widgets after a reload', a
   await layout.getByRole('button', { name: '上移' }).nth(1).click();
   await synced();
   await page.reload();
-  await open();
+  await expectStudio(page, '今日工作台');
   const widgets = studio.locator('.widget-title');
   await expect(widgets.first()).toHaveText('日程');
   await expect(widgets).toHaveCount(5);
@@ -485,7 +470,7 @@ test('workbench layout resets sizes, order and hidden widgets after a reload', a
   await layout.getByRole('button', { name: '恢复默认布局' }).click();
   await synced();
   await page.reload();
-  await open();
+  await expectStudio(page, '今日工作台');
   await expect(widgets).toHaveText(['今天', '日程', '习惯', '收集箱', '最近工作', '通知']);
   await expect(studio.locator('.tile.wide')).toHaveCount(0);
 });

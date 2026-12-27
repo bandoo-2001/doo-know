@@ -44,6 +44,7 @@ export function richExtensions(
   copyOpaque?: (id: string) => void,
   openLink?: (url: string) => void,
   shareToken?: string,
+  readFrontmatter?: (id:string) => string | undefined,
 ): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -68,7 +69,7 @@ export function richExtensions(
     ProjectColor,
     ProjectAlignment,
     origin,
-    opaqueSourceExtension(openSource, deleteOpaque, copyOpaque, resolveImage, openLink),
+    opaqueSourceExtension(openSource, deleteOpaque, copyOpaque, resolveImage, openLink, readFrontmatter),
   ];
 }
 const extensions = richExtensions();

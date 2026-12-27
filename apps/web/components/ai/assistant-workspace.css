@@ -1,0 +1,270 @@
+.assistant-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: clamp(198px, 19vw, 244px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--text);
+}
+.assistant-directory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-pad);
+  min-width: 0;
+  overflow: auto;
+  padding: var(--ui-pad);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  font-size: var(--ui-body);
+}
+.assistant-directory header,
+.assistant-directory button,
+.assistant-project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.assistant-directory h1 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--ui-section);
+  color: inherit;
+}
+.assistant-directory header {
+  gap: 2px;
+}
+.assistant-directory button,
+.assistant-project {
+  min-width: 0;
+  min-height: var(--ui-control);
+  color: var(--text);
+  background: none;
+  padding: 6px 10px;
+  font: inherit;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.assistant-directory header button {
+  padding-inline: 0;
+  width: var(--ui-control);
+  justify-content: center;
+  color: var(--muted);
+}
+.assistant-directory button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.assistant-directory button:hover:not(:disabled),
+.assistant-directory button[aria-current],
+.assistant-directory .assistant-review {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.assistant-directory button[aria-current] {
+  font-weight: 600;
+}
+.assistant-directory button:disabled {
+  cursor: default;
+  opacity: 0.56;
+}
+.assistant-tools,
+.assistant-directory nav {
+  display: grid;
+  gap: 6px;
+}
+.assistant-tools {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--ui-pad);
+}
+.assistant-tools button,
+.assistant-project {
+  border-color: var(--border);
+  background: var(--panel);
+  justify-content: center;
+}
+.assistant-project {
+  cursor: default;
+  color: var(--muted);
+  font-size: var(--ui-caption);
+}
+.assistant-directory .assistant-new,
+.assistant-directory .assistant-new:hover:not(:disabled) {
+  color: var(--on-accent);
+  background: var(--blue);
+  border-color: var(--blue);
+}
+.assistant-directory .assistant-new:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.assistant-short {
+  display: none;
+}
+.assistant-workspace > .knowledge-ai.ai-workspace-panel {
+  position: static;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  z-index: auto;
+  border: none;
+  box-shadow: none;
+  container: assistant-chat / inline-size;
+}
+.ai-workspace-panel .ai-scroll,
+.ai-workspace-panel .ai-alert,
+.ai-workspace-panel .ai-compose {
+  padding-inline: max(var(--ui-gutter), calc((100% - 55rem) / 2));
+}
+.ai-workspace-panel .ai-compose {
+  border: 0;
+  padding-top: 8px;
+  max-height: 58%;
+}
+.ai-workspace-panel .ai-scroll {
+  background: var(--panel);
+}
+.ai-workspace-panel .ai-thread,
+.ai-workspace-panel .ai-source,
+.ai-workspace-panel .ai-box {
+  border-radius: var(--ui-panel-radius);
+}
+.ai-workspace-panel .ai-thread {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px var(--ui-gap);
+}
+.ai-workspace-panel .ai-thread strong {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.ai-workspace-panel .ai-thread .ai-line {
+  flex: 1 0 auto;
+  max-width: 100%;
+  justify-content: flex-end;
+  gap: var(--ui-gap);
+}
+.ai-workspace-panel .ai-thread small {
+  margin-right: auto;
+}
+.ai-workspace-panel .ai-answer {
+  font-size: max(15px, var(--ui-body));
+}
+.ai-schedule {
+  border-top: 1px solid var(--border);
+  padding-top: var(--ui-gap);
+}
+.ai-workspace-panel .ai-schedule-hint {
+  margin-block: var(--ui-pad);
+}
+@container assistant-chat (min-width: 660px) {
+  .ai-workspace-panel .ai-welcome {
+    padding-top: clamp(22px, 9vh, 120px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ai-workspace-panel .ai-welcome > :not(.ai-preset) {
+    grid-column: 1 / -1;
+  }
+  .ai-workspace-panel .ai-welcome h3 {
+    font-size: var(--ui-title);
+  }
+  .ai-workspace-panel .ai-preset {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--ui-pad);
+  }
+  .ai-workspace-panel .ai-preset > svg {
+    display: none;
+  }
+  .ai-workspace-panel .ai-compose form {
+    padding: var(--ui-pad);
+  }
+  .ai-workspace-panel .ai-grid {
+    grid-template-columns: repeat(2, minmax(0, 14rem));
+  }
+}
+@container document-area (max-width: 840px) {
+  .assistant-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .assistant-directory {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    padding: 6px var(--ui-gutter);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    gap: 4px;
+  }
+  .assistant-directory header {
+    gap: 4px;
+  }
+  .assistant-directory nav {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .assistant-directory button,
+  .assistant-project {
+    padding-inline: 5px;
+    justify-content: center;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .assistant-tools {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    border: 0;
+    padding: 0;
+  }
+}
+@container document-area (max-width: 580px) {
+  .assistant-directory {
+    padding-inline: 8px;
+  }
+  .assistant-directory h1,
+  .assistant-directory nav button span:first-of-type,
+  .assistant-directory nav svg,
+  .assistant-tools button svg,
+  .assistant-project svg {
+    display: none;
+  }
+  .assistant-directory header,
+  .assistant-tools {
+    gap: 2px;
+  }
+  .assistant-directory header button {
+    width: 40px;
+  }
+  .assistant-directory button,
+  .assistant-project {
+    min-height: 40px;
+  }
+  .assistant-directory .assistant-short {
+    display: inline;
+  }
+  .ai-workspace-panel .ai-compose {
+    padding-inline: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .ai-workspace-panel .ai-compose form {
+    gap: 6px;
+    padding: 8px;
+  }
+  .ai-workspace-panel .ai-welcome {
+    padding: 4px 0 0;
+  }
+}
+@media (max-height: 520px) {
+  .assistant-workspace .ai-workspace-panel .ai-welcome {
+    padding-top: 0;
+  }
+  .assistant-workspace .ai-workspace-panel .ai-compose {
+    max-height: 64%;
+  }
+}

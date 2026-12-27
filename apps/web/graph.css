@@ -96,6 +96,7 @@
 .graph-canvas-card {
   overflow: hidden;
   border-color: var(--border);
+  border-radius: var(--ui-panel-radius);
 }
 .graph-canvas-wrap {
   position: relative;
@@ -103,34 +104,54 @@
   background-color: var(--panel, #fff);
 }
 .graph-canvas {
-  height: max(480px, calc(100dvh - 260px));
+  height: max(360px, calc(100dvh - 365px));
   width: 100%;
+  background-color: var(--panel);
   color: var(--text, inherit);
 }
 .graph-canvas-tools {
-  position: absolute;
-  bottom: 48px;
-  left: 16px;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 8px);
-  background: var(--panel, #fff);
-  box-shadow: none;
+  justify-content: space-between;
+  padding: 6px var(--ui-pad);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
 }
 .graph-canvas-tools .ant-divider {
   margin-inline: 2px;
 }
+.graph-canvas-tools .ant-btn {
+  min-height: 30px;
+  min-width: 30px;
+}
+.graph-focus-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap);
+  padding: 8px var(--ui-pad) 0;
+  color: var(--muted);
+  font-size: var(--ui-caption);
+  white-space: nowrap;
+}
+.graph-focus-label span:first-child {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.graph-explanation {
+  padding: 9px var(--ui-pad);
+  color: var(--muted);
+  font-size: var(--ui-caption);
+  border-top: 1px solid var(--border);
+}
+.graph-explanation summary {cursor:pointer; color:var(--blue)}
+.graph-explanation p {margin:6px 0}
 .graph-legend {
-  position: absolute;
-  bottom: 14px;
-  left: 18px;
-  right: 14px;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  margin-top: 8px;
   color: var(--muted);
-  font-size: 10px;
-  pointer-events: none;
+  font-size: var(--ui-caption);
 }
 .graph-legend > span {
   display: inline-flex;
@@ -146,10 +167,7 @@
   flex-shrink: 0;
 }
 .graph-canvas-error {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
+  margin: var(--ui-gap);
 }
 .graph-empty {
   position: absolute;
@@ -444,18 +462,14 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .graph-canvas {
-    height: max(430px, calc(100dvh - 250px));
+    height: clamp(286px, calc(100dvh - 416px), 520px);
   }
   .graph-canvas-tools {
-    left: 10px;
-    bottom: 58px;
+    padding: 4px 8px;
   }
-  .graph-legend {
-    left: 12px;
-    right: 10px;
-    bottom: 12px;
-    gap: 7px;
-    font-size: 9px;
+  .graph-canvas-tools .ant-btn {
+    min-height: 34px;
+    min-width: 34px;
   }
   .graph-form-columns {
     grid-template-columns: minmax(0, 1fr);

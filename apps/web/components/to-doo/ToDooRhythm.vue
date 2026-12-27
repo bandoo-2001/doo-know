@@ -10,6 +10,7 @@ import {
 } from 'ant-design-vue';
 import ToDooFocus from './ToDooFocus.vue';
 import ToDooHabitCard from './ToDooHabitCard.vue';
+import ToDooDateField from './ToDooDateField.vue';
 import ToDooHabitDetail from './ToDooHabitDetail.vue';
 import '../../to-doo-habit-workspace.css';
 import { habitPeriodPlan } from '../../to-doo-habit-insights';
@@ -131,11 +132,14 @@ function validHabitDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(instant) &&
     new Date(instant).toISOString().slice(0, 10) === date;
 }
-function selectHabitDate(date: string, habit?: ToDooEntityMap['habit']) {
-  if (!validHabitDate(date) || date > (habit ? habitToday(habit) : today.value)) return false;
+function offsetForHabitDate(date: string) {
   const weekday = new Date(today.value + 'T12:00:00Z').getUTCDay();
   const start = shiftToDooDate(today.value, -((weekday - (state.snapshot?.settings.weekStartsOn ?? 1) + 7) % 7));
-  weekOffset.value = Math.floor((Date.parse(date + 'T12:00:00Z') - Date.parse(start + 'T12:00:00Z')) / 604800000);
+  return Math.floor((Date.parse(date + 'T12:00:00Z') - Date.parse(start + 'T12:00:00Z')) / 604800000);
+}
+function selectHabitDate(date: string, habit?: ToDooEntityMap['habit']) {
+  if (!validHabitDate(date) || date > (habit ? habitToday(habit) : today.value)) return false;
+  weekOffset.value = offsetForHabitDate(date);
   // A detail calendar names an exact date. Only the workspace's Today shortcut
   // follows each habit's own local date when its timezone crosses midnight.
   selectedHabitDate.value = !habit && date === today.value ? null : date;
@@ -172,8 +176,11 @@ const quantity = (habit: ToDooEntityMap['habit']) =>
       ) || ''
     : 1);
 const weekStart = computed(() => {
-  const date = shiftToDooDate(today.value, weekOffset.value * 7),
-    weekday = new Date(date + 'T12:00:00Z').getUTCDay();
+  // Browsing history should not change the week surrounding the active record date.
+  const date = habitPane.value === 'history'
+    ? shiftToDooDate(today.value, weekOffset.value * 7)
+    : habitDateLabel.value;
+  const weekday = new Date(date + 'T12:00:00Z').getUTCDay();
   return shiftToDooDate(date, -((weekday - (state.snapshot?.settings.weekStartsOn ?? 1) + 7) % 7));
 });
 const days = computed(() =>
@@ -185,12 +192,8 @@ watch(
     const request = props.historyRequest || 0;
     if (props.section !== 'habits' || !request || request === appliedHistoryRequest) return;
     appliedHistoryRequest = request;
-    weekOffset.value = 0;
     const date = props.historyDate;
-    if (date && validHabitDate(date))
-      weekOffset.value = Math.floor(
-        (Date.parse(date + 'T12:00:00Z') - Date.parse(weekStart.value + 'T12:00:00Z')) / 604800000,
-      );
+    weekOffset.value = date && validHabitDate(date) ? offsetForHabitDate(date) : 0;
     habitPane.value = 'history';
     await nextTick();
     habitHistory.value?.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -383,6 +386,18 @@ const todayHabitGroups = computed(() => {
   }
   return groups.filter(group => group.items.length);
 });
+// One marker per local day, even when several habits or several entries were recorded.
+const recordedDays = computed(() => {
+  const inScope = new Map(habits.value.map(h => [h.id, habitToday(h)]));
+  const marked = new Set<string>();
+  for (const entry of habitEntries.value) {
+    const date = entry.localDate;
+    if (!entry.deletedAt && !entry.skipped && entry.amount > 0 && date <= (inScope.get(entry.habitId) ?? '') &&
+        date <= today.value && days.value.includes(date)) marked.add(date);
+  }
+  return marked;
+});
+const dailyDoneCount = computed(() => todayHabitGroups.value.find(group => group.id === 'done')?.items.length || 0);
 const dailyPendingCount = computed(() => todayHabitGroups.value.find(group => group.id === 'pending')?.items.length || 0);
 const periodPendingCount = computed(() => todayHabitGroups.value.find(group => group.id === 'period')?.items.length || 0);
 function revealHabitGroup(habit: ToDooEntityMap['habit'], date: string) {
@@ -791,23 +806,61 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
     <div class="todo-habit-workspace-main">
       <section v-if="habitPane === 'today'" class="todo-habit-intention" aria-label="习惯行动概览">
         <div class="todo-habit-intention-copy">
-          <div class="todo-habit-intention-heading"><h2><ToDooIcon name="calendar" :size="18" />{{ new Date(habitDateLabel + 'T12:00:00Z').toLocaleDateString('zh-CN', { month:'long', day:'numeric', weekday:'short', timeZone:'UTC' }) }}</h2></div>
-          <div v-if="habitReady" class="todo-habit-intention-counts"><span :title="dailyPendingCount + ' 项日常行动待完成'"><ToDooIcon name="tasks" :size="18" /><strong>{{ dailyPendingCount }}</strong><small>待办</small></span><span :title="periodPendingCount + ' 个周期目标进行中'"><ToDooIcon name="repeat" :size="18" /><strong>{{ periodPendingCount }}</strong><small>周期</small></span></div>
+          <div class="todo-habit-intention-heading">
+            <h2>{{ new Date(habitDateLabel + 'T12:00:00Z').toLocaleDateString('zh-CN', {
+              month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC',
+            }) }}</h2>
+            <details class="todo-habit-date-browser">
+              <summary aria-label="查看其他日期" title="查看其他日期">
+                <ToDooIcon name="calendar" :size="16" /><ToDooIcon name="chevron" :size="12" />
+              </summary>
+              <ToDooDateField
+                :key="habitDateLabel"
+                aria-label="选择习惯日期"
+                :allow-clear="false"
+                :value="habitDateLabel"
+                :max="today"
+                @change="selectHabitDate($event)"
+              />
+            </details>
+            <AButton v-if="selectedHabitDate" type="link" size="small" @click="returnToHabitToday">回到今天</AButton>
+          </div>
+          <div v-if="habitReady" class="todo-habit-intention-counts">
+            <span><ToDooIcon name="tasks" :size="16" />日常待办 <strong>{{ dailyPendingCount }}</strong></span>
+            <span><ToDooIcon name="completed" :size="16" />日常完成 <strong>{{ dailyDoneCount }}</strong></span>
+            <span><ToDooIcon name="repeat" :size="16" />周期进行中 <strong>{{ periodPendingCount }}</strong></span>
+          </div>
           <p v-else role="status">{{ habitError ? '记录暂不可用，请重试' : '正在读取习惯记录…' }}</p>
         </div>
-        <div class="todo-habit-date-tools">
-          <AButton v-if="selectedHabitDate || weekOffset" type="text" @click="returnToHabitToday">回到今天</AButton>
-          <details class="todo-habit-date-browser">
-            <summary aria-label="查看其他日期" title="查看其他日期"><ToDooIcon name="calendar" :size="16" /><ToDooIcon name="chevron" :size="12" /></summary>
-            <section class="todo-habit-week" aria-label="按日期查看习惯">
-              <div class="todo-habit-week-heading"><span>{{ weekStart }} — {{ days[6] }}</span><div class="todo-actions">
-                <AButton type="text" class="todo-icon-button" aria-label="查看上一周习惯" @click="shiftHabitWeek(-1)"><ToDooIcon name="back" :size="16" /></AButton>
-                <AButton type="text" class="todo-icon-button" aria-label="查看下一周习惯" :disabled="days[6]! >= today" @click="shiftHabitWeek(1)"><ToDooIcon name="chevron" :size="16" /></AButton>
-              </div></div>
-              <div class="todo-habit-week-days"><button v-for="day in days" :key="day" type="button" :disabled="day > today" :aria-label="'查看 ' + day + ' 的习惯'" :aria-pressed="day === habitDateLabel" :aria-current="day === today ? 'date' : undefined" @click="selectHabitDate(day)"><span>{{ new Date(day + 'T12:00:00Z').toLocaleDateString('zh-CN', { weekday:'short', timeZone:'UTC' }) }}</span><strong>{{ day === today ? '今天' : Number(day.slice(-2)) }}</strong></button></div>
-            </section>
-          </details>
-        </div>
+        <section class="todo-habit-week" aria-label="按日期查看习惯">
+          <div class="todo-habit-week-heading">
+            <span>{{ weekStart.slice(5).replace('-', '/') }} – {{ days[6]!.slice(5).replace('-', '/') }}</span>
+            <span v-if="habitReady" class="todo-week-total">有记录 {{ recordedDays.size }} 天</span>
+          </div>
+          <div class="todo-habit-week-strip">
+            <AButton type="text" class="todo-icon-button" aria-label="查看上一周习惯" @click="shiftHabitWeek(-1)">
+              <ToDooIcon name="back" :size="16" />
+            </AButton>
+            <div class="todo-habit-week-days">
+              <button
+                v-for="day in days" :key="day" type="button"
+                :disabled="day > today"
+                :aria-label="'查看 ' + day + ' 的习惯'"
+                :aria-pressed="day === habitDateLabel"
+                :aria-current="day === today ? 'date' : undefined"
+                :title="day + (habitReady && recordedDays.has(day) ? ' · 有记录' : '')"
+                :class="{ recorded: habitReady && recordedDays.has(day) }"
+                @click="selectHabitDate(day)"
+              >
+                <span>{{ new Date(day + 'T12:00:00Z').toLocaleDateString('zh-CN', { weekday: 'short', timeZone: 'UTC' }) }}</span>
+                <strong>{{ day === today ? '今天' : Number(day.slice(-2)) }}</strong>
+              </button>
+            </div>
+            <AButton type="text" class="todo-icon-button" aria-label="查看下一周习惯" :disabled="days[6]! >= today" @click="shiftHabitWeek(1)">
+              <ToDooIcon name="chevron" :size="16" />
+            </AButton>
+          </div>
+        </section>
       </section>
     <div v-if="habitPane === 'today'" id="to-doo-habit-results" class="todo-habit-cards" :aria-busy="habitLoading || (!habitReady && !habitError)">
       <component :is="group.folded ? 'details' : 'section'"
@@ -861,7 +914,7 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       <section ref="habitHistory" id="to-doo-habit-results" class="todo-panel todo-habit-table">
         <div v-if="habits.length" class="todo-habit-row head">
           <span>习惯</span
-          ><span v-for="d in days" :key="d"
+          ><span v-for="d in days" :key="d" :aria-current="d === today ? 'date' : undefined"
             >{{
               new Date(d + 'T12:00:00Z').toLocaleDateString('zh-CN', {
                 weekday: 'short',
@@ -871,16 +924,21 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
           >
         </div>
         <div v-for="h in habits" :key="h.id" class="todo-habit-row">
-          <div>
-            <AButton type="text" class="todo-task-title" @click="emit('edit', 'habit', h)">
-              {{ h.name }}</AButton
-            ><small>{{ formatHabitSchedule(getHabitRule(h, habitToday(h))) }}</small>
+          <div class="todo-history-name">
+            <span class="todo-habit-card-icon" aria-hidden="true" :style="{ '--habit-color': h.color || 'var(--todo-accent)' }">
+              <span v-if="h.icon">{{ h.icon }}</span><ToDooIcon v-else name="habits" :size="19" />
+            </span>
+            <div>
+              <AButton type="text" class="todo-task-title" :title="h.name" @click="emit('edit', 'habit', h)">{{ h.name }}</AButton>
+              <small>{{ formatHabitSchedule(getHabitRule(h, habitToday(h))) }}</small>
+            </div>
           </div>
-          <div v-for="d in days" :key="d" class="todo-habit-cell">
+          <div v-for="d in days" :key="d" class="todo-habit-cell" :class="{ 'is-today': d === today }">
             <button
               type="button"
               class="todo-habit-check"
               :class="{
+                recorded: amount(h.id, d) > 0,
                 checked:
                   getHabitRule(h, d).frequency === 'daily' &&
                   habitSummary(h, d).status === 'achieved',
@@ -962,7 +1020,12 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       />
       <AButton v-if="anniversaries.some(a => !a.next) && anniversaryFilter !== 'all'" type="text" @click="anniversaryFilter = 'all'">{{ anniversaries.filter(a => !a.next).length }} 项日期待核对</AButton>
     </ToDooPageToolbar>
-    <div ref="rhythmRoot">
+    <div
+      ref="rhythmRoot"
+      class="todo-anniversary-collection"
+      :class="{ 'has-single-date': filteredAnniversaries.length === 1 }"
+      :style="{ '--todo-date-columns': Math.min(5, filteredAnniversaries.length) }"
+    >
     <section v-for="group in anniversaryGroups" :key="group.id" class="todo-anniversary-group">
       <ToDooSectionHeader v-if="group.label" :title="group.label" />
       <div class="todo-anniversaries">
@@ -1246,34 +1309,6 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
   padding: var(--todo-space-4) 0;
   font-size: var(--todo-font-size);
 }
-.todo-habit-today-group {
-  display: grid;
-  gap: var(--todo-space-12);
-  min-width: 0;
-}
-@container (min-width: 1440px) {
-  .todo-habit-today-group {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .todo-habit-today-heading {
-    grid-column: 1 / -1;
-  }
-}
-.todo-habit-today-heading {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 4px 0;
-}
-.todo-habit-today-heading small {
-  color: var(--todo-muted);
-  font-size: var(--todo-caption-size);
-  font-weight: 400;
-}
-.todo-habit-date {
-  margin-inline-start: auto;
-  font-size: var(--todo-caption-size);
-}
 .todo-anniversary-title.ant-btn {
   display: block;
   max-width: 100%;
@@ -1321,9 +1356,6 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
   padding-block: var(--todo-space-12);
 }
 .todo-habit-check {
-  width: auto;
-  min-width: 32px;
-  padding-inline: 5px;
   display: inline-flex;
   gap: 3px;
   align-items: center;
@@ -1364,10 +1396,5 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
   margin: 4px 0 0;
   color: var(--todo-muted);
   font-size: 12px;
-}
-@media (max-width: 600px) {
-  .todo-habit-cards {
-    gap: 10px;
-  }
 }
 </style>

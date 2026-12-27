@@ -11,6 +11,7 @@ import {
 import { configuredMail, registerSiteMail, type Mail, type ActiveSite } from './site-mail.js';
 import type { AppDatabase } from '../../../packages/core/db.js';
 import { HttpError } from '../../../packages/core/errors.js';
+import type { SiteOverview } from '../../../shared/publication-overview.js';
 import {
   siteSchema,
   maxSiteBytes,
@@ -135,7 +136,10 @@ type Row = {
   audience: string | null;
 };
 type MessageRow = Omit<SiteComment, 'revision'> & { cursor: number };
-const selectors = z.strictObject({ selected: z.union([z.uuid(), z.literal('first')]).optional() });
+const selectors = z.union([
+  z.strictObject({ selected: z.union([z.uuid(), z.literal('first')]).optional() }),
+  z.strictObject({ overview: z.literal('1') }),
+]);
 const stale = () => new HttpError(409, '站点、绑定或授权已变更，请重新载入并核对');
 const baseSelect = `SELECT s.id,s.data,s.version,g.stamp,g.audience FROM personal_sites s LEFT JOIN site_grants g
  ON g.binding=s.binding AND g.id=s.id AND g.version=s.version WHERE s.binding=?`;
@@ -218,7 +222,38 @@ export function registerPersonalSites(
   }
   app.get('/api/studio/sites', async (req) => {
     const ctx = authority();
-    const { selected } = selectors.parse(req.query);
+    const query = selectors.parse(req.query);
+    function describeSite(row: Row) {
+      const site = siteSchema.parse(JSON.parse(row.data));
+      const needsApproval =
+        row.stamp !== ctx.stamp ||
+        !row.audience ||
+        (!!site.domain && !domains.includes(site.domain));
+      if (needsApproval) {
+        site.enabled = false;
+        site.subscription = false;
+      }
+      return { site, needsApproval };
+    }
+    if ('overview' in query) {
+      const now = Date.now();
+      const rows = db.prepare(baseSelect).all(ctx.binding) as Row[];
+      const items = rows.map((row): SiteOverview => {
+        const { site, needsApproval } = describeSite(row);
+        const pages = published(site, now);
+        const ends = pages.flatMap((p) => (p.end === null ? [] : [p.end]));
+        return {
+          id: site.id,
+          title: site.title,
+          enabled: site.enabled,
+          needsApproval,
+          articles: pages.length,
+          nextExpiry: ends.length ? Math.min(...ends) : null,
+        };
+      });
+      return { items };
+    }
+    const { selected } = query;
     const directory = db
       .prepare(
         "SELECT id,json_extract(data,'$.title') AS title FROM personal_sites WHERE binding=? ORDER BY rowid DESC",
@@ -234,15 +269,7 @@ export function registerPersonalSites(
       mail: !!mail,
       directory,
       items: rows.map((row) => {
-        const site = siteSchema.parse(JSON.parse(row.data));
-        const needsApproval =
-          row.stamp !== ctx.stamp ||
-          !row.audience ||
-          (!!site.domain && !domains.includes(site.domain));
-        if (needsApproval) {
-          site.enabled = false;
-          site.subscription = false;
-        }
+        const { site, needsApproval } = describeSite(row);
         const key = digestScope(ctx.binding, row.id);
         const audience = needsApproval ? '' : row.audience!;
         return {

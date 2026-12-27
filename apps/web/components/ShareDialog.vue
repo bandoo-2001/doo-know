@@ -10,6 +10,7 @@ const props = defineProps<{
   title: string;
   status: ShareStatus;
   diagramDocument?: boolean;
+  hasDiagram?: boolean;
   busy: boolean;
   error?: string;
 }>();
@@ -173,7 +174,7 @@ async function copy() {
     <p v-if="permission === 'edit'" class="share-limitation">
       访客可修改并手动保存这篇笔记；不支持上传附件，也不能通过此链接编辑引用的白板。
     </p>
-    <div class="share-advanced">
+    <div v-if="diagramDocument || hasDiagram || status.allowDiagramSource" class="share-advanced">
       <button type="button" class="share-advanced-toggle" :aria-expanded="advanced" aria-controls="share-original-options" @click="advanced = !advanced">
         <Icon name="chevron" :size="13" />图形原件选项
       </button>

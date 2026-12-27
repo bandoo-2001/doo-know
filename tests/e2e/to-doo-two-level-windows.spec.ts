@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import type { ToDooSnapshot } from '../../shared/to-doo-contracts';
 import { test, expect } from '../support/browser-test';
 import { expandToDooGroup, selectToDooOption } from '../support/to-doo-ant-controls';
-import { selectToDooContext } from '../support/to-doo-navigation';
+import { activeSettingsCategory, selectToDooContext } from '../support/to-doo-navigation';
 
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
@@ -191,9 +191,6 @@ for (const width of [1440, 320])
     await expect(preview.getByText(/第 2 \//)).toBeVisible();
     if (width === 320) {
       await selectToDooContext(page, '清单管理');
-      await expect(app.getByRole('tab', { name: '清单管理', exact: true })).toHaveAttribute(
-        'aria-selected',
-        'true',
-      );
+      await expect(activeSettingsCategory(page, '清单管理')).toBeVisible();
     }
   });

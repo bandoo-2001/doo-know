@@ -279,127 +279,286 @@ function remove(id: string) {
 }
 </script>
 <template>
-  <form class="line" @submit.prevent="add">
-    <select
-      :value="catalogue.has(source) ? source : ''"
-      @change="source = ($event.target as HTMLSelectElement).value"
-      aria-label="选择笔记或办公文档"
-    >
-      <option value="">选择笔记或办公文档</option>
-      <option v-for="e in documents" :key="e.id" :value="e.id">
-        {{ e.type === 'office' ? e.fileType.toUpperCase() : '笔记' }} · {{ e.path }}
-      </option>
-    </select>
-    <input
-      :value="catalogue.has(source) ? '' : source"
-      @input="source = ($event.target as HTMLInputElement).value"
-      placeholder="https://"
-      aria-label="网页地址"
-      maxlength="2048"
-    />
-    <input v-model="name" placeholder="显示名称" maxlength="120" />
-    <button class="accent" :disabled="saving">稍后阅读</button>
-  </form>
-  <p>
-    网页摘录使用浏览器的文字定位，原文变化或浏览器不支持时可在页面内搜索。需持久高亮时，先将摘录剪藏为笔记，或用“保存网页”提取正文，再在阅读模式中选中文字。
-  </p>
-  <p v-if="error" role="alert">{{ error }}</p>
-  <div class="line">
-    <input v-model="query" placeholder="搜索摘录、批注和标题" />
-    <label><input type="checkbox" v-model="unread" />仅未读完</label>
-    <button @click="exportQuotes">导出摘录</button>
-  </div>
-  <p v-if="visible.length !== filtered.length">正在编辑的资料已保留在首位，不计入筛选导出。</p>
-  <section class="tile" v-for="item in visible" :key="item.id">
-    <div class="line">
-      <template v-if="webLink(item.source)">
-        <a :href="webLink(item.source)" target="_blank" rel="noopener noreferrer">{{
-          item.name
-        }}</a>
-        <button @click="clip(item)">剪藏网址</button>
-      </template>
-      <button v-else-if="catalogue.has(item.source)" @click="visit(item)">{{ item.name }}</button>
-      <strong v-else>{{ item.name }}</strong>
-      <label
-        >进度
-        <input
-          type="range"
-          min="0"
-          max="100"
-          :value="item.progress"
-          @change="setProgress(item, Number(($event.target as HTMLInputElement).value))"
-        />
-        {{ item.progress }}%
-      </label>
-      <span v-if="pdf(item) && item.page"
-        >第 {{ item.page }} 页{{ item.pages ? ' / 共 ' + item.pages + ' 页' : '' }}</span
+  <div class="reading-view">
+    <div class="ui-section-heading">
+      <h3 class="section-title">阅读与摘录</h3>
+      <span class="hint"
+        >共 {{ data.reading.length }} 项 ·
+        {{ data.reading.filter((entry) => entry.progress < 100).length }} 项未读完</span
       >
-      <button @click="setProgress(item, item.progress === 100 ? 0 : 100)">
-        {{ item.progress === 100 ? '标为未读' : '标为已读' }}
-      </button>
-      <button @click="editQuote(item)">添加摘录</button>
-      <button @click="remove(item.id)">移除</button>
     </div>
-    <p v-if="!webLink(item.source) && !catalogue.has(item.source)" role="alert">
-      原文已移除或当前目录未载入，摘录仍保留。
-    </p>
-    <p v-else-if="changed(item, item.sourceVersion)" role="alert">
-      原文已有变化，继续阅读前请核对位置。
-    </p>
-    <form v-if="active === item.id" class="line" @submit.prevent="excerpt(item)">
-      <textarea v-model="text" required placeholder="摘录原文" maxlength="16384" />
-      <textarea v-model="comment" placeholder="批注" maxlength="16384" />
-      <label v-if="hasLocation(item)"
-        >{{ pdf(item) ? '来源页码' : '来源行号' }}
-        <input
-          type="number"
-          min="0"
-          :max="pdf(item) ? item.pages : undefined"
-          step="1"
-          v-model.number="line"
-          :aria-label="pdf(item) ? '来源页码' : '来源行号'"
-        />
-      </label>
-      <button :disabled="saving">{{ editing < 0 ? '保存摘录' : '更新摘录' }}</button>
-      <button type="button" @click="cancelQuote">取消编辑</button>
+    <form class="reading-input ui-panel" @submit.prevent="add">
+      <select
+        :value="catalogue.has(source) ? source : ''"
+        @change="source = ($event.target as HTMLSelectElement).value"
+        aria-label="选择笔记或办公文档"
+      >
+        <option value="">选择笔记或办公文档</option>
+        <option v-for="e in documents" :key="e.id" :value="e.id">
+          {{ e.type === 'office' ? e.fileType.toUpperCase() : '笔记' }} · {{ e.path }}
+        </option>
+      </select>
+      <input
+        :value="catalogue.has(source) ? '' : source"
+        @input="source = ($event.target as HTMLInputElement).value"
+        placeholder="https://"
+        aria-label="网页地址"
+        maxlength="2048"
+      />
+      <input v-model="name" placeholder="显示名称" maxlength="120" />
+      <button class="accent" :disabled="saving">稍后阅读</button>
     </form>
-    <article v-for="(q, i) in item.quotes" :key="i">
-      <mark>{{ q.text }}</mark>
-      <p>{{ q.comment }}</p>
-      <p v-if="changed(item, q.sourceVersion)" role="alert">
-        摘录后原文有变动，原位置或高亮可能失效。
-      </p>
-      <div class="line">
-        <template v-if="webLink(item.source)">
-          <a
-            v-if="fragment(item.source, q.text)"
-            :href="fragment(item.source, q.text)"
-            target="_blank"
-            rel="noopener noreferrer"
-            >定位网页原文</a
+    <p v-if="webLink(source)" class="hint">
+      网页使用浏览器文字定位。需要持久高亮时，请先剪藏为笔记。
+    </p>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <div class="line reading-filters">
+      <input
+        type="search"
+        aria-label="检索阅读列表"
+        v-model="query"
+        placeholder="搜索摘录、批注和标题"
+      />
+      <label><input type="checkbox" v-model="unread" />仅未读完</label>
+      <button @click="exportQuotes">导出摘录</button>
+    </div>
+    <p v-if="visible.length !== filtered.length">正在编辑的资料已保留在首位，不计入筛选导出。</p>
+    <p v-if="!visible.length && !data.reading.length" class="ui-panel">
+      选择库内资料或粘贴网页地址，加入稍后阅读。
+    </p>
+    <p v-else-if="!visible.length">没有符合筛选条件的阅读资料。</p>
+    <section class="tile reading-entry" v-for="item in visible" :key="item.id">
+      <div class="reading-head">
+        <div class="reading-title">
+          <template v-if="webLink(item.source)">
+            <a :href="webLink(item.source)" target="_blank" rel="noopener noreferrer">{{
+              item.name
+            }}</a>
+          </template>
+          <button
+            v-else-if="catalogue.has(item.source)"
+            class="reading-open"
+            @click="visit(item)"
+            :title="'继续阅读 · ' + item.name"
           >
-          <button @click="clip(item, q)">剪藏此摘录</button>
-        </template>
-        <button v-else-if="catalogue.has(item.source)" @click="visit(item, q.line)">
-          {{
-            q.line && hasLocation(item)
-              ? '回到原文第 ' + q.line + (pdf(item) ? ' 页' : ' 行')
-              : '打开原文'
-          }}
-        </button>
-        <button @click="editQuote(item, i)">编辑摘录</button>
-        <button @click="removeQuote(item, i)">删除摘录</button>
+            {{ item.name }}
+          </button>
+          <strong v-else>{{ item.name }}</strong>
+          <div class="reading-meter">
+            <progress
+              :value="item.progress"
+              max="100"
+              :aria-label="item.name + ' 阅读进度'"
+            ></progress>
+            <span>{{ item.progress }}%</span>
+            <span v-if="pdf(item) && item.page"
+              >第 {{ item.page }} 页{{ item.pages ? ' / 共 ' + item.pages + ' 页' : '' }}</span
+            >
+            <span>{{ item.quotes.length }} 条摘录</span>
+          </div>
+        </div>
+        <div class="ui-toolbar">
+          <button class="quiet" @click="editQuote(item)">添加摘录</button>
+          <button @click="setProgress(item, item.progress === 100 ? 0 : 100)">
+            {{ item.progress === 100 ? '标为未读' : '标为已读' }}
+          </button>
+          <button v-if="webLink(item.source)" @click="clip(item)">剪藏网址</button>
+        </div>
       </div>
-    </article>
-  </section>
+      <details class="reading-options">
+        <summary>调整进度与管理</summary>
+        <div class="ui-toolbar">
+          <label
+            >进度
+            <input
+              type="range"
+              min="0"
+              max="100"
+              :value="item.progress"
+              @change="setProgress(item, Number(($event.target as HTMLInputElement).value))"
+            />
+            {{ item.progress }}%
+          </label>
+          <button class="danger" @click="remove(item.id)">移除</button>
+        </div>
+      </details>
+      <p v-if="!webLink(item.source) && !catalogue.has(item.source)" role="alert">
+        原文已移除或当前目录未载入，摘录仍保留。
+      </p>
+      <p v-else-if="changed(item, item.sourceVersion)" role="alert">
+        原文已有变化，继续阅读前请核对位置。
+      </p>
+      <form v-if="active === item.id" class="line quote-form" @submit.prevent="excerpt(item)">
+        <textarea v-model="text" required placeholder="摘录原文" maxlength="16384" />
+        <textarea v-model="comment" placeholder="批注" maxlength="16384" />
+        <label v-if="hasLocation(item)"
+          >{{ pdf(item) ? '来源页码' : '来源行号' }}
+          <input
+            type="number"
+            min="0"
+            :max="pdf(item) ? item.pages : undefined"
+            step="1"
+            v-model.number="line"
+            :aria-label="pdf(item) ? '来源页码' : '来源行号'"
+          />
+        </label>
+        <button :disabled="saving">{{ editing < 0 ? '保存摘录' : '更新摘录' }}</button>
+        <button type="button" @click="cancelQuote">取消编辑</button>
+      </form>
+      <article v-for="(q, i) in item.quotes" :key="i">
+        <mark>{{ q.text }}</mark>
+        <p>{{ q.comment }}</p>
+        <p v-if="changed(item, q.sourceVersion)" role="alert">
+          摘录后原文有变动，原位置或高亮可能失效。
+        </p>
+        <div class="line">
+          <template v-if="webLink(item.source)">
+            <a
+              v-if="fragment(item.source, q.text)"
+              :href="fragment(item.source, q.text)"
+              target="_blank"
+              rel="noopener noreferrer"
+              >定位网页原文</a
+            >
+            <button @click="clip(item, q)">剪藏此摘录</button>
+          </template>
+          <button v-else-if="catalogue.has(item.source)" @click="visit(item, q.line)">
+            {{
+              q.line && hasLocation(item)
+                ? '回到原文第 ' + q.line + (pdf(item) ? ' 页' : ' 行')
+                : '打开原文'
+            }}
+          </button>
+          <button class="quiet" @click="editQuote(item, i)">编辑摘录</button>
+          <details class="reading-options">
+            <summary :aria-label="'摘录操作 ' + (i + 1)">更多</summary>
+            <button class="danger" @click="removeQuote(item, i)">删除摘录</button>
+          </details>
+        </div>
+      </article>
+    </section>
+  </div>
 </template>
 <style scoped>
-article {
-  border-top: 1px solid #8799aa44;
-  padding-top: 10px;
+.reading-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  background: var(--surface);
+  margin: var(--ui-gap) 0;
 }
-article :is(mark, p) {
+.reading-input :is(input, select) {
+  background: var(--panel);
+}
+.reading-filters input[type='search'] {
+  flex: 1;
+  max-width: 430px;
+}
+.reading-filters button {
+  margin-left: auto;
+}
+.reading-view .reading-entry {
+  padding: var(--ui-pad) clamp(12px, 2vw, 22px);
+}
+.reading-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+}
+.reading-title {
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.reading-title > :is(.reading-open, a, strong) {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: var(--ui-section);
+  font-weight: 630;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-height: 0;
+}
+.reading-title > :is(.reading-open, a):hover {
+  text-decoration: underline;
+  color: var(--blue);
+}
+.reading-meter,
+.reading-options label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 5px;
+}
+.reading-meter progress {
+  height: 10px;
+  accent-color: var(--blue);
+  width: min(145px, 40%);
+}
+.reading-view details.reading-options {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  margin: 6px 0;
+}
+.reading-entry details.reading-options summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 0;
+}
+.reading-options .ui-toolbar {
+  gap: 24px;
+}
+.reading-entry article {
+  border-top: 1px solid var(--border);
+  padding-top: var(--ui-gap);
+}
+.reading-entry article .line {
+  margin: 4px 0 0;
+}
+.reading-entry article :is(mark, p) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.reading-entry mark {
+  display: block;
+  background: var(--blue-soft);
+  color: var(--text);
+  border-inline-start: 3px solid var(--blue);
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+}
+.quote-form textarea {
+  flex: 1 1 40%;
+  min-height: 80px;
+}
+@media (max-width: 850px) {
+  .reading-input {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 540px) {
+  .reading-input {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .reading-input :is(select, input[type='url'], input[aria-label]) {
+    grid-column: 1/-1;
+  }
+  .reading-filters input[type='search'] {
+    flex-basis: 100%;
+  }
+  .quote-form textarea {
+    flex-basis: 100%;
+  }
+  .reading-options .ui-toolbar {
+    gap: 8px;
+  }
 }
 </style>

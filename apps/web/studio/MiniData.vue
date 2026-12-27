@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import Icon from '../components/Icon.vue';
+import RecordActions from './RecordActions.vue';
 import {
   fieldKinds,
+  studioSchema,
   type Studio,
   type MiniField,
   type MiniRow,
@@ -20,6 +23,7 @@ import {
   jsonMatrix,
   miniLinks,
   miniMarker,
+  viewKey,
   miniReferences,
   miniTransferJson,
   prepareMiniTransfer,
@@ -37,18 +41,24 @@ import {
   validDate,
 } from './mini';
 
+type MiniLocation = { database?: string; table?: string; savedView?: string };
 const props = defineProps<{
   data: Studio;
   scope: string;
   links: { id: string; title: string }[];
   files: string[];
   saving?: boolean;
+  location?: MiniLocation;
 }>();
-const emit = defineEmits<{ save: []; link: [id: string] }>();
-const lastTableKey = 'dooknow.mini.selection:' + props.scope;
+const emit = defineEmits<{
+  save: [];
+  link: [id: string];
+  locate: [next: MiniLocation & { database: string }, replace?: boolean];
+}>();
+const lastTableKey = () => 'dooknow.mini.selection:' + props.scope;
 function selection() {
   try {
-    const saved = JSON.parse(localStorage.getItem(lastTableKey) || 'null');
+    const saved = JSON.parse(localStorage.getItem(lastTableKey()) || 'null');
     const database = props.data.databases.find((d) => d.id === saved?.database);
     const selected = database?.tables.find((t) => t.id === saved?.table);
     if (database && selected) return { database: database.id, table: selected.id };
@@ -57,9 +67,10 @@ function selection() {
   }
   return { database: '', table: '' };
 }
-const initial = selection();
-const dbId = ref(initial.database),
-  tableId = ref(initial.table),
+const dbId = ref(''),
+  tableId = ref(''),
+  savedViewId = ref(''),
+  unavailable = ref(''),
   message = ref(''),
   field = ref(newField('')),
   edit = ref<MiniRow>(),
@@ -83,6 +94,30 @@ const db = computed(
 const table = computed(
   () => db.value?.tables.find((t) => t.id === tableId.value) || db.value?.tables[0],
 );
+const panel = ref<HTMLElement>();
+const tools = ref<HTMLDetailsElement>();
+const compact = ref(false);
+const filtersOpen = ref(false);
+const hasFilters = computed(
+  () => !!(view.value.filter || view.value.sort || view.value.group || view.value.desc),
+);
+let automaticView = true;
+let observer: ResizeObserver | undefined;
+function keepView() {
+  automaticView = false;
+}
+function measure() {
+  if (!panel.value?.clientWidth) return;
+  compact.value = panel.value.clientWidth < 620;
+  if (automaticView) view.value.mode = compact.value ? '卡片' : '表格';
+}
+onMounted(() => {
+  measure();
+  if (panel.value && typeof ResizeObserver === 'function') {
+    observer = new ResizeObserver(measure);
+    observer.observe(panel.value);
+  }
+});
 const summaryFields = computed(
   () => table.value?.fields.filter((f) => numericKinds.has(f.kind) || f.kind === '公式') || [],
 );
@@ -91,6 +126,7 @@ const selectedDate = computed(
   () => dateFields.value.find((f) => f.id === view.value.group) || dateFields.value[0],
 );
 const dateFields = computed(() => table.value?.fields.filter((f) => f.kind === '日期') || []);
+const rows = computed(() => (table.value ? orderedRows(table.value, view.value, show) : []));
 const usedDates = computed(() => {
   const f = selectedDate.value;
   if (!f) return [];
@@ -155,7 +191,9 @@ function resetTable() {
   pending.value = [];
   transfer.value = undefined;
   resetForm();
-  view.value = defaultView();
+  relationFilter.value = {};
+  filtersOpen.value = false;
+  if (tools.value) tools.value.open = false;
   message.value = '';
   badField.value = '';
   limit.value = 50;
@@ -164,21 +202,144 @@ function resetTable() {
   month.value = currentMonth();
 }
 onBeforeUnmount(() => {
+  observer?.disconnect();
   ++readGeneration;
 });
-watch(
-  [() => db.value?.id, () => table.value?.id, () => props.saving],
-  ([database, table, saving]) => {
-    if (!database || !table || saving) return;
+// Only opaque identifiers go in the URL. Temporary filters belong to this tab, library and view.
+const viewSchema = studioSchema.shape.databases.element.shape.tables.element.shape.views.element;
+const viewStorageKey = () =>
+  'dooknow.mini.view:' +
+  JSON.stringify([props.scope, db.value.id, table.value.id, savedViewId.value]);
+const savedView = computed(() =>
+  savedViewId.value
+    ? table.value?.views.find((v) => viewKey(table.value, v) === savedViewId.value)
+    : undefined,
+);
+function restoreView() {
+  const saved = savedView.value;
+  automaticView = !saved;
+  const initial: MiniView = saved || {
+    ...defaultView(),
+    mode: compact.value ? '卡片' : '表格',
+  };
+  if (table.value && !unavailable.value) {
     try {
-      localStorage.setItem(lastTableKey, JSON.stringify({ database, table }));
+      const local = JSON.parse(sessionStorage.getItem(viewStorageKey()) || 'null');
+      const parsed = viewSchema.safeParse(local?.view);
+      if (
+        parsed.success &&
+        local.base === JSON.stringify(saved || null) &&
+        [parsed.data.group, parsed.data.sort].every(
+          (id) => !id || table.value.fields.some((f) => f.id === id),
+        )
+      ) {
+        automaticView = !saved && local.automatic === true;
+        view.value = {
+          ...parsed.data,
+          name: initial.name,
+          mode: automaticView ? initial.mode : parsed.data.mode,
+        };
+        return;
+      }
+    } catch {
+      // Private browsing can disable session storage.
+    }
+  }
+  view.value = { ...initial };
+}
+watch(
+  view,
+  () => {
+    if (!table.value || unavailable.value) return;
+    try {
+      sessionStorage.setItem(
+        viewStorageKey(),
+        JSON.stringify({
+          base: JSON.stringify(savedView.value || null),
+          automatic: automaticView,
+          view: view.value,
+        }),
+      );
+    } catch {
+      // Selection and filtering still work without persistence.
+    }
+  },
+  { deep: true },
+);
+function publishLocation(replace = false) {
+  if (unavailable.value) return;
+  const database = db.value?.id || '';
+  const tableId = table.value?.id;
+  const savedView = savedViewId.value || undefined;
+  if (
+    database === (props.location?.database || '') &&
+    tableId === (props.location?.table || undefined) &&
+    savedView === (props.location?.savedView || undefined)
+  )
+    return;
+  emit('locate', { database, table: tableId, savedView }, replace);
+}
+function chooseView(saved?: MiniView, replace = false) {
+  savedViewId.value = saved ? viewKey(table.value, saved) : '';
+  automaticView = !saved;
+  view.value = saved ? { ...saved } : { ...defaultView(), mode: compact.value ? '卡片' : '表格' };
+  publishLocation(replace);
+}
+function openLocation(next: MiniLocation, replace = false) {
+  const database =
+    next.database ||
+    (next.table && props.data.databases.find((d) => d.tables.some((t) => t.id === next.table))?.id);
+  dbId.value = database || '';
+  tableId.value = next.table || '';
+  savedViewId.value = next.savedView || '';
+  resetTable();
+  unavailable.value =
+    database && db.value?.id !== database
+      ? '数据库'
+      : next.table && table.value?.id !== next.table
+        ? '数据表'
+        : next.savedView && !savedView.value
+          ? '已保存视图'
+          : '';
+  restoreView();
+  publishLocation(replace);
+}
+watch(
+  [
+    () => props.scope,
+    () => props.location?.database,
+    () => props.location?.table,
+    () => props.location?.savedView,
+  ],
+  ([scope, database, tableId, savedView], [previousScope]) => {
+    // Ignore the parent reflecting a local selection. That must not discard an open record.
+    if (
+      scope === previousScope &&
+      !unavailable.value &&
+      database === (db.value?.id || '') &&
+      tableId === table.value?.id &&
+      (savedView || '') === savedViewId.value
+    )
+      return;
+    openLocation(
+      database || tableId || savedView ? { database, table: tableId, savedView } : selection(),
+      true,
+    );
+  },
+  { immediate: true },
+);
+watch(
+  [() => db.value?.id, () => table.value?.id, () => props.saving, unavailable],
+  ([database, table, saving, missing]) => {
+    if (!database || !table || saving || missing) return;
+    try {
+      localStorage.setItem(lastTableKey(), JSON.stringify({ database, table }));
     } catch {
       /* optional preference */
     }
   },
   { immediate: true },
 );
-watch(() => table.value?.id, resetTable, { flush: 'sync' });
 watch(
   () => [view.value.mode, view.value.group, view.value.filter],
   () => {
@@ -192,6 +353,7 @@ watch(
     )
       month.value = usedDates.value[0].slice(0, 7);
   },
+  { immediate: true },
 );
 function switchContext(event: Event, kind: '库' | '表') {
   const select = event.target as HTMLSelectElement;
@@ -199,10 +361,9 @@ function switchContext(event: Event, kind: '库' | '表') {
     select.value = kind === '库' ? db.value.id : table.value.id;
     return;
   }
-  if (kind === '库') {
-    dbId.value = select.value;
-    tableId.value = '';
-  } else tableId.value = select.value;
+  openLocation(
+    kind === '库' ? { database: select.value } : { database: db.value.id, table: select.value },
+  );
 }
 function readName(promptText: string, used: string[], original = '') {
   const name = prompt(promptText, original)?.trim();
@@ -234,8 +395,7 @@ function createDb() {
   const item = { id: uuid(), name, tables: [newTable('资料')] };
   if (!fit([...props.data.databases, item])) return;
   props.data.databases.push(item);
-  dbId.value = item.id;
-  tableId.value = item.tables[0].id;
+  openLocation({ database: item.id, table: item.tables[0].id });
   emit('save');
 }
 function createTable() {
@@ -259,7 +419,7 @@ function createTable() {
   )
     return;
   db.value.tables.push(t);
-  tableId.value = t.id;
+  openLocation({ database: db.value.id, table: t.id });
   emit('save');
 }
 function rename(kind: '库' | '表') {
@@ -284,6 +444,7 @@ function remove(kind: '库' | '表') {
     return;
   if (kind === '库') props.data.databases = props.data.databases.filter((d) => d.id !== target.id);
   else db.value.tables = db.value.tables.filter((t) => t.id !== target.id);
+  openLocation({ database: db.value?.id, table: table.value?.id }, true);
   emit('save');
 }
 function commit(next: MiniTable) {
@@ -345,6 +506,8 @@ function changeSchema(remove = false) {
   }
 }
 function begin(row?: MiniRow, seed?: { field: MiniField; value: string }) {
+  if (reading.value || pending.value.length || transfer.value) return;
+  if (tools.value && !fieldDirty.value) tools.value.open = false;
   if (recordDirty.value && !confirm('放弃这条未保存的记录？')) return;
   const draft = row
     ? { id: row.id, cells: { ...row.cells } }
@@ -390,7 +553,11 @@ function submit() {
   }
 }
 function removeRow(row: MiniRow) {
-  if (!confirm('删除选中的记录？指向该记录的关联将显示失效。')) return;
+  if (
+    props.saving ||
+    !confirm('删除记录「' + headline(row).slice(0, 100) + '」？指向该记录的关联将显示失效。')
+  )
+    return;
   const t = table.value;
   if (commit({ ...t, rows: t.rows.filter((r) => r.id !== row.id) }) && edit.value?.id === row.id)
     edit.value = undefined;
@@ -413,14 +580,12 @@ function linked(value: string) {
     for (const t of database.tables) {
       const row = t.rows.find((r) => 'row:' + r.id === value);
       if (row) {
-        dbId.value = database.id;
-        tableId.value = t.id;
+        if (t.id !== table.value?.id) openLocation({ database: database.id, table: t.id });
         begin(row);
         return;
       }
     }
 }
-const rows = computed(() => (table.value ? orderedRows(table.value, view.value, show) : []));
 const byDate = computed(() => {
   const map = new Map<string, MiniRow[]>(),
     f = selectedDate.value;
@@ -439,9 +604,19 @@ function calendarShift(by: number) {
 function dayLabel(d: string) {
   return d === 'unscheduled' ? '未设置日期' : d;
 }
+const headlineField = computed(
+  () => table.value?.fields.find((f) => f.kind === '文本') || table.value?.fields[0],
+);
+const displayFields = computed(() => {
+  const first = headlineField.value;
+  if (!first) return [];
+  return [first, ...table.value.fields.filter((f) => f.id !== first.id)];
+});
+const cardFields = computed(() =>
+  displayFields.value.filter((f) => f.id !== headlineField.value?.id || f.kind !== '文本'),
+);
 function headline(row: MiniRow) {
-  const t = table.value;
-  return show(row, t.fields.find((f) => f.kind === '文本') || t.fields[0]) || '未命名记录';
+  return show(row, headlineField.value) || '未命名记录';
 }
 const groupField = computed(
   () =>
@@ -498,13 +673,16 @@ function saveView() {
   if (t.views.some((v) => v.name === name) && !confirm('覆盖已保存的视图「' + name + '」？'))
     return;
   const item = { ...view.value, name };
-  if (commit({ ...t, views: [...t.views.filter((v) => v.name !== name), item] }))
-    view.value = { ...item };
+  if (commit({ ...t, views: [...t.views.filter((v) => v.name !== name), item] })) chooseView(item);
 }
 function removeView(v: MiniView) {
   if (!confirm('移除视图「' + v.name + '」？表内记录保留。')) return;
   const t = table.value;
-  commit({ ...t, views: t.views.filter((item) => item.name !== v.name) });
+  if (
+    commit({ ...t, views: t.views.filter((item) => item.name !== v.name) }) &&
+    savedViewId.value === viewKey(t, v)
+  )
+    chooseView(undefined, true);
 }
 async function ingest(event: Event) {
   const input = event.target as HTMLInputElement,
@@ -573,8 +751,7 @@ function commitTransfer() {
   const first = preview.databases[0];
   transfer.value = undefined;
   props.data.databases.push(...preview.databases);
-  dbId.value = first.id;
-  tableId.value = first.tables[0]?.id || '';
+  openLocation({ database: first.id, table: first.tables[0]?.id });
   emit('save');
   message.value =
     '已追加 ' + preview.databases.length + ' 个数据库，共 ' + preview.records + ' 条记录。';
@@ -587,481 +764,920 @@ function commitImport() {
 </script>
 
 <template>
-  <div class="line">
-    <button class="accent" @click="createDb">新建数据库</button>
-    <template v-if="db">
-      <select aria-label="选择数据库" :value="db.id" @change="switchContext($event, '库')">
+  <section ref="panel" class="mini-data">
+    <section v-if="unavailable" class="ui-panel mini-blank" role="status">
+      <h3>{{ unavailable }}已不存在或无权访问</h3>
+      <p>请核对当前资料库，或重新选择要查看的数据。</p>
+      <button class="accent" @click="openLocation({ database: db?.id, table: table?.id }, true)">
+        {{ unavailable === '已保存视图' ? '打开原表' : '返回可用数据库' }}
+      </button>
+    </section>
+    <div v-else-if="db" class="mini-location ui-toolbar" :class="{ 'mini-has-table': table }">
+      <select
+        aria-label="选择数据库"
+        :title="db.name"
+        :value="db.id"
+        @change="switchContext($event, '库')"
+      >
         <option v-for="d in data.databases" :key="d.id" :value="d.id">{{ d.name }}</option>
       </select>
       <select
         v-if="table"
         aria-label="选择数据表"
+        :title="table.name"
         :value="table.id"
         @change="switchContext($event, '表')"
       >
         <option v-for="t in db.tables" :key="t.id" :value="t.id">{{ t.name }}</option>
       </select>
-      <button @click="createTable">新建表</button>
-      <button :disabled="saving || reading" @click="exportTransfer">
-        导出全部数据库 JSON（含关联）
+      <button v-else class="accent" @click="createTable">新建表</button>
+      <button class="mini-icon" title="新建数据库" aria-label="新建数据库" @click="createDb">
+        <Icon name="plus" />
       </button>
-      <details class="settings">
-        <summary>管理库表</summary>
-        <div class="line">
-          <button @click="rename('库')">重命名库</button
-          ><button v-if="table" @click="rename('表')">重命名表</button>
-          <button v-if="table" @click="remove('表')">删除表</button
-          ><button @click="remove('库')">删除库</button>
-        </div>
-      </details>
-    </template>
-  </div>
-  <p v-if="message" role="status" class="mini-message">{{ message }}</p>
-  <p v-if="!db">创建第一张表，记录项目资料、资产或阅读清单。</p>
-  <label v-if="!table"
-    >导入关联数据库 JSON
-    <input
-      type="file"
-      accept=".json"
-      :disabled="reading || !!transfer || saving"
-      @change="ingest"
-    />
-  </label>
-  <section v-if="transfer" class="tile">
-    <h3>核对关联数据库</h3>
-    <p>
-      将新建 {{ transfer.databases.length }} 个库、{{ transfer.tables }} 张表，共
-      {{ transfer.records }} 条记录。库名冲突时会自动改名，不覆盖已有库表。
-    </p>
-    <p v-for="item in transfer.databases" :key="item.id">
-      {{ item.name }} ·
-      {{ item.tables.map((t) => t.name + '（' + t.rows.length + ' 条）').join('、') || '空库' }}
-    </p>
-    <p>
-      会保留字段、公式、已保存视图及包内跨表关联。不会导入笔记正文、任务、轻应用授权或附件文件。
-    </p>
-    <p v-if="edit || fieldDirty">请先完成当前字段或记录的编辑。</p>
-  </section>
-  <div v-if="references && (references.external || references.missing)" role="alert">
-    <p v-if="references.external">
-      {{ references.external }}
-      处外部关联只保留标识或路径，请核对当前工作区中对应的笔记、文件及任务。
-    </p>
-    <p v-if="references.missing">
-      有 {{ references.missing }} 处引用当前无法匹配。导入后保留原值，需手动核对。
-    </p>
-    <p v-for="(example, i) in references.examples" :key="i">{{ example }}</p>
-  </div>
-  <div class="line" v-if="transfer">
-    <button :disabled="saving || reading || !!edit || fieldDirty" @click="commitTransfer">
-      确认追加 {{ transfer.databases.length }} 个数据库
-    </button>
-    <button @click="transfer = undefined">取消数据库导入</button>
-  </div>
-  <template v-if="table">
-    <details>
-      <summary>嵌入笔记</summary>
-      <p>在笔记中单独一行粘贴标记。整表会显示全部记录，筛选后请先保存视图并选择对应的标记。</p>
-      <p>整表 · <code v-text="miniMarker(table)"></code></p>
-      <p v-for="saved in table.views" :key="saved.name">
-        {{ saved.name }} · {{ saved.mode }} · <code v-text="miniMarker(table, saved)"></code>
-      </p>
-      <p>已保存视图会跟随同名视图更新。分享和导出笔记只保留标记。</p>
-    </details>
-    <details>
-      <summary>字段与导入导出</summary>
+    </div>
+    <div v-else class="ui-panel mini-blank">
+      <h3>创建第一张表</h3>
+      <p>记录项目资料、资产或阅读清单，也可以导入已有数据库。</p>
+      <button class="accent" @click="createDb">新建数据库</button>
+    </div>
+    <details v-if="!unavailable && db && !table">
+      <summary>管理库表</summary>
       <div class="line">
-        <button
-          v-for="f in table.fields"
-          :key="f.id"
-          :aria-label="'编辑字段 ' + f.name"
-          :aria-pressed="field.id === f.id"
-          @click="editField(f)"
-        >
-          {{ f.name }} · {{ f.kind }}
+        <button @click="rename('库')">重命名库</button>
+        <button :disabled="saving || reading" @click="exportTransfer">
+          导出全部数据库 JSON（含关联）
         </button>
-      </div>
-      <form ref="fieldForm" class="line" @submit.prevent="changeSchema()">
-        <input
-          :placeholder="editingField ? '修改字段名' : '新字段名'"
-          aria-label="字段名"
-          v-model="field.name"
-          maxlength="120"
-          required
-        />
-        <select
-          v-model="field.kind"
-          aria-label="字段类型"
-          @change="
-            field.options = '';
-            field.initial = '';
-          "
-        >
-          <option v-for="k in fieldKinds" :key="k">{{ k }}</option>
-        </select>
-        <input
-          v-if="field.kind === '公式' || field.kind === '枚举'"
-          v-model="field.options"
-          :aria-label="field.kind === '公式' ? '计算公式' : '枚举选项'"
-          maxlength="512"
-          :placeholder="field.kind === '公式' ? '乘(数量,单价)' : '红,黄,绿'"
-        />
-        <template v-if="field.kind !== '公式'">
-          <input
-            v-if="!['关联', '附件'].includes(field.kind)"
-            v-model="field.initial"
-            aria-label="默认值"
-            maxlength="16384"
-            placeholder="默认值"
-          />
-          <label><input v-model="field.required" type="checkbox" />必填</label>
-        </template>
-        <button>{{ editingField ? '更新字段' : '添加字段' }}</button>
-        <button v-if="editingField" type="button" @click="changeSchema(true)">移除字段</button>
-        <button v-if="fieldDirty || editingField" type="button" @click="resetForm">
-          取消字段编辑
-        </button>
-      </form>
-      <p v-if="field.kind === '公式'">
-        可用函数为{{ formulaNames.join('、') }}。以乘(数量,单价)为例，请填写两个普通字段名。
-      </p>
-      <p>
-        录入文件请使用首行列名。Excel 读取首张工作表，JSON
-        支持二维数组及对象数组。公式导出计算结果，导入时重新计算。
-      </p>
-      <p>
-        下方单表文件只保留关联标识。跨表迁移请使用“导出全部数据库 JSON（含关联）”，再由这里导入。
-      </p>
-      <div class="line">
-        <label
-          >导入文件
-          <input
-            type="file"
-            accept=".csv,.xlsx,.json"
-            :disabled="reading || !!edit || fieldDirty || !!transfer || !!pending.length || saving"
-            @change="ingest"
-        /></label>
-        <label
-          ><input type="checkbox" v-model="undoGuards" :disabled="reading" />还原 DooKnow CSV
-          安全前缀</label
-        >
-        <button
-          v-for="format in ['csv', 'xlsx', 'json']"
-          :key="format"
-          @click="exportData(table, format).catch((e) => (message = String(e)))"
-        >
-          导出 {{ format }}
-        </button>
-      </div>
-      <p v-if="reading">正在检查数据…</p>
-      <div v-if="pending.length">
-        <p>即将追加 {{ pending.length }} 条，预览前 5 条。</p>
-        <div class="overflow">
-          <table>
-            <thead>
-              <tr>
-                <th v-for="f in table.fields" :key="f.id">{{ f.name }} · {{ f.kind }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in pending.slice(0, 5)" :key="r.id">
-                <td v-for="f in table.fields" :key="f.id">{{ show(r, f) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="line">
-          <button :disabled="saving" @click="commitImport">追加 {{ pending.length }} 行</button
-          ><button @click="pending = []">取消导入</button>
-        </div>
+        <button class="danger" @click="remove('库')">删除库</button>
       </div>
     </details>
-    <div class="line">
-      <button class="accent" @click="begin()" :disabled="reading || !!pending.length || !!transfer">
-        录入记录
+    <p v-if="message" role="status" class="mini-message">{{ message }}</p>
+    <label v-if="!unavailable && !table"
+      >导入关联数据库 JSON
+      <input
+        type="file"
+        accept=".json"
+        :disabled="reading || !!transfer || saving"
+        @change="ingest"
+      />
+    </label>
+    <section v-if="transfer" class="tile">
+      <h3>核对关联数据库</h3>
+      <p>
+        将新建 {{ transfer.databases.length }} 个库、{{ transfer.tables }} 张表，共
+        {{ transfer.records }} 条记录。库名冲突时会自动改名，不覆盖已有库表。
+      </p>
+      <p v-for="item in transfer.databases" :key="item.id">
+        {{ item.name }} ·
+        {{ item.tables.map((t) => t.name + '（' + t.rows.length + ' 条）').join('、') || '空库' }}
+      </p>
+      <p>
+        会保留字段、公式、已保存视图及包内跨表关联。不会导入笔记正文、任务、轻应用授权或附件文件。
+      </p>
+      <p v-if="edit || fieldDirty">请先完成当前字段或记录的编辑。</p>
+    </section>
+    <div v-if="references && (references.external || references.missing)" role="alert">
+      <p v-if="references.external">
+        {{ references.external }}
+        处外部关联只保留标识或路径，请核对当前工作区中对应的笔记、文件及任务。
+      </p>
+      <p v-if="references.missing">
+        有 {{ references.missing }} 处引用当前无法匹配。导入后保留原值，需手动核对。
+      </p>
+      <p v-for="(example, i) in references.examples" :key="i">{{ example }}</p>
+    </div>
+    <div class="line" v-if="transfer">
+      <button :disabled="saving || reading || !!edit || fieldDirty" @click="commitTransfer">
+        确认追加 {{ transfer.databases.length }} 个数据库
       </button>
-      <select aria-label="展示形式" v-model="view.mode">
-        <option>表格</option>
-        <option>卡片</option>
-        <option>看板</option>
-        <option>日历</option>
-      </select>
-      <input v-model="view.filter" placeholder="筛选记录" aria-label="筛选记录" maxlength="500" />
-      <select v-model="view.sort" aria-label="排序">
-        <option value="">原始顺序</option>
-        <option v-for="f in table.fields" :key="f.id" :value="f.id">{{ f.name }}</option>
-      </select>
-      <label><input type="checkbox" v-model="view.desc" />降序</label>
-      <select
-        v-model="view.group"
-        :aria-label="view.mode === '日历' ? '日历日期字段' : '按字段分组'"
-      >
-        <option value="">
-          {{
-            view.mode === '日历' ? '首个日期字段' : view.mode === '看板' ? '首个枚举字段' : '不分组'
-          }}
-        </option>
-        <option
-          v-for="f in view.mode === '日历' ? dateFields : table.fields"
-          :key="f.id"
-          :value="f.id"
-        >
-          {{ f.name }}
-        </option>
-      </select>
-      <button @click="saveView">保存当前视图</button>
+      <button @click="transfer = undefined">取消数据库导入</button>
     </div>
-    <div class="line" v-if="table.views.length">
-      <button @click="view = defaultView()">默认视图</button>
-      <span v-for="v in table.views" :key="v.name"
-        ><button @click="view = { ...v }" :aria-pressed="view.name === v.name">{{ v.name }}</button
-        ><button :aria-label="'删除视图 ' + v.name" @click="removeView(v)">×</button></span
-      >
-    </div>
-    <form v-if="edit" class="tile" ref="rowForm" novalidate @submit.prevent="submit">
-      <div class="grid">
-        <div v-for="f in table.fields" :key="f.id" class="mini-cell">
-          <label :for="'mini-cell-' + f.id"
-            >{{ f.name }}<span v-if="f.required" aria-hidden="true"> *</span></label
-          >
-          <output :id="'mini-cell-' + f.id" v-if="f.kind === '公式'">{{
-            show(edit, f) || '—'
-          }}</output>
-          <select
-            v-else-if="f.kind === '枚举' || f.kind === '附件'"
-            :id="'mini-cell-' + f.id"
-            :aria-invalid="badField === f.id"
-            :required="f.required"
-            v-model="edit.cells[f.id]"
-          >
-            <option value="">请选择</option>
-            <option
-              v-if="f.kind === '附件' && edit.cells[f.id] && !filePaths.has(edit.cells[f.id])"
-              :value="edit.cells[f.id]"
+    <template v-if="!unavailable && table">
+      <details ref="tools" class="mini-tools">
+        <summary class="mini-tools-title" title="库表管理、嵌入、字段与导入导出">
+          <Icon name="settings" :size="16" />
+          <span class="mini-wide">字段与导入导出</span><span class="mini-small">工具</span>
+        </summary>
+        <div class="mini-tools-body ui-panel">
+          <div class="mini-tool-sections">
+            <details>
+              <summary>管理库表</summary>
+              <div class="line">
+                <button @click="createTable">新建表</button>
+                <button @click="rename('库')">重命名库</button>
+                <button @click="rename('表')">重命名表</button>
+                <button class="danger" @click="remove('表')">删除表</button>
+                <button class="danger" @click="remove('库')">删除库</button>
+              </div>
+            </details>
+            <details>
+              <summary>嵌入笔记</summary>
+              <p>
+                在笔记中单独一行粘贴标记。整表会显示全部记录，筛选后请先保存视图并选择对应的标记。
+              </p>
+              <p>整表 · <code v-text="miniMarker(table)"></code></p>
+              <p v-for="saved in table.views" :key="saved.name">
+                {{ saved.name }} · {{ saved.mode }} ·
+                <code v-text="miniMarker(table, saved)"></code>
+              </p>
+              <p>已保存视图会跟随同名视图更新。分享和导出笔记只保留标记。</p>
+            </details>
+          </div>
+          <h3>字段设置</h3>
+          <div class="line">
+            <button
+              v-for="f in table.fields"
+              :key="f.id"
+              :aria-label="'编辑字段 ' + f.name"
+              :aria-pressed="field.id === f.id"
+              @click="editField(f)"
             >
-              附件已失效
-            </option>
-            <option v-for="item in f.kind === '附件' ? files : enumValues(f)" :key="item">
-              {{ item }}
-            </option>
-          </select>
-          <template v-else-if="f.kind === '关联'">
+              {{ f.name }} · {{ f.kind }}
+            </button>
+          </div>
+          <form ref="fieldForm" class="line" @submit.prevent="changeSchema()">
             <input
-              v-model="relationFilter[f.id]"
-              :aria-label="'搜索关联 ' + f.name"
-              placeholder="搜索关联对象"
+              :placeholder="editingField ? '修改字段名' : '新字段名'"
+              aria-label="字段名"
+              v-model="field.name"
+              maxlength="120"
+              required
             />
             <select
+              v-model="field.kind"
+              aria-label="字段类型"
+              @change="
+                field.options = '';
+                field.initial = '';
+              "
+            >
+              <option v-for="k in fieldKinds" :key="k">{{ k }}</option>
+            </select>
+            <input
+              v-if="field.kind === '公式' || field.kind === '枚举'"
+              v-model="field.options"
+              :aria-label="field.kind === '公式' ? '计算公式' : '枚举选项'"
+              maxlength="512"
+              :placeholder="field.kind === '公式' ? '乘(数量,单价)' : '红,黄,绿'"
+            />
+            <template v-if="field.kind !== '公式'">
+              <input
+                v-if="!['关联', '附件'].includes(field.kind)"
+                v-model="field.initial"
+                aria-label="默认值"
+                maxlength="16384"
+                placeholder="默认值"
+              />
+              <label><input v-model="field.required" type="checkbox" />必填</label>
+            </template>
+            <button>{{ editingField ? '更新字段' : '添加字段' }}</button>
+            <button v-if="editingField" type="button" @click="changeSchema(true)">移除字段</button>
+            <button v-if="fieldDirty || editingField" type="button" @click="resetForm">
+              取消字段编辑
+            </button>
+          </form>
+          <p v-if="field.kind === '公式'">
+            可用函数为{{ formulaNames.join('、') }}。以乘(数量,单价)为例，请填写两个普通字段名。
+          </p>
+          <h3>导入与导出</h3>
+          <p>
+            录入文件请使用首行列名。Excel 读取首张工作表，JSON
+            支持二维数组及对象数组。公式导出计算结果，导入时重新计算。
+          </p>
+          <p>
+            下方单表文件只保留关联标识。跨表迁移请使用“导出全部数据库
+            JSON（含关联）”，再由这里导入。
+          </p>
+          <div class="line">
+            <label
+              >导入文件
+              <input
+                type="file"
+                accept=".csv,.xlsx,.json"
+                :disabled="
+                  reading || !!edit || fieldDirty || !!transfer || !!pending.length || saving
+                "
+                @change="ingest"
+            /></label>
+            <label
+              ><input type="checkbox" v-model="undoGuards" :disabled="reading" />还原 DooKnow CSV
+              安全前缀</label
+            >
+            <button
+              v-for="format in ['csv', 'xlsx', 'json']"
+              :key="format"
+              @click="exportData(table, format).catch((e) => (message = String(e)))"
+            >
+              导出 {{ format }}
+            </button>
+            <button :disabled="saving || reading" @click="exportTransfer">
+              导出全部数据库 JSON（含关联）
+            </button>
+          </div>
+          <p v-if="reading">正在检查数据…</p>
+          <div v-if="pending.length">
+            <p>即将追加 {{ pending.length }} 条，预览前 5 条。</p>
+            <div class="overflow">
+              <table>
+                <thead>
+                  <tr>
+                    <th v-for="f in table.fields" :key="f.id">{{ f.name }} · {{ f.kind }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="r in pending.slice(0, 5)" :key="r.id">
+                    <td v-for="f in table.fields" :key="f.id">{{ show(r, f) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="line">
+              <button :disabled="saving" @click="commitImport">追加 {{ pending.length }} 行</button
+              ><button @click="pending = []">取消导入</button>
+            </div>
+          </div>
+        </div>
+      </details>
+      <div class="ui-toolbar mini-toolbar">
+        <select aria-label="展示形式" v-model="view.mode" @change="keepView">
+          <option>表格</option>
+          <option>卡片</option>
+          <option>看板</option>
+          <option>日历</option>
+        </select>
+        <input
+          v-model="view.filter"
+          type="search"
+          class="mini-query"
+          :class="{ exposed: filtersOpen || !!view.filter }"
+          placeholder="筛选记录"
+          aria-label="筛选记录"
+          maxlength="500"
+        />
+        <button
+          type="button"
+          :aria-expanded="filtersOpen"
+          :aria-pressed="filtersOpen || hasFilters"
+          aria-label="筛选与排序"
+          title="筛选、排序与分组"
+          class="mini-filter"
+          @click="filtersOpen = !filtersOpen"
+        >
+          <Icon name="filter" :size="16" /><span>筛选</span>
+        </button>
+        <button @click="saveView" class="mini-save" aria-label="保存当前视图" title="保存当前视图">
+          <Icon name="save" :size="16" /><span class="mini-wide">保存当前视图</span>
+        </button>
+        <button
+          class="accent mini-add"
+          @click="begin()"
+          :disabled="reading || !!pending.length || !!transfer"
+        >
+          录入记录
+        </button>
+      </div>
+      <div class="ui-toolbar mini-filters" v-show="filtersOpen">
+        <select v-model="view.sort" aria-label="排序">
+          <option value="">原始顺序</option>
+          <option v-for="f in table.fields" :key="f.id" :value="f.id">{{ f.name }}</option>
+        </select>
+        <label><input type="checkbox" v-model="view.desc" />降序</label>
+        <select
+          v-model="view.group"
+          :aria-label="view.mode === '日历' ? '日历日期字段' : '按字段分组'"
+        >
+          <option value="">
+            {{
+              view.mode === '日历'
+                ? '首个日期字段'
+                : view.mode === '看板'
+                  ? '首个枚举字段'
+                  : '不分组'
+            }}
+          </option>
+          <option
+            v-for="f in view.mode === '日历' ? dateFields : table.fields"
+            :key="f.id"
+            :value="f.id"
+          >
+            {{ f.name }}
+          </option>
+        </select>
+        <button
+          v-if="hasFilters"
+          class="quiet"
+          @click="Object.assign(view, { filter: '', sort: '', group: '', desc: false })"
+        >
+          清空筛选与排序
+        </button>
+      </div>
+      <div class="line mini-views" v-if="table.views.length" role="group" aria-label="已保存视图">
+        <button @click="chooseView()" :aria-pressed="!savedViewId">默认视图</button>
+        <span v-for="v in table.views" :key="v.name"
+          ><button @click="chooseView(v)" :title="v.name" :aria-pressed="savedView === v">
+            {{ v.name }}</button
+          ><button :aria-label="'删除视图 ' + v.name" @click="removeView(v)">×</button></span
+        >
+      </div>
+      <form v-if="edit" class="tile" ref="rowForm" novalidate @submit.prevent="submit">
+        <div class="grid">
+          <div v-for="f in table.fields" :key="f.id" class="mini-cell">
+            <label :for="'mini-cell-' + f.id"
+              >{{ f.name }}<span v-if="f.required" aria-hidden="true"> *</span></label
+            >
+            <output :id="'mini-cell-' + f.id" v-if="f.kind === '公式'">{{
+              show(edit, f) || '—'
+            }}</output>
+            <select
+              v-else-if="f.kind === '枚举' || f.kind === '附件'"
               :id="'mini-cell-' + f.id"
               :aria-invalid="badField === f.id"
-              v-model="edit.cells[f.id]"
               :required="f.required"
+              v-model="edit.cells[f.id]"
             >
-              <option value="">请选择关联对象</option>
+              <option value="">请选择</option>
               <option
-                v-for="[id, title] in relationChoices(f, edit.cells[f.id])"
-                :key="id"
-                :value="id"
+                v-if="f.kind === '附件' && edit.cells[f.id] && !filePaths.has(edit.cells[f.id])"
+                :value="edit.cells[f.id]"
               >
-                {{ title }}
+                附件已失效
+              </option>
+              <option v-for="item in f.kind === '附件' ? files : enumValues(f)" :key="item">
+                {{ item }}
               </option>
             </select>
-          </template>
-          <input
-            v-else
-            :id="'mini-cell-' + f.id"
-            :value="edit.cells[f.id]"
-            :aria-invalid="badField === f.id"
-            :type="
-              f.kind === '日期'
-                ? 'date'
-                : f.kind === '网址'
-                  ? 'url'
-                  : isNumeric(f)
-                    ? 'number'
-                    : 'text'
-            "
-            :step="f.kind === '评分' ? '1' : 'any'"
-            :min="f.kind === '评分' ? 1 : f.kind === '进度' ? 0 : undefined"
-            :max="f.kind === '评分' ? 5 : f.kind === '进度' ? 100 : undefined"
-            :required="f.required"
-            :maxlength="16384"
-            @input="edit.cells[f.id] = ($event.target as HTMLInputElement).value"
-          />
-          <small v-if="badField === f.id" role="alert">{{ message }}</small>
+            <template v-else-if="f.kind === '关联'">
+              <input
+                v-model="relationFilter[f.id]"
+                :aria-label="'搜索关联 ' + f.name"
+                placeholder="搜索关联对象"
+              />
+              <select
+                :id="'mini-cell-' + f.id"
+                :aria-invalid="badField === f.id"
+                v-model="edit.cells[f.id]"
+                :required="f.required"
+              >
+                <option value="">请选择关联对象</option>
+                <option
+                  v-for="[id, title] in relationChoices(f, edit.cells[f.id])"
+                  :key="id"
+                  :value="id"
+                >
+                  {{ title }}
+                </option>
+              </select>
+            </template>
+            <input
+              v-else
+              :id="'mini-cell-' + f.id"
+              :value="edit.cells[f.id]"
+              :aria-invalid="badField === f.id"
+              :type="
+                f.kind === '日期'
+                  ? 'date'
+                  : f.kind === '网址'
+                    ? 'url'
+                    : isNumeric(f)
+                      ? 'number'
+                      : 'text'
+              "
+              :step="f.kind === '评分' ? '1' : 'any'"
+              :min="f.kind === '评分' ? 1 : f.kind === '进度' ? 0 : undefined"
+              :max="f.kind === '评分' ? 5 : f.kind === '进度' ? 100 : undefined"
+              :required="f.required"
+              :maxlength="16384"
+              @input="edit.cells[f.id] = ($event.target as HTMLInputElement).value"
+            />
+            <small v-if="badField === f.id" role="alert">{{ message }}</small>
+          </div>
         </div>
-      </div>
-      <div class="line">
-        <button class="accent" :disabled="saving">保存记录</button
-        ><button type="button" @click="edit = undefined">取消录入</button>
-      </div>
-    </form>
-    <template v-if="view.mode === '日历'">
-      <p v-if="!selectedDate">请先在字段设置中添加日期字段。</p>
-      <template v-else>
         <div class="line">
-          <button aria-label="上一月" @click="calendarShift(-1)">‹</button>
-          <input
-            type="month"
-            aria-label="选择月份"
-            :value="month"
-            min="0001-01"
-            max="9999-12"
-            @change="
-              month = ($event.target as HTMLInputElement).value || currentMonth();
-              day = '';
-            "
-          />
-          <button aria-label="下一月" @click="calendarShift(1)">›</button>
-          <button
-            @click="
-              month = currentMonth();
-              day = today();
-            "
-          >
-            今天
-          </button>
-          <button @click="day = ''">本月全部</button>
-          <button @click="day = 'unscheduled'">
-            未设置日期 · {{ byDate.get('unscheduled')?.length || 0 }}
-          </button>
+          <button class="accent" :disabled="saving">保存记录</button
+          ><button type="button" @click="edit = undefined">取消录入</button>
         </div>
-        <section aria-label="记录日历" class="mini-calendar">
-          <strong v-for="label in ['一', '二', '三', '四', '五', '六', '日']" :key="label"
-            >周{{ label }}</strong
-          >
+      </form>
+      <template v-if="view.mode === '日历'">
+        <p v-if="!selectedDate">请先在字段设置中添加日期字段。</p>
+        <template v-else>
+          <div class="line">
+            <button aria-label="上一月" @click="calendarShift(-1)">‹</button>
+            <input
+              type="month"
+              aria-label="选择月份"
+              :value="month"
+              min="0001-01"
+              max="9999-12"
+              @change="
+                month = ($event.target as HTMLInputElement).value || currentMonth();
+                day = '';
+              "
+            />
+            <button aria-label="下一月" @click="calendarShift(1)">›</button>
+            <button
+              @click="
+                month = currentMonth();
+                day = today();
+              "
+            >
+              今天
+            </button>
+            <button @click="day = ''">本月全部</button>
+            <button @click="day = 'unscheduled'">
+              未设置日期 · {{ byDate.get('unscheduled')?.length || 0 }}
+            </button>
+          </div>
+          <section aria-label="记录日历" class="mini-calendar">
+            <strong v-for="label in ['一', '二', '三', '四', '五', '六', '日']" :key="label"
+              >周{{ label }}</strong
+            >
+            <button
+              v-for="date in dayCells"
+              :key="date"
+              :aria-label="date + ' · ' + (byDate.get(date)?.length || 0) + ' 条'"
+              :aria-pressed="date === day"
+              :class="{ outside: !date.startsWith(month), today: date === today() }"
+              :disabled="!validDate(date)"
+              @click="
+                day = date;
+                month = date.slice(0, 7);
+              "
+            >
+              <span>{{ Number(date.slice(-2)) }}</span
+              ><strong v-if="byDate.get(date)?.length">{{ byDate.get(date)?.length }}</strong>
+            </button>
+          </section>
+          <div v-if="day && day !== 'unscheduled'" class="line">
+            <button @click="begin(undefined, { field: selectedDate, value: day })">
+              在 {{ day }} 录入
+            </button>
+          </div>
+        </template>
+      </template>
+      <p v-if="canDrop">将卡片拖到另一列即可修改枚举值，也可以点击「修改」选择新值。</p>
+      <p v-if="!groups.length && view.mode !== '日历'" class="mini-empty">
+        {{
+          table.rows.length
+            ? '暂无匹配记录，请调整筛选条件。'
+            : '暂无记录，点击「录入记录」开始填写。'
+        }}
+      </p>
+      <div :class="{ board: view.mode === '看板' }">
+        <section
+          v-for="g in groups.slice(0, groupLimit)"
+          :key="g.key"
+          class="tile"
+          @dragover.prevent
+          @drop.prevent="drop(g.key)"
+        >
+          <div class="ui-section-heading mini-group-heading">
+            <h3>{{ g.label }} · {{ g.items.length }}</h3>
+            <details v-if="summaryFields.length" class="mini-stats">
+              <summary>统计 · {{ summaryFields.length }} 项</summary>
+              <p v-for="f in summaryFields" :key="f.id">
+                {{ f.name }} · {{ summary(g.items.map((r) => show(r, f))) }}
+              </p>
+            </details>
+          </div>
+          <div :class="view.mode === '表格' ? 'overflow' : 'mini-cards'">
+            <table v-if="view.mode === '表格'" class="mini-grid" :aria-label="table.name">
+              <thead>
+                <tr>
+                  <th v-for="f in displayFields" :key="f.id" scope="col">{{ f.name }}</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in g.items.slice(0, limit)" :key="r.id">
+                  <td v-for="f in displayFields" :key="f.id">
+                    <button
+                      v-if="f.kind === '关联' && linkOptions.has(r.cells[f.id])"
+                      @click="linked(r.cells[f.id])"
+                    >
+                      {{ show(r, f) }}
+                    </button>
+                    <a
+                      v-else-if="
+                        f.kind === '网址' && r.cells[f.id] && !validateCell(f, r.cells[f.id])
+                      "
+                      :href="r.cells[f.id]"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      >{{ show(r, f) }}</a
+                    >
+                    <a
+                      v-else-if="f.kind === '附件' && filePaths.has(r.cells[f.id])"
+                      :href="attachmentUrl(r.cells[f.id])"
+                      download
+                      >{{ show(r, f) }}</a
+                    >
+                    <span v-else>{{ show(r, f) }}</span>
+                  </td>
+                  <td>
+                    <RecordActions
+                      :name="headline(r)"
+                      :disabled="saving || reading || !!transfer || !!pending.length"
+                      removable
+                      @edit="begin(r)"
+                      @remove="removeRow(r)"
+                    />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <article
+              v-else
+              v-for="r in g.items.slice(0, limit)"
+              :key="r.id"
+              class="mini-card"
+              :draggable="canDrop"
+              @dragstart="dragRow = r.id"
+              @dragend="dragRow = ''"
+            >
+              <header class="mini-card-title">
+                <h4>{{ headline(r) }}</h4>
+                <RecordActions
+                  :name="headline(r)"
+                  :disabled="saving || reading || !!transfer || !!pending.length"
+                  removable
+                  @edit="begin(r)"
+                  @remove="removeRow(r)"
+                />
+              </header>
+              <table v-if="cardFields.length" class="mini-card-fields" :aria-label="headline(r)">
+                <tbody>
+                  <tr v-for="f in cardFields" :key="f.id">
+                    <th scope="row">{{ f.name }}</th>
+                    <td>
+                      <button
+                        v-if="f.kind === '关联' && linkOptions.has(r.cells[f.id])"
+                        @click="linked(r.cells[f.id])"
+                      >
+                        {{ show(r, f) }}</button
+                      ><a
+                        v-else-if="f.kind === '附件' && filePaths.has(r.cells[f.id])"
+                        :href="attachmentUrl(r.cells[f.id])"
+                        download
+                        >{{ show(r, f) }}</a
+                      >
+                      <a
+                        v-else-if="
+                          f.kind === '网址' && r.cells[f.id] && !validateCell(f, r.cells[f.id])
+                        "
+                        :href="r.cells[f.id]"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >{{ show(r, f) }}</a
+                      >
+                      <template v-else>{{ show(r, f) || '—' }}</template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </article>
+          </div>
+          <button v-if="g.items.length > limit" @click="limit += 50">继续显示</button>
           <button
-            v-for="date in dayCells"
-            :key="date"
-            :aria-label="date + ' · ' + (byDate.get(date)?.length || 0) + ' 条'"
-            :aria-pressed="date === day"
-            :class="{ outside: !date.startsWith(month), today: date === today() }"
-            :disabled="!validDate(date)"
-            @click="
-              day = date;
-              month = date.slice(0, 7);
-            "
+            v-if="canDrop && groupField"
+            @click="begin(undefined, { field: groupField, value: g.key })"
           >
-            <span>{{ Number(date.slice(-2)) }}</span
-            ><strong v-if="byDate.get(date)?.length">{{ byDate.get(date)?.length }}</strong>
+            在此列录入
           </button>
         </section>
-        <div v-if="day && day !== 'unscheduled'" class="line">
-          <button @click="begin(undefined, { field: selectedDate, value: day })">
-            在 {{ day }} 录入
-          </button>
-        </div>
-      </template>
+      </div>
+      <button v-if="groups.length > groupLimit" @click="groupLimit += 24">加载更多分组</button>
     </template>
-    <p v-if="canDrop">将卡片拖到另一列即可修改枚举值，也可以点击「修改」选择新值。</p>
-    <p v-if="!groups.length">暂无匹配记录</p>
-    <div :class="{ board: view.mode === '看板' }">
-      <section
-        v-for="g in groups.slice(0, groupLimit)"
-        :key="g.key"
-        class="tile"
-        @dragover.prevent
-        @drop.prevent="drop(g.key)"
-      >
-        <h3>{{ g.label }} · {{ g.items.length }}</h3>
-        <p v-for="f in summaryFields" :key="f.id">
-          {{ f.name }} · {{ summary(g.items.map((r) => show(r, f))) }}
-        </p>
-        <div :class="view.mode === '表格' ? 'overflow' : 'mini-cards'">
-          <table v-if="view.mode === '表格'">
-            <thead>
-              <tr>
-                <th v-for="f in table.fields" :key="f.id">{{ f.name }}</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in g.items.slice(0, limit)" :key="r.id">
-                <td v-for="f in table.fields" :key="f.id">
-                  <button
-                    v-if="f.kind === '关联' && linkOptions.has(r.cells[f.id])"
-                    @click="linked(r.cells[f.id])"
-                  >
-                    {{ show(r, f) }}
-                  </button>
-                  <a
-                    v-else-if="
-                      f.kind === '网址' && r.cells[f.id] && !validateCell(f, r.cells[f.id])
-                    "
-                    :href="r.cells[f.id]"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >{{ show(r, f) }}</a
-                  >
-                  <a
-                    v-else-if="f.kind === '附件' && filePaths.has(r.cells[f.id])"
-                    :href="attachmentUrl(r.cells[f.id])"
-                    download
-                    >{{ show(r, f) }}</a
-                  >
-                  <span v-else>{{ show(r, f) }}</span>
-                </td>
-                <td>
-                  <button @click="begin(r)">修改</button><button @click="removeRow(r)">删除</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <article
-            v-else
-            v-for="r in g.items.slice(0, limit)"
-            :key="r.id"
-            class="mini-card"
-            :draggable="canDrop"
-            @dragstart="dragRow = r.id"
-            @dragend="dragRow = ''"
-          >
-            <h4>{{ headline(r) }}</h4>
-            <dl>
-              <template v-for="f in table.fields" :key="f.id"
-                ><dt>{{ f.name }}</dt>
-                <dd>
-                  <button
-                    v-if="f.kind === '关联' && linkOptions.has(r.cells[f.id])"
-                    @click="linked(r.cells[f.id])"
-                  >
-                    {{ show(r, f) }}</button
-                  ><a
-                    v-else-if="f.kind === '附件' && filePaths.has(r.cells[f.id])"
-                    :href="attachmentUrl(r.cells[f.id])"
-                    download
-                    >{{ show(r, f) }}</a
-                  >
-                  <a
-                    v-else-if="
-                      f.kind === '网址' && r.cells[f.id] && !validateCell(f, r.cells[f.id])
-                    "
-                    :href="r.cells[f.id]"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >{{ show(r, f) }}</a
-                  >
-                  <template v-else>{{ show(r, f) || '—' }}</template>
-                </dd></template
-              >
-            </dl>
-            <button @click="begin(r)">修改</button><button @click="removeRow(r)">删除</button>
-          </article>
-        </div>
-        <button v-if="g.items.length > limit" @click="limit += 50">继续显示</button>
-        <button
-          v-if="canDrop && groupField"
-          @click="begin(undefined, { field: groupField, value: g.key })"
-        >
-          在此列录入
-        </button>
-      </section>
-    </div>
-    <button v-if="groups.length > groupLimit" @click="groupLimit += 24">加载更多分组</button>
-  </template>
+  </section>
 </template>
 
 <style scoped>
+.mini-data {
+  container: mini-data / inline-size;
+  position: relative;
+  min-width: 0;
+}
+.mini-data > .mini-location {
+  --mini-tools-width: 154px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  max-width: 640px;
+  gap: 8px;
+  align-items: stretch;
+}
+.mini-location.mini-has-table {
+  margin-inline-end: calc(var(--mini-tools-width) + 8px);
+}
+.mini-location select {
+  width: 100%;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.mini-data .mini-tools {
+  padding: 0;
+  border: none;
+  background: transparent;
+  margin: 0;
+}
+.mini-tools .mini-tools-title,
+.mini-data .ui-toolbar button:not(.accent) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.mini-tools-title::-webkit-details-marker {
+  display: none;
+}
+.mini-tools .mini-tools-title {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-height: var(--ui-control);
+  width: 154px;
+  box-sizing: border-box;
+  font-size: var(--ui-body);
+  font-weight: 500;
+  border: 1px solid var(--ui-field-line);
+  background: var(--surface);
+  border-radius: var(--ui-radius);
+}
+.mini-tools[open] .mini-tools-title {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.mini-small {
+  display: none;
+}
+.mini-tools-body,
+.mini-toolbar,
+.mini-filters,
+.mini-blank {
+  margin-block: var(--ui-gap);
+}
+.mini-tool-sections {
+  display: grid;
+  gap: var(--ui-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  align-items: start;
+  margin-bottom: var(--ui-gap);
+}
+.mini-tool-sections details {
+  margin: 0;
+}
+.mini-tools-body code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mini-tools-body h3 {
+  margin-block: var(--ui-pad) var(--ui-gap);
+}
+.mini-tools-body label {
+  overflow-wrap: anywhere;
+}
+.mini-tools-body .line > input {
+  flex: 1 1 160px;
+}
+.mini-toolbar .mini-query {
+  flex: 1 1 150px;
+}
+.mini-data .mini-icon {
+  padding-inline: 0;
+  width: var(--ui-control);
+}
+.mini-data .mini-toolbar .mini-add {
+  margin-left: auto;
+}
+.mini-data .mini-filters {
+  background: var(--surface);
+  padding: var(--ui-gap);
+  border-radius: var(--ui-radius);
+}
+.mini-views > span {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.mini-data .mini-views > span > button:first-child {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.mini-views > span > button:last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  margin-inline-start: -1px;
+}
+.mini-data .mini-views button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.mini-filters select {
+  max-width: min(100%, 300px);
+}
+.mini-data .mini-empty {
+  padding-block: var(--ui-pad);
+}
+.mini-group-heading {
+  gap: 6px;
+  margin-bottom: var(--ui-gap);
+}
+.mini-group-heading h3 {
+  margin: 0;
+}
+.mini-group-heading .mini-stats {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--ui-caption);
+}
+.mini-stats summary {
+  padding-block: 5px;
+  color: var(--blue);
+}
+.mini-group-heading .mini-stats[open] {
+  width: 100%;
+  background: var(--surface);
+  padding: 0 var(--ui-gap);
+}
+.mini-data .mini-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  isolation: isolate;
+}
+.mini-grid th,
+.mini-grid td {
+  min-width: 110px;
+  overflow-wrap: anywhere;
+}
+.mini-grid :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 158px;
+  max-width: 220px;
+  background: var(--panel);
+  box-shadow: 1px 0 var(--border);
+  font-weight: 600;
+}
+.mini-grid :is(td, th):last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: -1px 0 var(--border);
+  width: calc(var(--ui-control) + 10px);
+  min-width: calc(var(--ui-control) + 10px);
+  padding: 5px;
+  text-align: center;
+}
+.mini-grid thead th:is(:first-child, :last-child) {
+  background: var(--surface);
+}
+.mini-grid tbody tr:hover td {
+  background: var(--surface);
+}
+.mini-card-title {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+}
+.mini-card-title h4 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--ui-section);
+}
+.mini-data .mini-card-fields {
+  table-layout: fixed;
+  margin-top: 4px;
+}
+.mini-data .mini-card-fields :is(th, td) {
+  min-width: 0;
+  max-width: none;
+  padding: 4px 0;
+  border: 0;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.mini-data .mini-card-fields th {
+  width: 33%;
+  padding-right: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--ui-caption);
+  font-weight: 500;
+}
+.mini-data .mini-card-fields td {
+  font-size: var(--ui-body);
+}
+.mini-data :is(.mini-grid, .mini-card-fields) a {
+  color: var(--blue);
+}
+.mini-data .board {
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+}
+.mini-data .board > section {
+  scroll-snap-align: start;
+}
+@container mini-data (max-width: 619px) {
+  .mini-data .mini-location {
+    --mini-tools-width: 72px;
+    gap: 5px;
+  }
+  .mini-location.mini-has-table {
+    margin-inline-end: 77px;
+  }
+  .mini-location select {
+    padding-inline: 5px;
+  }
+  .mini-tools .mini-tools-title {
+    width: 72px;
+    gap: 4px;
+  }
+  .mini-small {
+    display: inline;
+  }
+  .mini-wide {
+    display: none;
+  }
+  .mini-toolbar {
+    gap: 6px;
+  }
+  .mini-toolbar .mini-query {
+    display: none;
+  }
+  .mini-toolbar .mini-query.exposed {
+    display: block;
+    order: 1;
+    flex-basis: 100%;
+  }
+  .mini-data .mini-save {
+    padding-inline: 0;
+    width: var(--ui-control);
+  }
+  .mini-data .mini-filter,
+  .mini-data .mini-add {
+    padding-inline: 8px;
+  }
+  .mini-grid :is(td, th):first-child {
+    min-width: 112px;
+    max-width: 126px;
+    width: 34%;
+  }
+  .mini-grid :is(td, th) {
+    padding-inline: 6px;
+  }
+  .mini-data .mini-card-fields th {
+    font-size: 13px;
+  }
+  .mini-group-heading .mini-stats {
+    font-size: 14px;
+  }
+  .mini-data .mini-tool-sections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mini-data .mini-tool-sections details {
+    padding: 8px 10px;
+  }
+}
+/* A narrow pair of selects otherwise leaves only two characters per name. */
+@container mini-data (max-width: 380px) {
+  .mini-data .mini-location.mini-has-table {
+    margin-inline-end: 0;
+    grid-template-columns: minmax(0, 1fr) var(--ui-control) var(--mini-tools-width);
+  }
+  .mini-location.mini-has-table select:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .mini-location.mini-has-table .mini-icon {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+@container mini-data (max-width:342px) {
+  .mini-toolbar .mini-filter span {
+    display: none;
+  }
+  .mini-data .mini-filter {
+    width: var(--ui-control);
+  }
+  .mini-toolbar select {
+    padding-inline: 6px;
+  }
+  .mini-grid :is(td, th):first-child {
+    min-width: 98px;
+    max-width: 106px;
+  }
+}
 .mini-message {
   white-space: pre-line;
 }
@@ -1075,7 +1691,7 @@ function commitImport() {
   box-sizing: border-box;
 }
 .mini-cell [aria-invalid='true'] {
-  border-color: #b74135;
+  border-color: var(--ui-danger-text);
 }
 .mini-calendar {
   display: grid;
@@ -1094,7 +1710,8 @@ function commitImport() {
 }
 .mini-calendar button strong {
   font-size: 0.8em;
-  background: #5483c42a;
+  background: var(--blue-soft);
+  color: var(--blue);
   border-radius: 50%;
   min-width: 1.7em;
   padding: 2px;
@@ -1120,6 +1737,7 @@ function commitImport() {
   gap: 8px;
 }
 .mini-card {
+  background: var(--panel);
   border: 1px solid var(--studio-line);
   border-radius: 10px;
   padding: 12px;
@@ -1130,18 +1748,6 @@ function commitImport() {
 }
 .mini-card h4 {
   margin: 0;
-}
-.mini-card dl {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: 4px;
-}
-.mini-card dt {
-  color: var(--muted);
-}
-.mini-card dd {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 @media (max-width: 560px) {
   .mini-calendar button {

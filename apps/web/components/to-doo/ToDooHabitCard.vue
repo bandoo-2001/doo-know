@@ -253,7 +253,7 @@ const progressTitle = computed(
           :name="stateIcon"
           :size="16"
         />
-        <span class="todo-habit-action-text">{{ checkedToday ? '已打卡' : '打卡' }}</span>
+        <span class="todo-habit-action-text">{{ checkedToday ? '已打卡' : exceptional ? stateText : '打卡' }}</span>
       </AButton>
       <template v-else>
         <label class="todo-habit-addition"
@@ -319,16 +319,19 @@ const progressTitle = computed(
 <style scoped>
 .todo-habit-card.todo-panel {
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(140px, 220px) auto 32px;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(200px, auto) 32px;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
-  min-height: 100px;
-  padding: 16px;
-  border-color: transparent;
-  border-radius: var(--todo-radius);
-  background: color-mix(in srgb, var(--todo-soft) 80%, var(--todo-paper));
+  min-height: 84px;
+  padding: 16px 18px;
+  border: 1px solid var(--todo-line);
+  border-radius: 12px;
+  background: var(--todo-paper);
   overflow-wrap: anywhere;
+}
+.todo-habit-card.todo-panel:hover {
+  border-color: color-mix(in srgb, var(--habit-color) 35%, var(--todo-line));
 }
 .todo-habit-card.todo-panel.is-selected {
   border-color: var(--todo-accent);
@@ -338,7 +341,7 @@ const progressTitle = computed(
   background: linear-gradient(
     105deg,
     color-mix(in srgb, var(--habit-color) 4%, var(--todo-paper)),
-    var(--todo-soft)
+    var(--todo-paper) 75%
   );
 }
 .todo-habit-card .todo-habit-plan-caption {
@@ -514,6 +517,7 @@ const progressTitle = computed(
   grid-column: auto;
   display: flex;
   align-items: center;
+  justify-self: end;
   justify-content: flex-end;
   flex-wrap: nowrap;
   gap: 4px;
@@ -572,26 +576,26 @@ const progressTitle = computed(
 }
 .todo-habit-card .todo-habit-card-record > .ant-btn {
   margin: 0;
-  flex: 0 0 36px;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  padding: 0;
-  border-radius: 50%;
+  flex: none;
+  gap: 4px;
+  height: var(--todo-control-height);
+  min-width: 70px;
+  padding-inline: 10px;
+  border-radius: var(--todo-control-radius);
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 .todo-habit-card .todo-habit-checkin-button.ant-btn {
-  border-width: 2px;
-  border-color: var(--todo-line);
-  background: transparent;
-  color: var(--todo-muted);
+  border-color: transparent;
+  background: var(--todo-accent);
+  color: var(--todo-on-accent);
 }
 .todo-habit-card .todo-habit-checkin-button.is-complete.ant-btn {
-  border-color: var(--habit-color);
-  background: var(--habit-color);
-  color: white;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--todo-green) 12%, var(--todo-paper));
+  color: var(--todo-green);
 }
 .todo-habit-card .todo-habit-checkin-button.ant-btn:disabled:not(.is-complete) {
   color: var(--todo-muted);
@@ -604,15 +608,8 @@ const progressTitle = computed(
   min-width: 32px;
   height: 32px;
 }
-.todo-habit-action-text {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.todo-habit-card .todo-habit-card-record .todo-habit-action-text {
+  margin-inline-start: 0;
 }
 .todo-habit-card > .todo-error {
   margin: 0;
@@ -661,11 +658,8 @@ const progressTitle = computed(
 }
 @container (max-width: 440px) {
   .todo-habit-card.todo-panel {
-    padding: 14px;
+    padding: 12px;
     gap: 10px 8px;
-  }
-  .todo-habit-card .todo-habit-card-heading {
-    grid-column: 1 / 3;
   }
   .todo-habit-card .todo-habit-card-icon {
     width: 38px;
@@ -674,66 +668,29 @@ const progressTitle = computed(
     font-size: 23px;
   }
   .todo-habit-card .todo-habit-card-progress {
-    grid-column: 1 / -1;
     margin-inline-start: 0;
   }
-  .todo-habit-card .todo-habit-card-record {
-    grid-column: 1 / -1;
-    grid-row: 3;
-  }
-  .todo-habit-card.is-checkin .todo-habit-card-heading {
-    grid-column: 1;
-  }
   .todo-habit-card.is-checkin .todo-habit-card-progress {
-    grid-column: 1;
     margin-inline-start: 50px;
   }
-  .todo-habit-card.is-checkin .todo-habit-card-record {
-    grid-column: 2;
-    grid-row: 1 / 3;
+  .todo-habit-card .todo-habit-card-record > .ant-btn {
+    min-width: 60px;
+    padding-inline: 7px;
+  }
+  .todo-habit-card .todo-habit-card-record > .todo-habit-unit {
+    max-width: 4em;
   }
 }
-@media (max-width: 600px) {
-  .todo-habit-card.todo-panel {
-    grid-template-columns: minmax(0, 1fr) auto 28px;
-    padding: 14px;
-    gap: 10px 8px;
-  }
-  .todo-habit-card .todo-habit-card-heading {
-    grid-column: 1 / 3;
-    grid-row: 1;
-  }
-  .todo-habit-card .todo-habit-card-menu.ant-btn {
-    grid-column: 3;
-    grid-row: 1;
-    width: 28px;
-    min-width: 28px;
-  }
-  .todo-habit-card .todo-habit-card-progress {
+@container (max-width: 343px) {
+  .todo-habit-card:not(.is-checkin) .todo-habit-card-progress {
     grid-column: 1 / -1;
-    grid-row: 2;
-    margin: 0;
   }
-  .todo-habit-card .todo-habit-card-record {
+  .todo-habit-card:not(.is-checkin) .todo-habit-card-record {
     grid-column: 1 / -1;
     grid-row: 3;
-    margin: 0;
-    justify-self: end;
-  }
-  .todo-habit-card.is-checkin .todo-habit-card-heading {
-    grid-column: 1;
   }
   .todo-habit-card.is-checkin .todo-habit-card-progress {
-    grid-column: 1;
-    margin-inline-start: 50px;
-  }
-  .todo-habit-card.is-checkin .todo-habit-card-record {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    align-self: center;
-  }
-  .todo-habit-card.is-checkin .todo-habit-card-menu.ant-btn {
-    grid-row: 1 / 3;
+    margin-inline-start: 0;
   }
 }
 </style>

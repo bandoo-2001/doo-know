@@ -99,9 +99,11 @@ defineExpose({
 
 <template>
   <section class="inbox-view">
-    <h3>统一收集箱</h3>
-    <p>这里汇总 00-Inbox 下的资料和未分配清单的任务。关联项目和加入阅读列表会保留原件。</p>
-    <form class="tile" @submit.prevent="capture">
+    <div class="ui-section-heading">
+      <h3 class="section-title">统一收集箱</h3>
+      <span class="hint">00-Inbox · 未分配清单的任务</span>
+    </div>
+    <form class="tile idea-capture" @submit.prevent="capture">
       <input
         aria-label="想法标题"
         placeholder="想法标题（可选）"
@@ -112,12 +114,13 @@ defineExpose({
       <textarea
         aria-label="想法正文"
         placeholder="记下想法，支持 Markdown"
-        rows="3"
+        rows="1"
+        :class="{ expanded: !!idea }"
         v-model="idea"
         :disabled="sending"
         maxlength="32000"
       />
-      <div class="line">
+      <div class="ui-toolbar">
         <button type="submit" class="accent" :disabled="sending || !idea.trim()">
           {{ sending ? '保存中…' : '保存想法' }}
         </button>
@@ -125,7 +128,7 @@ defineExpose({
         <button type="button" @click="emit('quick', 'task')">新建任务</button>
       </div>
     </form>
-    <div class="line">
+    <div class="line inbox-filters">
       <input
         type="search"
         v-model="query"
@@ -137,32 +140,45 @@ defineExpose({
       </select>
       <label><input type="checkbox" v-model="unassigned" />仅待分流</label>
       <strong>{{ filtered.length }} 项</strong>
+      <div class="ui-toolbar">
+        <select v-if="data.projects.length" aria-label="分流到项目" v-model="projectId">
+          <option value="">选择目标项目</option>
+          <option v-for="p in data.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
+        </select>
+        <button @click="emit('projects')">
+          {{ data.projects.length ? '管理项目' : '创建项目' }}
+        </button>
+      </div>
     </div>
-    <div class="line">
-      <select v-if="data.projects.length" aria-label="分流到项目" v-model="projectId">
-        <option value="">选择目标项目</option>
-        <option v-for="p in data.projects" :key="p.id" :value="p.id">{{ p.name }}</option>
-      </select>
-      <button @click="emit('projects')">
-        {{ data.projects.length ? '管理项目' : '创建项目' }}
-      </button>
-    </div>
+    <p class="hint">关联项目或加入阅读列表后，原件会留在原处。</p>
     <p role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
     <p v-if="!filtered.length">暂无符合条件的收集项。</p>
     <article v-for="item in filtered.slice(0, limit)" class="tile" :key="item.key">
-      <small
-        >{{ labels[item.section] }} · {{ item.projectNames.join('、') || '未关联项目'
-        }}{{ item.inReading ? ' · 已加入阅读' : '' }}</small
-      >
-      <div class="line">
-        <button v-if="item.id" class="item" @click="emit('open', item)">{{ item.title }}</button>
+      <div class="inbox-content">
+        <button
+          v-if="item.id"
+          class="inbox-title"
+          :title="item.path || item.title"
+          @click="emit('open', item)"
+        >
+          {{ item.title }}
+        </button>
         <a
           v-else
           :href="'/api/library-files/download?path=' + encodeURIComponent(item.path)"
           download
           >下载 · {{ item.title }}</a
         >
+        <small
+          >{{ labels[item.section] }} · {{ item.projectNames.join('、') || '未关联项目'
+          }}{{ item.inReading ? ' · 已加入阅读' : '' }}</small
+        >
+        <small v-if="item.path && !item.path.startsWith('00-Inbox/' + item.title)">{{
+          item.path
+        }}</small>
+      </div>
+      <div class="ui-toolbar">
         <button
           v-if="project"
           :disabled="saving || project[item.section].includes(item.reference)"
@@ -174,22 +190,105 @@ defineExpose({
           稍后阅读
         </button>
       </div>
-      <small v-if="item.path">{{ item.path }}</small>
     </article>
     <button v-if="limit < filtered.length" @click="limit += 25">加载更多收集项</button>
   </section>
 </template>
 <style scoped>
-.inbox-view form input,
-.inbox-view form textarea {
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 8px;
+.inbox-view .idea-capture {
+  display: grid;
+  grid-template-columns: minmax(125px, 1fr) minmax(180px, 2fr) auto;
+  align-items: start;
+  gap: 8px;
+  background: var(--surface);
 }
-.inbox-view form textarea {
+.idea-capture :is(input, textarea) {
+  width: 100%;
+  background: var(--panel);
+}
+.idea-capture textarea {
   resize: vertical;
+  height: var(--ui-control);
+}
+.idea-capture textarea:is(:focus, .expanded) {
+  min-height: 6em;
+}
+.inbox-filters .ui-toolbar {
+  margin-inline-start: auto;
+}
+.inbox-filters select {
+  max-width: min(200px, 100%);
+}
+.inbox-view article.tile {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 4px;
+  justify-content: space-between;
+}
+.inbox-content {
+  min-width: 0;
 }
 .inbox-view small {
+  display: block;
   color: var(--muted);
+  font-size: var(--ui-caption);
+}
+.inbox-content .inbox-title {
+  background: transparent;
+  border: 0;
+  text-align: left;
+  min-height: 28px;
+  padding: 2px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.inbox-content .inbox-title:hover {
+  color: var(--blue);
+}
+.inbox-view article .ui-toolbar {
+  flex: none;
+}
+@media (max-width: 960px) {
+  .inbox-view .idea-capture {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .idea-capture .ui-toolbar {
+    grid-column: 1/-1;
+  }
+  .inbox-filters .ui-toolbar {
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 600px) {
+  .inbox-view .idea-capture {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inbox-view article.tile {
+    flex-wrap: wrap;
+  }
+  .inbox-view .ui-toolbar button {
+    padding-inline: 8px;
+  }
+  .inbox-view .idea-capture .ui-toolbar {
+    gap: 4px;
+  }
+  .idea-capture .ui-toolbar button {
+    flex: 1 1 auto;
+    padding-inline: 4px;
+  }
+  .inbox-filters input[type='search'] {
+    flex: 1 1 45%;
+  }
+  .inbox-filters > .ui-toolbar {
+    width: 100%;
+  }
+  .inbox-filters .ui-toolbar select {
+    flex: 1;
+  }
 }
 </style>

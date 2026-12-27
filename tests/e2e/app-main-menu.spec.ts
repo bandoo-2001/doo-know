@@ -8,6 +8,7 @@ import {
   goToToDooSection,
   openToDooDirectory,
   closeToDooDirectory,
+  selectToDooContext,
   selectToDooQuickView,
   returnFromToDoo,
 } from '../support/to-doo-navigation';
@@ -30,6 +31,7 @@ test('To Doo owns one navigation while returning restores the DooKnow menu', asy
   await goToToDooSection(page, 'focus');
   await expect(page).toHaveURL(/appSection=focus/);
   await goToToDooSection(page, 'settings');
+  await selectToDooContext(page, '偏好');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');
   await expect(app.getByLabel('显示时区', { exact: true })).toBeVisible();
@@ -88,7 +90,7 @@ test('returning to DooKnow preserves the mounted note draft and reentering an ap
 test('cancelled app settings navigation and return retain both the route and the unsaved form', async ({
   page,
 }) => {
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');
   const zone = app.getByLabel('显示时区', { exact: true });
@@ -117,17 +119,30 @@ test('cancelling browser back from unsaved app settings restores its URL and per
 }) => {
   await page.goto('/?view=apps&app=to-doo&appSection=tasks');
   await goToToDooSection(page, 'settings');
+  const index = page.getByRole('navigation', { name: 'To Doo 设置分类' });
+  await expect(page.locator('.todo-settings')).toBeVisible();
+  const compact = await index.isVisible();
+  if (compact) await selectToDooContext(page, '偏好');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');
   const zone = app.getByLabel('显示时区', { exact: true });
   await zone.fill('Etc/GMT+6');
+  if (compact) {
+    await page.goBack();
+    await expect(index).toBeVisible();
+  }
   const original = page.url();
   await page.goBack();
   const confirmation = page.getByRole('dialog', { name: '尚有未保存内容', exact: true });
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: '继续编辑', exact: true }).click();
   await expect(page).toHaveURL(original);
+  if (compact) await selectToDooContext(page, '偏好');
   await expect(zone).toHaveValue('Etc/GMT+6');
+  if (compact) {
+    await page.goBack();
+    await expect(index).toBeVisible();
+  }
   await page.goBack();
   await expect(confirmation).toBeVisible();
   await confirmation.getByRole('button', { name: '放弃更改并离开', exact: true }).click();
@@ -141,8 +156,9 @@ test('the default app hub remains reachable and unpinned app cards restore the l
   await page.goto('/?view=apps');
   await page
     .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: '博客', exact: true }) })
+    .filter({ has: page.getByRole('heading', { name: '发布中心', exact: true }) })
     .click();
+  await page.locator('.app-section-tabs').getByRole('button',{name:'博客',exact:true}).click();
   await showMainMenu(page);
   await page
     .getByRole('navigation', { name: '博客 主菜单', exact: true })
@@ -165,7 +181,7 @@ test('the default app hub remains reachable and unpinned app cards restore the l
   await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
   await page
     .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: '博客', exact: true }) })
+    .filter({ has: page.getByRole('heading', { name: '发布中心', exact: true }) })
     .click();
   await expect(page).toHaveURL(/appSection=articles/);
 });

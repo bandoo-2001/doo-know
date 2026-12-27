@@ -318,9 +318,9 @@ for (const job of jobs)
             padding = Math.max(24, Math.min(80, 24 + (available - 1280) / 8));
             maxPage = 1664 + 2 * padding;
           } else if (item.section === 'habits') {
-            padding = width <= 600 ? 16 : width <= 1100 ? 24 : 40;
-            top = width <= 600 ? 20 : 28;
-            maxPage = 1440;
+            padding = width <= 800 ? 14 : 32;
+            top = width <= 800 ? 14 : 22;
+            maxPage = 1184;
           } else if (item.section === 'settings' && width >= 1100) {
             maxPage = 62 * rem + 176 + 2 * padding;
           }

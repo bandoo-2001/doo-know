@@ -89,7 +89,7 @@ test('phone shortcuts reach stable destinations and the menu opens the same app 
 
 test('tab navigation preserves the unsaved settings leave confirmation', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const navigation = tabs(page);
   await expectBottomNavigation(page, navigation);
   await expandToDooGroup(page, '日期与提醒');

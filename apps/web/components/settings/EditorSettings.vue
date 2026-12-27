@@ -148,7 +148,7 @@ function reset() {
             style="min-width: 150px"
           />
         </div>
-        <div class="settings-row settings-row-switch">
+        <div class="settings-row">
           <div>
             <label for="pref-saving">自动保存原文</label>
             <p class="settings-muted">普通笔记停止输入后保存到服务器。已分享的内容也会更新。</p>

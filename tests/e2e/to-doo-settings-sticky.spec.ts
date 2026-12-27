@@ -30,7 +30,7 @@ test('long settings retain a reachable save action and clear modal hit targets i
       const before = await settings(page);
       try {
         await page.setViewportSize(viewport);
-        await page.goto('/?view=apps&app=to-doo&appSection=settings');
+        await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
         await page.evaluate(
           ({ key, theme }) => {
             const previous = JSON.parse(localStorage.getItem(key) || '{}');

@@ -347,6 +347,11 @@ const lists = computed(
 watch(() => props.section, section => { if (section === 'overview') void props.model.ensureListCatalog(); }, { immediate: true });
 const listById = computed(() => new Map(lists.value.map(list => [list.id, list])));
 const goals = computed(() => lists.value.filter((list) => list.kind === 'goal'));
+const nextGoalTask = computed(() => {
+  if (goals.value.length !== 1) return;
+  const goalId = goals.value[0]!.id;
+  return items.value.find(item => item.task.listId === goalId && toDooPending(item.status));
+});
 const ordinaryLists = computed(() => lists.value.filter((list) => list.kind !== 'goal'));
 const ordinaryListRows = computed(() => toDooListRows(lists.value).filter(row => row.list.kind !== 'goal'));
 const recentOutcomes = computed(
@@ -517,6 +522,40 @@ const matrixGroups = computed(() => {
   return groups;
 });
 const { windowed: matrixWindows, vTaskBlock: vMatrixBlock } = useBlockWindow(matrixGroups, 56, 6);
+const matrixRoot = ref<HTMLElement>();
+const matrixCompact = ref(false);
+const chosenQuadrant = ref<string>();
+const visibleQuadrant = computed(() =>
+  chosenQuadrant.value ?? matrixGroups.value.find(zone => zone.items.length)?.tone ?? quadrants[0]!.tone,
+);
+watch(matrixRoot, (root, _, cleanup) => {
+  if (!root) return;
+  const measure = () => { matrixCompact.value = root.clientWidth > 0 && root.clientWidth < 610; };
+  measure();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(root);
+  cleanup(() => observer.disconnect());
+});
+function selectQuadrantKey(event: KeyboardEvent, index: number) {
+  const targets: Record<string, number> = {
+    ArrowLeft: (index + 3) % 4,
+    ArrowRight: (index + 1) % 4,
+    ArrowDown: (index + 2) % 4,
+    ArrowUp: (index + 2) % 4,
+    Home: 0,
+    End: 3,
+  };
+  const next = targets[event.key];
+  if (next === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
+  event.preventDefault();
+  chosenQuadrant.value = quadrants[next]!.tone;
+  (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus();
+}
+function followClassifiedTask(item: ToDooItem) {
+  const target = matrixGroups.value.find(zone => zone.items.some(row => row.key === item.key));
+  if (target) chosenQuadrant.value = target.tone;
+}
 function select(id: string) {
   state.selectedIds = state.selectedIds.includes(id)
     ? state.selectedIds.filter((v) => v !== id)
@@ -645,7 +684,7 @@ async function setQuadrant(item: ToDooItem, index: number) {
   if (!(await guardToDooTaskAction(props.model, [item.task.id], confirmAction, { includeDescendants: false }))) return;
   const task = state.snapshot?.tasks.find((entry) => entry.id === item.task.id);
   if (!task) return;
-  await props.model.execute({
+  const saved = await props.model.execute({
     action: 'update_task',
     payload: {
       id: item.task.id,
@@ -653,11 +692,13 @@ async function setQuadrant(item: ToDooItem, index: number) {
       patch: { importance: index < 2 ? 'important' : 'normal', urgentOverride: index % 2 === 0 },
     },
   });
+  if (saved) followClassifiedTask(item);
 }
 async function resetQuadrant(item: ToDooItem) {
   if (!(await guardToDooTaskAction(props.model, [item.task.id], confirmAction, { includeDescendants: false }))) return;
   const task = state.snapshot?.tasks.find((entry) => entry.id === item.task.id);
-  if (task) await props.model.execute({ action: 'update_task', payload: { id: task.id, expectedRevision: task.revision, patch: { urgentOverride: null } } });
+  if (task && await props.model.execute({ action: 'update_task', payload: { id: task.id, expectedRevision: task.revision, patch: { urgentOverride: null } } }))
+    followClassifiedTask(item);
 }
 async function bulk(
   operation:
@@ -910,7 +951,7 @@ function saveView() {
       <div class="todo-section-title todo-goals-heading">
         <h2>我的目标</h2>
       </div>
-      <div class="todo-goals">
+      <div class="todo-goals" :class="{ 'has-single-goal': goals.length === 1 }">
         <ACard v-for="goal in goals" :key="goal.id" class="todo-goal" role="article">
           <header class="todo-goal-header">
             <span class="todo-goal-icon"><ToDooListIcon :list="goal" :size="24" /></span>
@@ -998,6 +1039,25 @@ function saveView() {
             <AButton type="link" @click="emit('create', undefined, undefined, { listId: goal.id })"
               >＋ 添加行动</AButton
             >
+          </div>
+          <div v-if="goals.length === 1 && state.snapshot?.statistics.byList[goal.id]?.total" class="todo-goal-next">
+            <span>下一步</span>
+            <AButton
+              v-if="nextGoalTask"
+              type="link"
+              :aria-label="'打开下一步行动 ' + nextGoalTask.title"
+              @click="nextGoalTask && emit('open', nextGoalTask)"
+            >{{ nextGoalTask.title }}</AButton>
+            <AButton
+              v-else-if="state.snapshot.statistics.byList[goal.id].completed < state.snapshot.statistics.byList[goal.id].total"
+              type="link"
+              @click="emit('list', goal.id)"
+            >查看目标中的待办</AButton>
+            <AButton
+              v-else
+              type="link"
+              @click="emit('create', undefined, undefined, { listId: goal.id })"
+            >＋ 添加行动</AButton>
           </div>
           <footer class="todo-goal-details">
             <span v-if="goal.goalDate"
@@ -1496,7 +1556,7 @@ function saveView() {
 
     </div>
     <template v-else-if="section === 'board'">
-      <nav class="todo-task-jumps" aria-label="看板列概览">
+      <nav class="todo-task-jumps todo-board-jumps" aria-label="看板列概览">
         <AButton
           v-for="column in boardWindows"
           :key="column.id"
@@ -1505,7 +1565,7 @@ function saveView() {
           ><ToDooTaskValueLabel v-if="boardBy === 'status' || boardBy === 'priority'" :kind="boardBy" :value="column.id" /><template v-else><ToDooListIcon v-if="boardBy === 'list' && listById.has(column.id)" :list="listById.get(column.id)!" :size="16" />{{ column.name }}</template> {{ column.count }}</AButton
         >
       </nav>
-      <div class="todo-board">
+      <div class="todo-board" role="region" aria-label="任务看板" tabindex="0">
         <section
           v-for="column in boardWindows"
           :key="column.id"
@@ -1648,19 +1708,32 @@ function saveView() {
       </div></template
     >
     <template v-else-if="section === 'matrix'">
-      <nav class="todo-task-jumps" aria-label="象限概览">
-        <AButton
+      <div v-if="matrixCompact" class="todo-matrix-tabs" role="tablist" aria-label="切换象限">
+        <button
           v-for="(zone, index) in matrixWindows"
           :key="zone.tone"
-          type="text"
-          @click="jumpTo('todo-quadrant-' + zone.tone)"
-          >{{ zone.name }} {{ zone.items.length }}</AButton
+          type="button"
+          role="tab"
+          :id="'todo-matrix-tab-' + zone.tone"
+          :class="'todo-matrix-tab-' + zone.tone"
+          :aria-selected="visibleQuadrant === zone.tone"
+          :aria-controls="'todo-quadrant-' + zone.tone"
+          :tabindex="visibleQuadrant === zone.tone ? 0 : -1"
+          @click="chosenQuadrant = zone.tone"
+          @keydown="selectQuadrantKey($event, index)"
+          @dragover.prevent
+          @drop="dropQuadrant($event, index)"
         >
-      </nav>
-      <div class="todo-quadrants">
+          <span>{{ zone.name }}</span><strong>{{ zone.items.length }}</strong>
+        </button>
+      </div>
+      <div ref="matrixRoot" class="todo-quadrants" :class="{ 'is-compact': matrixCompact }">
         <section
           v-for="(zone, index) in matrixWindows"
           :key="index"
+          v-show="!matrixCompact || visibleQuadrant === zone.tone"
+          :role="matrixCompact ? 'tabpanel' : undefined"
+          :aria-labelledby="matrixCompact ? 'todo-matrix-tab-' + zone.tone : undefined"
           class="todo-panel todo-quadrant"
           :id="'todo-quadrant-' + zone.tone"
           :class="'todo-quadrant-' + zone.tone"
@@ -1676,7 +1749,7 @@ function saveView() {
               zone.items.length
             }}</span>
           </div>
-          <div class="todo-quadrant-items">
+          <div class="todo-quadrant-items" :tabindex="matrixCompact ? 0 : undefined">
             <div v-for="block in zone.blocks" :key="block.key" v-matrix-block="block.key"
               :style="block.show ? undefined : { height: block.height + 'px' }">
               <div
@@ -1856,8 +1929,51 @@ function saveView() {
   margin: 0 0 16px;
 }
 .todo-overview-goals .todo-goals {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--ui-gap);
+}
+.todo-goal-overview { width: min(100%, 1440px); margin-inline: auto; }
+.todo-goal-next {
+  display: flex;
+  align-items: baseline;
+  gap: var(--todo-space-8);
+  min-width: 0;
+}
+.todo-goal-next > span {
+  flex-shrink: 0;
+  color: var(--todo-muted);
+  font-size: var(--ui-caption);
+}
+.todo-goal-next .ant-btn {
+  min-width: 0;
+  min-height: var(--ui-control);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  justify-content: flex-start;
+  padding-inline: 0;
+}
+@container (min-width: 852px) {
+  .has-single-goal .todo-goal:only-child :deep(.ant-card-body) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-areas: "heading progress" "date next";
+    align-items: center;
+    min-height: 0;
+    gap: var(--ui-gap) var(--todo-space-32);
+    padding: var(--todo-space-24);
+  }
+  .has-single-goal .todo-goal-header { grid-area: heading; }
+  .has-single-goal .todo-goal-progress,
+  .has-single-goal .todo-goal-start { grid-area: progress; margin-top: 0; }
+  .has-single-goal .todo-goal-next { grid-area: next; }
+  .has-single-goal .todo-goal-details { grid-area: date; padding-top: 0; border: 0; }
+  .has-single-goal .todo-goal-percentage {
+    color: var(--todo-accent);
+    font-size: var(--ui-title);
+    font-weight: 600;
+  }
 }
 .todo-overview-goals .todo-goal {
   min-width: 0;

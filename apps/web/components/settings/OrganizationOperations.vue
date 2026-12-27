@@ -201,6 +201,7 @@ onMounted(() => void load());
 onBeforeUnmount(() => {
   alive = false;
 });
+defineExpose({hasUnsavedChanges:()=>locked.value, requestLeave:()=>!busy.value && (!pending || confirm('有尚未确认结果的整理操作，仍要离开吗？'))});
 </script>
 <template>
   <section class="settings-card">

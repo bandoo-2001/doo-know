@@ -153,8 +153,20 @@ const historyScroller = ref<HTMLElement>(),
   loadingMore = ref(false),
   pageError = ref('');
 const narrowTimer = useMediaQuery('(max-width: 600px)'),
-  wideFocus = useMediaQuery('(min-width: 1600px)'),
+  wideFocus = ref(false),
   timerSettings = ref(false);
+// The available pane can shrink without a window resize, e.g. when a reader opens.
+watch(focusRoot, (root, _, cleanup) => {
+  if (!root) return;
+  const measure = () => {
+    if (root.clientWidth) wideFocus.value = root.clientWidth >= 1320;
+  };
+  measure();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(root);
+  cleanup(() => observer.disconnect());
+});
 watch(narrowTimer, (narrow) => {
   if (!narrow) timerSettings.value = false;
 });

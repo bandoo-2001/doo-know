@@ -23,6 +23,23 @@
 }
 .mindmap-controls button {
   padding: 6px 10px;
+  min-height: var(--ui-control, 34px);
+  white-space: nowrap;
+}
+.mindmap-controls button:first-child {
+  color: var(--blue, #4566c6);
+  background: var(--blue-soft, #edf1fa);
+}
+@media (max-width: 540px), (max-height: 440px) {
+  .mindmap-controls {
+    top: 6px;
+    right: 6px;
+    max-width: calc(100% - 12px);
+    overflow-x: auto;
+  }
+  .mindmap-controls button {
+    padding-inline: 8px;
+  }
 }
 .mindmap-popup {
   box-sizing: border-box;

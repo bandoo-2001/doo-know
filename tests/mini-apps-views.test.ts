@@ -5,8 +5,11 @@ import * as Vue from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as mini from '../apps/web/studio/mini';
 import * as agenda from '../apps/web/studio/project-agenda';
+import * as ai from '../shared/ai-contracts';
+import * as sites from '../shared/personal-sites';
 import * as fields from '../shared/mini-fields';
 import * as light from '../shared/light-apps';
+import * as tools from '../shared/personal-tools';
 import * as sha from '../shared/sha256';
 import * as studio from '../shared/studio';
 
@@ -36,9 +39,17 @@ function load(name: string) {
   }
   const modules: Record<string, unknown> = {
     vue: Vue,
+    '../components/Icon.vue': { default: { render: () => null } },
+    '../../../shared/personal-tools': tools,
+    './tools/ToolBuilder.vue': {default: {render:()=>null}},
+    './tools/ToolOptions.vue': {default: {render:()=>null}},
+    './tools/presets': {},
+    './RecordActions.vue': { default: { render: () => null } },
     '../api': { api },
     './mini': mini,
     './project-agenda': agenda,
+    '../../../shared/ai-contracts': ai,
+    '../../../shared/personal-sites': sites,
     '../../../shared/studio': studio,
     '../../../shared/mini-fields': fields,
     '../../../shared/light-apps': light,
@@ -76,7 +87,7 @@ async function mount(name: string, props: Record<string, unknown>) {
     nextSibling: () => null,
     patchProp() {},
   });
-  const app = renderer.createApp(component, props);
+  const app = renderer.createApp({ render: () => Vue.h(component, { ...props }) });
   app.mount({});
   close = () => app.unmount();
   await Vue.nextTick();
@@ -212,6 +223,144 @@ it('keeps AI requests pending until an explicit result is submitted and the serv
   expect(api.mock.calls.filter((c) => c[0].endsWith('/step')).at(-1)?.[2]).toMatchObject({
     analysis: { text: '核对名单', confirmed: true },
   });
+});
+it('restores projects and saved sites by ID without writing a new history entry', async () => {
+  const projects = ['A', 'B'].map((name) => ({
+    id: mini.uuid(),
+    name,
+    notes: [],
+    tasks: name === 'B' ? ['1', '2', '3', '4'] : [],
+    files: [],
+    journal: [],
+  }));
+  const onSelect = vi.fn();
+  const input = Vue.reactive({
+    entries: [],
+    data: { ...studio.emptyStudio(), projects },
+    todo: {
+      settings: { timeZone: 'UTC' },
+      tasks: [
+        { id: '1', listId: 'work' },
+        { id: '2', listId: 'work' },
+        { id: '3', listId: 'old' },
+        { id: '4', listId: 'removed' },
+        { id: '5', listId: 'home' },
+      ],
+      lists: [
+        { id: 'work', name: '工作' },
+        { id: 'home', name: '个人' },
+        { id: 'old', archivedAt: '2026-01-01' },
+        { id: 'removed', deletedAt: '2026-01-01' },
+      ],
+    },
+    selected: projects[1].id,
+    onSelect,
+  });
+  const state = await mount('Projects', input);
+  expect(state.project.value.id).toBe(projects[1].id);
+  expect(state.taskLists.value).toEqual([{ id: 'work', name: '工作' }]);
+  input.selected = projects[0].id;
+  await Vue.nextTick();
+  expect(state.project.value.id).toBe(projects[0].id);
+  expect(state.taskLists.value).toEqual([]);
+  input.selected = mini.uuid();
+  await Vue.nextTick();
+  expect(state.unavailable.value).toBe(true);
+  expect(onSelect).not.toHaveBeenCalled();
+  close?.();
+  const site = { id: mini.uuid(), title: '站点', pages: [] };
+  const response = {
+    items: [{ site }],
+    directory: [site],
+    domains: [],
+    scope: 'test',
+    mail: false,
+  };
+  api.mockResolvedValue(response);
+  const saved = await mount('Sites', { entries: [], selected: site.id, onSelect });
+  expect(api.mock.calls[0][0]).toBe('/api/studio/sites?selected=' + site.id);
+  expect(saved.current.value.id).toBe(site.id);
+  expect(onSelect).not.toHaveBeenCalled();
+});
+it('restores only saved forms and preserves edits when the host echoes a local selection', async () => {
+  const { state, saved } = await apps();
+  state.active.value.spec.title = '未保存';
+  state.restoreSelection(saved.id);
+  expect(state.active.value.spec.title).toBe('未保存');
+  state.restoreSelection(mini.uuid());
+  expect(state.message.value).toContain('不存在');
+  expect(state.active.value).toBeUndefined();
+  state.restoreSelection(saved.id);
+  expect(state.active.value.spec.title).toBe(saved.spec.title);
+});
+it('restores scoped Mini filters on back and refresh, and sends only opaque view IDs to navigation', async () => {
+  const session = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => session.get(key),
+    setItem: (key: string, value: string) => session.set(key, value),
+  });
+  const first = mini.newTable('a', [mini.newField('名称'), mini.newField('日期', '日期')]),
+    second = mini.newTable('b');
+  first.rows = mini.importRows(first, [
+    ['名称', '日期'],
+    ['私密筛选', '2035-01-01'],
+  ]);
+  const named = {
+    ...mini.defaultView(),
+    name: '私人视图',
+    mode: '日历' as const,
+    filter: '私密筛选',
+  };
+  first.views.push(named);
+  const db = { id: mini.uuid(), name: '库', tables: [first, second] };
+  const location = Vue.reactive({ database: db.id, table: first.id, savedView: '' });
+  const onLocate = vi.fn((next) => Object.assign(location, next));
+  const props = {
+    scope: 'test',
+    data: { ...studio.emptyStudio(), databases: [db] },
+    links: [],
+    files: [],
+    location,
+    onLocate,
+  };
+  const state = await mount('MiniData', props);
+  Object.assign(state.view.value, { filter: '手动筛选', sort: first.fields[0].id, desc: true });
+  await Vue.nextTick();
+  state.chooseView(named);
+  await Vue.nextTick();
+  expect(location.savedView).toBe(mini.viewKey(first, named));
+  expect(JSON.stringify(onLocate.mock.calls)).not.toMatch(/私人|私密|手动/);
+  Object.assign(location, { table: second.id, savedView: '' });
+  await Vue.nextTick();
+  expect(state.view.value).toEqual(mini.defaultView());
+  Object.assign(location, { table: first.id, savedView: mini.viewKey(first, named) });
+  await Vue.nextTick();
+  expect(state.view.value).toEqual(named);
+  expect(state.month.value).toBe('2035-01');
+  location.savedView = '';
+  await Vue.nextTick();
+  expect(state.view.value.filter).toBe('手动筛选');
+  close?.();
+  const restored = await mount('MiniData', props);
+  expect(restored.view.value).toMatchObject({
+    filter: '手动筛选',
+    sort: first.fields[0].id,
+    desc: true,
+  });
+  restored.field.value.name = '未保存';
+  const target = { value: second.id };
+  restored.switchContext({ target }, '表');
+  expect(target.value).toBe(first.id);
+  expect(restored.hasUnsavedChanges()).toBe(true);
+  close?.();
+  const other = await mount('MiniData', { ...props, scope: 'another' });
+  expect(other.view.value).toEqual(mini.defaultView());
+  location.savedView = 'a'.repeat(64);
+  await Vue.nextTick();
+  expect(other.unavailable.value).toBe('已保存视图');
+  location.table = mini.uuid();
+  await Vue.nextTick();
+  expect(other.unavailable.value).toBe('数据表');
 });
 it('previews and commits a linked package in an empty workspace exactly once', async () => {
   const data = Vue.reactive(studio.emptyStudio()),

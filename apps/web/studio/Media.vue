@@ -4,7 +4,11 @@ import { sha256Hex } from '../../../shared/sha256';
 import { api, ApiError } from '../api';
 import { uuid } from './mini';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
-const props = defineProps<{ entries: TreeEntry[]; scope: string }>();
+const props = defineProps<{
+  entries: TreeEntry[];
+  scope: string;
+  mode?: 'reading' | 'ocr';
+}>();
 const emit = defineEmits<{ open: [id: string] }>();
 const chapters = ref<{ title: string; text: string }[]>([]),
   chapter = ref(0),
@@ -37,6 +41,26 @@ function requestLeave() {
   );
 }
 defineExpose({ hasUnsavedChanges, requestLeave });
+const formats = [
+  {
+    kind: 'image',
+    title: '图片识别',
+    accept: 'image/png,image/jpeg,image/webp',
+    note: 'PNG、JPEG、WebP · 上传到当前服务识别',
+  },
+  {
+    kind: 'media',
+    title: '音视频',
+    accept: 'audio/*,video/*',
+    note: '本机播放 · 可加载 VTT 字幕和记录时间点',
+  },
+  { kind: 'book', title: '电子书', accept: '.epub', note: 'EPUB · 本机阅读、章节书签和选区摘录' },
+] as const;
+const choices = computed(() =>
+  formats.filter((item) => !props.mode || (props.mode === 'ocr') === (item.kind === 'image')),
+);
+const mediaName = ref('');
+const manual = ref(false);
 const selectedMedia = ref<File>();
 const transcript = ref('');
 const folders = computed(() => [
@@ -107,19 +131,29 @@ async function choose(event: Event) {
   const input = event.target as HTMLInputElement,
     file = input.files?.[0];
   input.value = '';
-  if (
-    !active ||
-    !file ||
-    busy.value ||
-    pending.value ||
-    ((text.value || recognition.value) && !confirm('更换文件并清空当前摘录？'))
-  )
+  if (!active || !file || busy.value || pending.value) return;
+  const book = /\.epub$/i.test(file.name);
+  const image = file.type
+    ? /^image\/(png|jpe?g|webp)$/i.test(file.type)
+    : /\.(png|jpe?g|webp)$/i.test(file.name);
+  const media = file.type
+    ? /^(audio|video)\//i.test(file.type)
+    : /\.(m4[av]|mp[34]|webm|ogg|opus|wav|aac|flac|mov)$/i.test(file.name);
+  if (props.mode === 'ocr' && (book || !image)) {
+    message.value = '请选择 PNG、JPEG 或 WebP 图片。';
     return;
+  }
+  if (props.mode === 'reading' && !book && !media) {
+    message.value = '请选择 EPUB、音频或视频文件。';
+    return;
+  }
+  if ((text.value || recognition.value) && !confirm('更换文件并清空当前摘录？')) return;
   clear();
+  mediaName.value = file.name;
   title.value = file.name.slice(0, 100);
   text.value = '';
   await run(async () => {
-    if (/\.epub$/i.test(file.name)) {
+    if (book) {
       const loaded = await (await import('./epub')).readBook(file);
       const key =
         'dooknow.book:' +
@@ -136,7 +170,7 @@ async function choose(event: Event) {
       bookKey.value = key;
       chapter.value = loaded[previous] ? previous : 0;
       chapters.value = loaded;
-    } else if (file.type.startsWith('image/')) {
+    } else if (props.mode === 'ocr' || file.type.startsWith('image/')) {
       const image = await createImageBitmap(file);
       if (!active) {
         image.close();
@@ -260,73 +294,232 @@ function bookmark() {
 }
 </script>
 <template>
-  <p>
-    EPUB
-    和音视频在浏览器读取。选中图片后将上传到当前服务器进行文字识别。保存为笔记后可使用全文检索。
-  </p>
-  <input
-    type="file"
-    accept=".epub,image/png,image/jpeg,image/webp,audio/*,video/*"
-    :disabled="busy || !!pending"
-    @change="choose"
-  />
-  <p role="status">{{ busy ? '处理中…' : message }}</p>
-  <section class="tile" v-if="recognition">
-    <h3>待核对的识别文字</h3>
-    <pre class="ocr-preview">{{ recognition }}</pre>
-    <button @click="appendRecognition">追加识别结果</button>
-    <button
-      @click="
-        recognition = '';
-        message = '已忽略识别结果，保留当前摘录。';
-      "
-    >
-      忽略识别结果
-    </button>
-  </section>
-  <template v-if="chapters.length">
-    <div class="line">
-      <select v-model="chapter" aria-label="章节">
-        <option v-for="(c, i) in chapters" :value="i" :key="i">{{ c.title }}</option>
-      </select>
-      <button @click="bookmark">保存书签</button
-      ><button @mousedown.prevent @click="annotate">摘录选区</button>
+  <section class="media-room">
+    <div class="ui-section-heading">
+      <h3 class="section-title">
+        {{ mode === 'ocr' ? '图片识别' : mode === 'reading' ? '电子书与音视频' : '媒体与识别' }}
+      </h3>
+      <button v-if="mode !== 'ocr' && !mediaName && !manual" class="quiet" @click="manual = true">
+        手动写摘录
+      </button>
     </div>
-    <article class="epub-body">{{ chapters[chapter].text }}</article></template
-  >
-  <template v-if="url"
-    ><video ref="player" :src="url" controls playsinline>
-      <track v-if="subtitle" :src="subtitle" kind="subtitles" default label="字幕" />
-    </video>
-    <div class="line">
-      <label>加载 VTT 字幕<input type="file" accept=".vtt" @change="caption" /></label
-      ><button @click="stamp">插入时间点</button
-      ><button :disabled="busy || !!transcript" @click="run(transcribe)">转录会议录音</button>
-    </div></template
-  >
-  <div class="line">
-    <input v-model="title" placeholder="笔记名称" /><select v-model="folder" aria-label="保存目录">
-      <option value="00-Inbox">收集箱</option>
-      <option v-for="f in folders.filter((f) => f !== '00-Inbox')" :key="f">{{ f }}</option></select
-    ><button
-      v-if="!pending"
-      :disabled="busy || !!recognition || !text.trim() || !title.trim()"
-      @click="save"
+    <div class="media-choices">
+      <label
+        v-for="item in choices"
+        :key="item.title"
+        class="ui-panel media-choice"
+        :class="{ unavailable: busy || !!pending }"
+      >
+        <input
+          type="file"
+          :aria-label="item.title"
+          :accept="item.accept"
+          :disabled="busy || !!pending"
+          @change="choose"
+        />
+        <svg
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path
+            v-if="item.kind === 'image'"
+            d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5M7 9h10M7 12h8M7 15h6"
+          />
+          <path
+            v-else-if="item.kind === 'media'"
+            d="M9 7v10l8-5Z M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0"
+          />
+          <path v-else d="M12 6C9 3 4 3 2 4v15c3-1 7-1 10 2 3-3 7-3 10-2V4c-3-1-7-1-10 2Zm0 0v15" />
+        </svg>
+        <strong>{{ item.title }}</strong>
+        <small>{{ item.note }}</small>
+        <span>选择文件</span>
+      </label>
+    </div>
+    <p class="hint" v-if="!mediaName && mode === 'ocr'">
+      选图后自动识别。核对并修改文字后，可选择目录保存为笔记。
+    </p>
+    <p class="hint" v-else-if="!mediaName">
+      音视频转录需另行确认。识别或摘录的文字存为笔记后可全文搜索。
+    </p>
+    <p v-else class="media-current">当前文件 · {{ mediaName }}</p>
+    <p role="status">{{ busy ? '处理中…' : message }}</p>
+    <section class="tile" v-if="recognition">
+      <h3>待核对的识别文字</h3>
+      <pre class="ocr-preview">{{ recognition }}</pre>
+      <button @click="appendRecognition">追加识别结果</button>
+      <button
+        @click="
+          recognition = '';
+          message = '已忽略识别结果，保留当前摘录。';
+        "
+      >
+        忽略识别结果
+      </button>
+    </section>
+    <template v-if="chapters.length">
+      <div class="line">
+        <select v-model="chapter" aria-label="章节">
+          <option v-for="(c, i) in chapters" :value="i" :key="i">{{ c.title }}</option>
+        </select>
+        <button @click="bookmark">保存书签</button
+        ><button @mousedown.prevent @click="annotate">摘录选区</button>
+      </div>
+      <article class="epub-body">{{ chapters[chapter].text }}</article></template
     >
-      保存为笔记
-    </button>
-    <template v-else>
-      <span>待核对 · {{ pending.folderPath }}/{{ pending.fileName }}</span>
-      <button :disabled="busy" @click="save">核对上次保存</button>
-      <button :disabled="busy" @click="dismissPending">放弃核对</button>
-    </template>
-    <button v-if="lastSaved && !pending" :disabled="busy" @click="emit('open', lastSaved.id)">
-      查看已保存的笔记
-    </button>
-  </div>
-  <textarea v-model="text" placeholder="记录摘录或核对识别文字" rows="8"></textarea>
+    <template v-if="url"
+      ><video ref="player" :src="url" controls playsinline>
+        <track v-if="subtitle" :src="subtitle" kind="subtitles" default label="字幕" />
+      </video>
+      <div class="line">
+        <label>加载 VTT 字幕<input type="file" accept=".vtt" @change="caption" /></label
+        ><button @click="stamp">插入时间点</button
+        ><button :disabled="busy || !!transcript" @click="run(transcribe)">转录会议录音</button>
+      </div></template
+    >
+    <div class="ui-panel media-draft" v-if="mediaName || manual || text || pending || lastSaved">
+      <h3>
+        {{ mode === 'ocr' ? '核对识别文字' : mode === 'reading' ? '摘录与转录' : '摘录与识别文字' }}
+      </h3>
+      <textarea
+        v-model="text"
+        aria-label="摘录正文"
+        :placeholder="mode === 'ocr' ? '核对识别文字' : '记录摘录或核对识别文字'"
+        rows="7"
+      ></textarea>
+      <div class="line">
+        <input aria-label="笔记名称" v-model="title" placeholder="笔记名称" /><select
+          v-model="folder"
+          aria-label="保存目录"
+        >
+          <option value="00-Inbox">收集箱</option>
+          <option v-for="f in folders.filter((f) => f !== '00-Inbox')" :key="f">
+            {{ f }}
+          </option></select
+        ><button
+          v-if="!pending"
+          class="accent"
+          :disabled="busy || !!recognition || !text.trim() || !title.trim()"
+          @click="save"
+        >
+          保存为笔记
+        </button>
+        <template v-else>
+          <span>待核对 · {{ pending.folderPath }}/{{ pending.fileName }}</span>
+          <button :disabled="busy" @click="save">核对上次保存</button>
+          <button :disabled="busy" @click="dismissPending">放弃核对</button>
+        </template>
+        <button v-if="lastSaved && !pending" :disabled="busy" @click="emit('open', lastSaved.id)">
+          查看已保存的笔记
+        </button>
+      </div>
+    </div>
+  </section>
 </template>
 <style scoped>
+.media-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--ui-gap);
+  margin: 18px 0;
+}
+.media-room .media-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  padding: clamp(16px, 2.2vw, 28px);
+}
+.media-choice svg {
+  color: var(--blue);
+}
+.media-choice strong {
+  font-size: var(--ui-section);
+}
+.media-choice small {
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: auto;
+}
+.media-choice span {
+  font-weight: 600;
+  color: var(--blue);
+  background: var(--blue-soft);
+  padding: 6px 11px;
+  border-radius: var(--ui-radius);
+}
+.media-choice input[type='file'] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.media-choice.unavailable {
+  opacity: 0.6;
+}
+.media-choice:not(.unavailable):hover {
+  border-color: var(--blue);
+  background: var(--surface);
+}
+.media-choice:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.media-room .media-current {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.media-draft :is(input, select) {
+  flex: 1 1 170px;
+}
+.media-draft .line {
+  margin-bottom: 0;
+}
+@media (min-width: 761px) {
+  .media-room .media-choice:only-child {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 14px;
+    row-gap: 4px;
+  }
+  .media-choice:only-child :is(svg, span) {
+    grid-row: 1 / 3;
+  }
+  .media-choice:only-child span {
+    grid-column: 3;
+  }
+}
+@media (max-width: 760px) {
+  .media-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .media-room .media-choice {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .media-choice small {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .media-choice span {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
 .ocr-preview {
   max-height: 24dvh;
   overflow: auto;
@@ -344,6 +537,7 @@ textarea {
   max-height: 50dvh;
   overflow: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   line-height: 2;
   font-size: 17px;
 }

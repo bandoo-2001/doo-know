@@ -1,3 +1,4 @@
+import { activeSettingsCategory } from '../support/to-doo-navigation';
 import { readFile } from 'node:fs/promises';
 import { toDooEntitySchemas } from '../../shared/to-doo-contracts';
 import { test, expect } from '../support/browser-test';
@@ -18,10 +19,7 @@ test('preference tabs avoid a repeated heading and keep dirty feedback from movi
     await route.abort();
   });
   await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
-  await expect(page.getByRole('tab', { name: '偏好', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '偏好')).toBeVisible();
   await expect(page.getByRole('heading', { name: '日常偏好', exact: true })).toHaveCount(0);
   const surface = page.locator('.todo-settings-preferences');
   const header = surface.locator('.todo-settings-preferences-heading');

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import SelectionNotes from './SelectionNotes.vue';
+import Icon from './Icon.vue';
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
   getDocument,
@@ -10,7 +11,7 @@ import {
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-const props = defineProps<{ bytes: ArrayBuffer; id:string; title:string; sourceVersion?: string; initialPage?:number }>();
+const props = defineProps<{ bytes: ArrayBuffer; id:string; title:string; sourceVersion?: string; initialPage?:number; toolsOpen?: boolean }>();
 const emit = defineEmits<{ ready: []; error: [message: string] }>();
 GlobalWorkerOptions.workerSrc = workerUrl;
 const selectionNotes = ref<InstanceType<typeof SelectionNotes>>();
@@ -104,25 +105,35 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="pdf-panel">
+  <div class="pdf-panel" :class="{ 'tools-open': toolsOpen }">
     <nav aria-label="PDF 阅读工具">
-      <button type="button" :disabled="page <= 1" @click="page--">上一页</button>
-      <span role="status">{{ page }} / {{ pdf?.numPages ?? '…' }}</span>
-      <button type="button" :disabled="!pdf || page >= pdf.numPages" @click="page++">下一页</button>
-      <label
-        >缩放
-        <select v-model="zoom">
-          <option :value="0.75">75%</option>
-          <option :value="1">适应宽度</option>
-          <option :value="1.25">125%</option>
-          <option :value="1.5">150%</option>
-          <option :value="2">200%</option>
-        </select></label
-      >
-      <button type="button" @click="textMode=!textMode">{{textMode?'查看原件':'文字与批注'}}</button>
+      <div class="pdf-paging">
+        <button type="button" aria-label="上一页" title="上一页" :disabled="page <= 1" @click="page--">
+          <Icon name="back" :size="16" /><span>上一页</span>
+        </button>
+        <span role="status">{{ page }} / {{ pdf?.numPages ?? '…' }}</span>
+        <button type="button" aria-label="下一页" title="下一页" :disabled="!pdf || page >= pdf.numPages" @click="page++">
+          <span>下一页</span><Icon name="forward" :size="16" />
+        </button>
+        <button type="button" class="pdf-mode" @click="textMode = !textMode">
+          {{ textMode ? '查看原件' : '文字与批注' }}
+        </button>
+      </div>
+      <div class="pdf-tools">
+        <slot />
+        <label v-if="!textMode">缩放
+          <select v-model="zoom">
+            <option :value="0.75">75%</option>
+            <option :value="1">适应宽度</option>
+            <option :value="1.25">125%</option>
+            <option :value="1.5">150%</option>
+            <option :value="2">200%</option>
+          </select>
+        </label>
+      </div>
     </nav>
     <SelectionNotes ref="selectionNotes" :source="id" :source-version="sourceVersion" :title="title" :page="page" :pages="pdf?.numPages" :target="textPage" @resume="p=>page=p" />
-    <article v-if="textMode" ref="textPage" style="white-space:pre-wrap;overflow:auto;padding:16px;line-height:1.9">{{plain}}</article>
+    <article v-if="textMode" ref="textPage">{{ plain }}</article>
     <div v-show="!textMode" ref="viewer" class="pdf-scroll"><div ref="paper" class="pdf-paper"></div></div>
   </div>
 </template>
@@ -132,25 +143,77 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+}
+nav, .pdf-paging, .pdf-tools, nav label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 nav {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
+  font-size: 13px;
 }
+.pdf-paging > span {
+  padding-inline: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+nav :slotted(a),
 nav button,
 nav select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: var(--ui-control, 36px);
+  min-width: var(--ui-control, 36px);
+  font: inherit;
+  cursor: pointer;
   padding: 4px 8px;
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--ui-radius, 8px);
 }
+nav :slotted(a) { display: none; text-decoration: none; }
+.pdf-mode,
+nav button:not(:disabled):hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.pdf-mode { white-space: nowrap; }
 nav button:disabled {
   opacity: 0.5;
+  cursor: default;
+}
+article {
+  flex: 1;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.9;
+  padding: 16px;
+}
+.pdf-panel :deep(.selection-notes) {
+  max-height: 32%;
+  overflow-y: auto;
+}
+@media (max-width: 720px) {
+  nav { padding: 4px 6px; gap: 4px; }
+  .pdf-paging, .pdf-tools { width: 100%; gap: 4px; }
+  .pdf-tools { justify-content: space-between; flex-wrap: wrap; }
+  nav :slotted(a) { display: inline-flex; }
+  nav button:not(.pdf-mode) { padding-inline: 0; }
+  .pdf-mode { margin-left: auto; }
+  .pdf-paging button span,
+  .pdf-panel:not(.tools-open) .pdf-tools,
+  .pdf-panel:not(.tools-open) :deep(.progress-action) { display: none; }
+  .pdf-panel:not(.tools-open) :deep(.selection-notes) { padding-block: 0; }
 }
 .pdf-scroll {
   flex: 1;

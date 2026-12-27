@@ -71,7 +71,8 @@ async function toggleMenu() {
   menuPanel.value?.querySelector<HTMLButtonElement>("[aria-current='page'], button")?.focus();
 }
 watch(
-  () => [props.definition.id, props.definition.activeId],
+  // Background refreshes can rebuild the menu without changing the active page.
+  [() => props.definition.id, () => props.definition.activeId],
   () => closeMenu(),
 );
 function select(item: WorkspaceMainMenuItem) {

@@ -36,6 +36,14 @@ beforeEach(async () => {
     await readFile(new URL('../apps/web/to-doo-context-navigation.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } },
   ).outputText;
+  const catalog = ts.transpileModule(
+    await readFile(new URL('../apps/web/app-catalog.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const catalogModule = await page.evaluate(
+    (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
+    catalog,
+  );
   const contextModule = await page.evaluate(
     (code) => URL.createObjectURL(new Blob([code], { type: 'text/javascript' })),
     contextSource,
@@ -84,6 +92,7 @@ beforeEach(async () => {
       state.visible = 'C';
     },
     source
+      .replace(/['"]\.\/app-catalog['"]/, JSON.stringify(catalogModule))
       .replace("'./to-doo-context-navigation'", JSON.stringify(contextModule))
       .replace('"./to-doo-context-navigation"', JSON.stringify(contextModule)),
   );

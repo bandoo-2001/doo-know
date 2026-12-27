@@ -73,17 +73,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AModal centered class="note-backlinks-dialog" :open="true" title="提及此笔记" :width="640" :footer="null" @cancel="emit('close')">
+  <AModal centered class="note-backlinks-dialog" :open="true" title="提及此笔记" :width="matches.length ? 640 : 460" :footer="null" @cancel="emit('close')">
     <div class="note-backlinks" :aria-busy="busy">
-      <p class="backlinks-description">
-        查找其他笔记中指向当前笔记的链接。结果分批检查，较大或暂时无法读取的笔记会跳过。
+      <p v-if="!matches.length && !busy && !message" class="backlinks-empty">
+        {{ nextCursor ? '本批暂未找到引用，可继续查找。' : '已检查的笔记中没有指向本篇的链接。' }}
       </p>
-      <p v-if="checked || skipped || !busy" class="backlinks-progress" role="status">
-        已检查 {{ checked }} 篇<span v-if="skipped">，跳过 {{ skipped }} 篇</span>。
-        <span v-if="nextCursor">查找尚未完成，请继续查找。</span>
-        <span v-else-if="!busy && !message"
-          >当前笔记清单已查完<span v-if="skipped">，跳过的笔记可能还有提及</span>。</span
-        >
+      <p v-if="checked || skipped || busy" class="backlinks-progress" role="status">
+        <span v-if="busy">正在查找…</span>
+        <span v-else-if="matches.length">{{ matches.length }} 篇引用 · </span>
+        已检查 {{ checked }} 篇<span v-if="skipped">，有 {{ skipped }} 篇过大或无法读取，已跳过</span>
+        <span v-if="nextCursor && !busy && matches.length"> · 还有未检查的笔记</span>
       </p>
       <ul v-if="matches.length" class="backlinks-list">
         <li v-for="match in matches" :key="match.id">
@@ -93,10 +92,6 @@ onBeforeUnmount(() => {
           </button>
         </li>
       </ul>
-      <p v-else-if="!busy && !message" class="backlinks-empty">
-        {{ nextCursor ? '已检查的笔记中暂未找到提及。' : '已检查的笔记中未找到提及。' }}
-      </p>
-      <p v-if="busy" role="status" class="backlinks-description">正在查找…</p>
       <p v-if="message" role="alert" class="backlinks-error">{{ message }}</p>
       <div class="backlinks-actions platform-dialog-actions">
         <button type="button" class="btn" @click="emit('close')">关闭</button>
@@ -141,13 +136,16 @@ onBeforeUnmount(() => {
 .note-backlinks {
   color: var(--text);
 }
-.backlinks-description,
-.backlinks-progress,
-.backlinks-empty {
+.backlinks-progress {
   margin: 0 0 14px;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.8;
+}
+.backlinks-empty {
+  margin: 0 0 4px;
+  font-size: var(--ui-body, 14px);
+  line-height: 1.65;
 }
 .backlinks-list {
   max-height: min(50vh, 420px);
@@ -158,6 +156,7 @@ onBeforeUnmount(() => {
 }
 .backlinks-note {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   width: 100%;
   padding: 12px;
@@ -167,13 +166,15 @@ onBeforeUnmount(() => {
   color: var(--text);
   background: transparent;
   cursor: pointer;
+  overflow-wrap: anywhere;
+  border-radius: var(--ui-radius, 8px);
 }
 .backlinks-note:hover,
 .backlinks-note:focus-visible {
-  background: var(--hover, rgba(127, 127, 127, 0.1));
+  background: var(--blue-soft);
 }
 .backlinks-note span {
-  font-size: 11px;
+  font-size: var(--ui-caption, 12px);
   color: var(--muted);
   overflow-wrap: anywhere;
 }

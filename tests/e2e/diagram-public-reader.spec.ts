@@ -68,11 +68,11 @@ test('图形原件下载需在分享设置中明确开启，并可再次关闭',
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const csrf = await (await page.request.get('/api/security/csrf')).json(),
     response = await page.request.post('/api/notes', {
-      headers: { origin: 'http://127.0.0.1:4179', 'x-csrf-token': csrf.token },
+      headers: { origin: new URL(test.info().project.use.baseURL!).origin, 'x-csrf-token': csrf.token },
       data: {
         folderPath: '00-Inbox',
         fileName: 'source-grant-' + crypto.randomUUID() + '.md',
-        content: '# 原件授权设置\n',
+        content: '# 原件授权设置\n\n```mermaid\ngraph TD\nA-->B\n```\n',
         requestId: crypto.randomUUID(),
       },
     });

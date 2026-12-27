@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { test, expect } from '../support/browser-test';
-import { selectToDooContext } from '../support/to-doo-navigation';
+import { activeSettingsCategory, selectToDooContext } from '../support/to-doo-navigation';
 import {
   expandToDooGroup,
   fillToDooDate,
@@ -327,7 +327,7 @@ test('task settings shortcuts open the existing editors with one click', async (
 
 test('preference groups preserve folded values while saving a common setting', async ({ page }) => {
   const before = await (await page.request.get('/api/to-doo/state')).json();
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间' });
   await expect(
     app.getByRole('spinbutton', { name: '任务层级上限', exact: true }),
@@ -350,12 +350,9 @@ test('preference groups preserve folded values while saving a common setting', a
 test('settings sections preserve drafts and keep unrelated forms out of preferences', async ({
   page,
 }) => {
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间' });
-  await expect(app.getByRole('tab', { name: '偏好', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '偏好')).toBeVisible();
   await expect(app.getByRole('heading', { name: '数据与备份', exact: true })).not.toBeVisible();
   const duration = app.getByRole('spinbutton', { name: '默认安排分钟', exact: true });
   await duration.fill('47');
@@ -379,7 +376,7 @@ test('header save reveals a folded invalid preference and accepts a zero break',
   page,
 }) => {
   const before = await (await page.request.get('/api/to-doo/state')).json();
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间' });
   await expandToDooGroup(app, '专注节奏');
   const shortBreak = app.getByRole('spinbutton', { name: '短休息分钟', exact: true });
@@ -411,7 +408,7 @@ for (const restoreOriginal of [false, true]) {
       const submitted = before.settings.defaultDurationMinutes === 43 ? 44 : 43;
       let release = () => {};
       try {
-        await page.goto('/?view=apps&app=to-doo&appSection=settings');
+        await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
         const field = page.getByRole('spinbutton', { name: '默认安排分钟', exact: true });
         await field.fill(String(submitted));
         const gate = new Promise<void>((resolve) => {

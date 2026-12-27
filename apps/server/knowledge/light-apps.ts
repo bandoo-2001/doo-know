@@ -1,3 +1,4 @@
+import { registerPersonalTools } from './personal-tools.js';
 import { publicationScope } from './publication-scope.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -20,6 +21,7 @@ import {
   type LightStep,
 } from '../../../shared/light-apps.js';
 import { enumValues } from '../../../shared/mini-fields.js';
+import type { FormOverview } from '../../../shared/publication-overview.js';
 
 export type LightActions = {
   note: (requestId: string, fileName: string, content: string) => { id: string };
@@ -219,6 +221,29 @@ export function registerLightApps(
  CREATE INDEX IF NOT EXISTS light_app_list ON light_forms(scope);
  `);
   const authority = publicationScope(db, binding, origin);
+  function enqueue(
+    id: string,
+    appId: string,
+    key: string,
+    record: string,
+    spec: LightSpec,
+    version: number,
+    cells: Record<string, string>,
+    fingerprint: string,
+  ) {
+    const steps = applies(spec.rule, cells) ? spec.rule.steps : [];
+    db.prepare(
+      'INSERT INTO light_events(id,app,scope,at,row,steps,title,done,receipt) VALUES(?,?,?,?,?,?,?,?,?)',
+    ).run(id, appId, key, Date.now(), record, JSON.stringify(steps), spec.title, '[]', fingerprint);
+    if (steps.length)
+      db.prepare('INSERT INTO light_event_policy VALUES(?,?,?)').run(
+        id,
+        version,
+        digest(endpoint()?.href || ''),
+      );
+    return steps.length;
+  }
+  registerPersonalTools(app, db, scope, authority, digest, enqueue);
   const studio = (key: string) => {
     const row = db.prepare('SELECT payload FROM personal_studio WHERE scope=?').pluck().get(key);
     if (typeof row !== 'string') throw unavailable();
@@ -263,7 +288,8 @@ export function registerLightApps(
   app.get('/api/studio/apps', async (req) => {
     const key = scope(req);
     const epoch = authority();
-    const summary = (req.query as { summary?: string }).summary === '1';
+    const query = req.query as { summary?: string; overview?: string };
+    const summary = query.summary === '1';
     const apps = summary
       ? []
       : (db
@@ -272,6 +298,30 @@ export function registerLightApps(
           )
           .all(key) as (AppRow & { stamp?: string })[]);
     const data = apps.length ? studio(key) : undefined;
+    const items = apps.map((a) => {
+      const spec = lightSchema.parse(JSON.parse(a.data));
+      let changed = true;
+      try {
+        changed =
+          a.stamp !== epoch.stamp || !data || describe(data, spec).signature !== a.signature;
+      } catch {
+        /* table removed */
+      }
+      if (changed) spec.published = spec.hook = spec.sandboxAppend = false;
+      return { id: a.id, version: a.version, spec, changed };
+    });
+    if (!summary && query.overview === '1') {
+      return {
+        items: items.map(
+          ({ id, spec, changed }): FormOverview => ({
+            id,
+            title: spec.title,
+            published: spec.published,
+            changed,
+          }),
+        ),
+      };
+    }
     const events = db
       .prepare(
         `SELECT e.id,e.app,e.at,e.row,e.steps,e.title,e.done,
@@ -287,18 +337,7 @@ export function registerLightApps(
       analysisReceipt: string | null;
     }[];
     return {
-      items: apps.map((a) => {
-        const spec = lightSchema.parse(JSON.parse(a.data));
-        let changed = true;
-        try {
-          changed =
-            a.stamp !== epoch.stamp || !data || describe(data, spec).signature !== a.signature;
-        } catch {
-          /* table removed */
-        }
-        if (changed) spec.published = spec.hook = spec.sandboxAppend = false;
-        return { id: a.id, version: a.version, spec, changed };
-      }),
+      items,
       events: events.map(({ analysisReceipt, ...e }) => ({
         ...e,
         steps: JSON.parse(e.steps),
@@ -424,30 +463,11 @@ export function registerLightApps(
           const payload = JSON.stringify(data);
           if (t.rows.length > 10000 || Buffer.byteLength(payload) > 1800000)
             throw new HttpError(413, '当前数据表容量不足');
-          const steps = applies(spec.rule, cells) ? spec.rule.steps : [];
           db.prepare('UPDATE personal_studio SET payload=?,version=version+1 WHERE scope=?').run(
             payload,
             row.scope,
           );
-          db.prepare(
-            'INSERT INTO light_events(id,app,scope,at,row,steps,title,done,receipt) VALUES(?,?,?,?,?,?,?,?,?)',
-          ).run(
-            id,
-            row.id,
-            row.scope,
-            Date.now(),
-            record,
-            JSON.stringify(steps),
-            spec.title,
-            '[]',
-            fingerprint,
-          );
-          if (steps.length)
-            db.prepare('INSERT INTO light_event_policy VALUES(?,?,?)').run(
-              id,
-              version,
-              digest(endpoint()?.href || ''),
-            );
+          enqueue(id, row.id, row.scope, record, spec, version, cells, fingerprint);
           return id;
         })
         .immediate();

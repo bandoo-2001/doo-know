@@ -50,13 +50,15 @@ import type {
   ToDooSettings,
 } from '../../../../shared/to-doo-contracts';
 import type { ToDooWorkbench } from '../../to-doo-workbench';
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   model: ToDooWorkbench;
   context?: string;
   contextualNavigation?: boolean;
-}>();
+  hasPage?: boolean;
+}>(), { hasPage: true });
 const emit = defineEmits<{
   'context-change': [value: string];
+  'back-to-categories': [];
   'task-scope': [value: 'archived' | 'trash'];
   'delete-list': [list: ToDooEntityMap['list']];
   'resume-outcome': [operation: ToDooEntityMap['operation']];
@@ -73,7 +75,18 @@ const managedListRows = computed(() => {
     list: current.get(row.list.id)!,
   }));
 });
-const wideNavigation = useMediaQuery('(min-width: 1100px)');
+const narrowScreen = useMediaQuery('(max-width: 839px)');
+const wideNavigation = computed(() => !narrowScreen.value);
+const compactNavigation = computed(() => narrowScreen.value && !props.contextualNavigation);
+const showCategories = computed(() => compactNavigation.value && !props.hasPage);
+const categoryList = ref<HTMLElement>();
+const categoryBack = ref<HTMLButtonElement>();
+const categoryDescriptions: Record<string, string> = {
+  preferences: '默认视图、日期提醒、专注节奏和任务规则',
+  connections: '桌面提醒、手表、日历和 MCP',
+  data: '导出、导入和操作进度',
+  lists: '清单、目标、标签、分组、模板和回收站',
+};
 const settingsTabs = toDooContextEntries('settings').map(({ id, label, icon }) => ({
   key: id,
   label,
@@ -82,7 +95,7 @@ const settingsTabs = toDooContextEntries('settings').map(({ id, label, icon }) =
 const localTab = ref('preferences');
 const activeTab = computed<string>({
   get: () =>
-    props.context === undefined
+    showCategories.value ? '' : props.context === undefined
       ? localTab.value
       : (settingsTabs.find((tab) => tab.key === props.context)?.key ?? 'preferences'),
   set: (key) => {
@@ -91,6 +104,12 @@ const activeTab = computed<string>({
     else emit('context-change', key);
   },
 });
+const category = computed(() => settingsTabs.find((tab) => tab.key === activeTab.value));
+watch(activeTab, (next, previous) => {
+  if (!compactNavigation.value || !visible.value) return;
+  if (next) categoryBack.value?.focus();
+  else categoryList.value?.querySelector<HTMLButtonElement>(`[data-category="${previous}"]`)?.focus();
+}, { flush: 'post' });
 const connectionTabs = [
   { key: 'device', label: '桌面提醒' },
   { key: 'watch', label: '手表' },
@@ -1033,12 +1052,42 @@ defineExpose({
         <AButton type="link" @click="openProgress">查看进度</AButton></template
       >
     </AAlert>
+    <nav
+      v-if="showCategories"
+      ref="categoryList"
+      aria-label="To Doo 设置分类"
+      class="todo-settings-tabs todo-settings-categories"
+    >
+      <button
+        v-for="tab in settingsTabs"
+        :key="tab.key"
+        :data-category="tab.key"
+        :aria-label="tab.label"
+        type="button"
+        @click="activeTab = tab.key"
+      >
+        <span class="todo-settings-icon"><ToDooIcon :name="tab.icon" :size="19" /></span>
+        <span>
+          <strong>{{ tab.label }}</strong>
+          <small v-if="tab.key === 'preferences' && dirty" class="todo-warning">有未保存的更改</small>
+          <small>{{ categoryDescriptions[tab.key] }}</small>
+        </span>
+        <ToDooIcon name="chevron" :size="16" />
+      </button>
+    </nav>
+    <div v-else-if="compactNavigation && category" class="todo-settings-path">
+      <button type="button" ref="categoryBack" aria-label="返回设置分类" @click="emit('back-to-categories')">
+        <ToDooIcon name="back" :size="17" />设置分类
+      </button>
+      <ToDooIcon name="chevron" :size="14" />
+      <h2>{{ category.label }}</h2>
+    </div>
     <SettingsTabs
       v-model="activeTab"
       :tabs="settingsTabs"
       label="To Doo 设置分类"
-      :hide-navigation="contextualNavigation"
-      class="todo-settings-tabs"
+      :hide-navigation="compactNavigation || contextualNavigation"
+      :class="{ 'todo-settings-tabs': !showCategories }"
       :orientation="wideNavigation && !contextualNavigation ? 'vertical' : 'horizontal'"
     >
       <template #label="{ tab }"
@@ -1990,6 +2039,11 @@ defineExpose({
                     >
                   </div>
                 </div>
+                <dl class="todo-structure-guide">
+                  <div><dt>清单</dt><dd>按工作或生活场景归类任务。</dd></div>
+                  <div><dt>目标</dt><dd>设定量化指标，跟踪完成进度。</dd></div>
+                  <div><dt>项目</dt><dd>在「项目空间」汇集资料和关联任务。</dd></div>
+                </dl>
                 <div v-if="managedListRows.length || listQuery" class="todo-list-search">
                   <AInput
                     v-model:value="listQuery"

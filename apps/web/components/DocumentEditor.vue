@@ -505,6 +505,10 @@ onMounted(() => {
         },
         (url) => emit('open-link', url),
         props.shareToken,
+        props.shareToken ? undefined : (id) => {
+          const unit = projection.sourceRange(id);
+          return unit?.kind === 'frontmatter' ? unit.raw : undefined;
+        },
       ),
       guard,
       contextSlots(() => !props.readOnly, scheduleTableTools),

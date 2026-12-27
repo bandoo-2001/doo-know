@@ -5,6 +5,7 @@ import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { api } from '../api';
 import { mismatches } from '../task-checks';
 import { unlinkedChecks } from '../to-doo-capture';
+import Icon from './Icon.vue';
 const props = defineProps<{
   noteId: string;
   syncCheck?: (
@@ -163,24 +164,28 @@ onBeforeUnmount(() => {
   >
     <summary v-if="inline">关联任务 {{ state ? state.done + ' / ' + state.total : '' }}</summary>
     <div class="linked">
-      <div class="bar">
+      <div class="completion">
         <strong role="status">{{
-          state ? '已完成 ' + state.done + ' / ' + state.total : busy ? '正在读取…' : '暂无进度'
+          state ? state.total ? '已完成 ' + state.done + ' / ' + state.total : '暂无关联任务' : busy ? '正在读取…' : '暂无进度'
         }}</strong>
-        <AButton :disabled="busy || !!saving" @click="load()">刷新</AButton>
-        <AButton :disabled="!!saving" @click="emit('pin')">{{
+        <progress
+          v-if="state?.total"
+          :value="state.done"
+          :max="state.total"
+          aria-label="关联任务进度"
+        />
+      </div>
+      <div class="bar">
+        <AButton type="primary" :disabled="!!saving" @click="emit('capture')">新建关联任务</AButton>
+        <AButton :disabled="!!saving" :aria-pressed="pinned" @click="emit('pin')">{{
           pinned ? '取消固定' : '固定到本篇'
         }}</AButton>
-        <AButton type="primary" :disabled="!!saving" @click="emit('capture')">新建关联任务</AButton>
+        <AButton aria-label="刷新" title="刷新" :disabled="busy || !!saving" @click="load()">
+          <template #icon><Icon name="refresh" :size="16" /></template>
+        </AButton>
       </div>
-      <progress
-        v-if="state?.total"
-        :value="state.done"
-        :max="state.total"
-        aria-label="关联任务进度"
-      />
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-if="!inline" class="hint">
+      <p v-if="!inline && state?.total" class="hint">
         只更新 To Doo 的任务状态，保留笔记原文。重复任务显示最早未完成的一期或最近完成的一期。
       </p>
       <details v-if="conflicts.length && !inline">
@@ -210,7 +215,7 @@ onBeforeUnmount(() => {
           {{ t.title }}<small>{{ statuses[t.status] }} {{ t.date }} · 在 To Doo 打开 ↗</small>
         </button>
       </div>
-      <p v-if="state?.total === 0">还没有与本篇笔记关联的任务。</p>
+      <p v-if="state?.total === 0 && !pending.length" class="hint">新建关联任务，或把正文中的未完成事项转为任务。</p>
       <AButton
         v-if="state && state.items.length < state.total"
         :disabled="busy || !!saving"
@@ -218,7 +223,7 @@ onBeforeUnmount(() => {
         >更多任务</AButton
       >
       <template v-else-if="state && pending.length">
-        <h3>正文中的未完成事项</h3>
+        <h3>正文中的未完成事项 · {{ pending.length }}</h3>
         <div v-for="check in pending" :key="check.line" class="row">
           <span>{{ check.text }}</span>
           <AButton :disabled="!!saving" @click="emit('capture', check)">转为任务</AButton>
@@ -244,10 +249,12 @@ onBeforeUnmount(() => {
   max-height: min(24dvh, 220px);
 }
 .linked {
+  container-type: inline-size;
   max-height: 65dvh;
   overflow: auto;
   overscroll-behavior: contain;
 }
+.completion,
 .bar,
 .row {
   display: flex;
@@ -256,9 +263,36 @@ onBeforeUnmount(() => {
   padding: 9px 2px;
 }
 .bar {
+  gap: 6px;
   flex-wrap: wrap;
+  padding-top: 0;
 }
-.bar strong,
+.bar :deep(.ant-btn),
+.row :deep(.ant-btn) {
+  min-height: var(--ui-control, 36px);
+  min-width: var(--ui-control, 36px);
+  padding-inline: 10px;
+  border-radius: var(--ui-radius, 8px);
+}
+.bar :deep(.ant-btn-primary) {
+  margin-right: auto;
+}
+.bar :deep(.ant-btn-icon-only) {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.completion strong {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+@container (max-width: 290px) {
+  .bar :deep(.ant-btn) { padding-inline: 6px; font-size: 13px; }
+}
+@container (max-width: 228px) {
+  .bar :deep(.ant-btn-primary) { width: 100%; }
+}
 .row span,
 .go {
   flex: 1;
@@ -293,10 +327,13 @@ input {
 }
 h3 {
   font-size: 14px;
-  margin: 18px 0 6px;
+  margin: 8px 0;
+  color: var(--text);
 }
 progress {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  width: 0;
   height: 7px;
   accent-color: var(--blue);
 }

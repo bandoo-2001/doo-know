@@ -1,7 +1,7 @@
 import { expandToDooGroup } from '../support/to-doo-ant-controls';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
-import { goToToDooSection } from '../support/to-doo-navigation';
+import { goToToDooSection, selectToDooContext } from '../support/to-doo-navigation';
 
 test('task entry skips other page modules and a failed page can retry without losing the task draft', async ({
   page,
@@ -31,6 +31,7 @@ test('task entry skips other page modules and a failed page can retry without lo
   await goToToDooSection(page, 'settings');
   await expect(app.getByText('暂时无法加载此功能', { exact: true })).toBeVisible();
   await app.getByRole('button', { name: '重试加载功能', exact: true }).click();
+  await selectToDooContext(page, '偏好');
   await expandToDooGroup(app, '日期与提醒');
   await expect(app.getByLabel('显示时区', { exact: true })).toBeVisible();
   await goToToDooSection(page, 'tasks');

@@ -7,6 +7,7 @@ import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { api } from '../api';
 import { filenameResults, mergeSearchResults, type WorkspaceSearchResult } from '../search-results';
 import Icon from './Icon.vue';
+import { appCommands } from '../app-catalog';
 const props = defineProps<{
   entries: TreeEntry[];
   hasNote: boolean;
@@ -58,8 +59,7 @@ const actions = [
   ['template', '从模板新建', 'file'],
   ['task', '新建任务', 'task'],
   ['schedule', '新建日程', 'calendar'],
-  ['ai', 'AI 知识助手', 'sparkles'],
-  ['tasks', '打开 To Doo', 'task'],
+  ['ai', '打开笔记助手侧栏', 'sparkles'],
   ['calendar', '日程日历', 'calendar'],
   ['linked', '本篇关联任务', 'link'],
   ['home', '知识库首页', 'book'],
@@ -117,6 +117,24 @@ const localHits = computed(() => {
 const choices = computed(() => {
   const query = term.value;
   const list: Choice[] = [];
+  const normalize = (value: string) => value.toLowerCase().replace(/\s/g, '');
+  const needle = normalize(query);
+  const destinations = appCommands
+    .filter((item) =>
+      [item.label, '打开' + item.label, item.id.split(':')[1], ...item.aliases.split(' ')].some(
+        (name) => normalize(name).includes(needle),
+      ),
+    )
+    .sort((a, b) => Number(normalize(b.label) === needle) - Number(normalize(a.label) === needle))
+    .map((item) => ({
+      key: item.id,
+      title: '打开' + item.label,
+      icon: item.icon,
+      kind: '操作',
+      detail: '',
+      run: () => emit('command', item.id),
+    }));
+  if (needle && (scope.value === 'actions' || scope.value === 'all')) list.push(...destinations);
   for (const hit of mergeSearchResults(localHits.value, matches.value).slice(0, 15)) {
     const folder = hit.type === 'folder',
       file = hit.type === 'file' || hit.type === 'office';
@@ -157,6 +175,7 @@ const choices = computed(() => {
         id === 'task' || id === 'schedule' ? newTask('', id === 'schedule') : emit('command', id),
     });
   }
+  if (!needle && (scope.value === 'actions' || scope.value === 'all')) list.push(...destinations);
   if (query && (scope.value === 'all' || scope.value === 'tasks'))
     list.push({
       key: 'create',

@@ -142,7 +142,7 @@ test('fixed-zone and fixed-time deadlines respond differently to a display zone 
     await expectDeadline(floatingTitle, '09:30');
     await expectDeadline(legacyTitle, '01:30');
 
-    await page.goto('/?view=apps&app=to-doo&appSection=settings');
+    await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
     const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
     await expandToDooGroup(app, '日期与提醒');
     const displayZone = app.getByLabel('显示时区', { exact: true });

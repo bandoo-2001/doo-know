@@ -89,13 +89,12 @@ export function useNoteTemplates(
     },
     { immediate: true },
   );
-  function toggleAuto() {
-    const key = storageKey.value,
-      p = kind.value;
-    if (!periodic(p) || !key) return;
+  function setAuto(p: Period, directory?: string) {
+    const key = storageKey.value;
+    if (!key) throw Error('请等待工作区载入');
     const next = { ...rules.value };
-    if (next[p]) delete next[p];
-    else if (folder.value) next[p] = folder.value;
+    if (directory) next[p] = directory;
+    else delete next[p];
     localStorage.setItem(key, JSON.stringify(next));
     rules.value = next;
   }
@@ -216,6 +215,7 @@ export function useNoteTemplates(
     changeDate,
     content,
     runAuto,
-    toggleAuto,
+    rules,
+    setAuto,
   };
 }

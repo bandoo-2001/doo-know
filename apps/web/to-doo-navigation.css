@@ -18,8 +18,43 @@
     var(--todo-detail-width));
 }
 .to-doo-workspace.todo-two-level-navigation.todo-task-navigation:not(.todo-navigation-condensed) {
-  --todo-current-directory-width: clamp(var(--todo-directory-nav-width),
-    calc(var(--todo-directory-nav-width) + (100vw - 1600px) / 10), 256px);
+  --todo-current-directory-width: var(--todo-resized-directory-width, clamp(var(--todo-directory-nav-width),
+    calc(var(--todo-directory-nav-width) + (100vw - 1600px) / 10), 256px));
+}
+.to-doo-workspace > .todo-directory-resizer {
+  position: absolute;
+  z-index: 6;
+  top: var(--todo-global-header-height);
+  bottom: 0;
+  left: calc(var(--todo-context-nav-width) - 5px);
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.to-doo-workspace > .todo-directory-resizer::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 3px;
+  height: 32px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--todo-muted) 45%, var(--todo-line));
+}
+.to-doo-workspace > .todo-directory-resizer::after {
+  left: 4px;
+}
+.to-doo-workspace > .todo-directory-resizer:is(:hover, :focus-visible, .dragging)::before,
+.to-doo-workspace > .todo-directory-resizer:is(:hover, :focus-visible, .dragging)::after {
+  background: var(--todo-accent);
+}
+.to-doo-workspace > .todo-directory-resizer:focus-visible {
+  outline-color: var(--todo-accent);
+}
+.to-doo-workspace:has(> .todo-directory-resizer.dragging) {
+  user-select: none;
 }
 .to-doo-workspace.todo-two-level-navigation > .todo-sidebar {
   padding: 0;
@@ -263,6 +298,19 @@
 .to-doo-workspace .todo-task-directory .todo-navigation-list-items .ant-btn {
   flex-shrink: 0;
 }
+/* Preserve a readable label beside the icon and menu even for a deeply nested
+   list. The regular 12px indentation returns when the directory is wider. */
+.to-doo-workspace .todo-navigation-split .todo-navigation-list-items .todo-nav-list-row {
+  padding-inline-start: min(
+    2px + var(--todo-list-depth, 0) * 12px,
+    2px + var(--todo-list-depth, 0) * 4px + max(0px, var(--todo-current-directory-width) - 180px)
+  );
+}
+.to-doo-workspace .todo-navigation-split .todo-nav-list-select .todo-nav-list-name {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: start;
+}
 .todo-nav-list-icon {
   color: color-mix(in srgb, var(--todo-list-color) 76%, var(--todo-ink));
 }
@@ -328,7 +376,8 @@
     --todo-context-nav-width: 0px;
     grid-template-columns: minmax(0, 1fr);
   }
-  .to-doo-workspace.todo-two-level-navigation > .todo-sidebar {
+  .to-doo-workspace.todo-two-level-navigation > .todo-sidebar,
+  .to-doo-workspace.todo-two-level-navigation > .todo-directory-resizer {
     display: none;
   }
   .to-doo-workspace.todo-two-level-navigation.todo-detail-docked > .todo-sidebar {

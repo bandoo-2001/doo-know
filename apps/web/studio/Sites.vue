@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 import {
   published,
@@ -18,7 +18,8 @@ import { uuid } from './mini';
 
 type DirectoryEntry = { id: string; title: string };
 type MailBatch = { scope: string; id: string; article: string; version: number; requestId: string };
-const props = defineProps<{ entries: TreeEntry[] }>();
+const props = defineProps<{ entries: TreeEntry[]; selected?: string }>();
+const emit = defineEmits<{ select: [id: string, replace?: boolean] }>();
 const directory = ref<DirectoryEntry[]>([]),
   report = ref<SiteReport>(),
   scope = ref(''),
@@ -72,31 +73,57 @@ function select(item?: SiteReport) {
   reader.value = '';
   now.value = Date.now();
 }
-async function load(id?: string) {
+let alive = true;
+async function load(id?: string, mode: 'select' | 'restore' | 'replace' = 'select') {
+  const selected = id && siteSchema.shape.id.safeParse(id).success ? id : 'first';
   const data = await api<{
     scope: string;
     items: SiteReport[];
     domains: string[];
     mail: boolean;
     directory: DirectoryEntry[];
-  }>('/api/studio/sites?selected=' + encodeURIComponent(id || 'first'));
+  }>('/api/studio/sites?selected=' + encodeURIComponent(selected));
+  if (!alive || (mode === 'restore' && id !== props.selected)) return;
   directory.value = data.directory;
   mail.value = data.mail;
   domains.value = data.domains;
   scope.value = data.scope;
-  select(data.items[0]);
+  const item = id ? data.items.find((entry) => entry.site.id === id) : data.items[0];
+  select(item);
+  if (id && !item) message.value = '文档站已不存在或无权访问，请重新选择。';
+  if (item && item.site.id !== props.selected)
+    emit('select', item.site.id, !id || mode === 'replace');
 }
+function restoreSelection() {
+  void run(async () => {
+    let id: string | undefined;
+    do {
+      id = props.selected;
+      await load(id, 'restore');
+    } while (alive && id !== props.selected && props.selected !== report.value?.site.id);
+  });
+}
+watch(
+  () => props.selected,
+  (id) => {
+    if ((id || '') !== (report.value?.site.id || '')) restoreSelection();
+  },
+);
 let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
-  void run(() => load());
+  restoreSelection();
   timer = setInterval(() => {
     now.value = Date.now();
   }, 15000);
 });
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => {
+  alive = false;
+  clearInterval(timer);
+});
 function create() {
   if (!requestLeave()) return;
   select();
+  if (props.selected) emit('select', '');
   current.value = {
     id: uuid(),
     title: '我的文档站',
@@ -205,7 +232,7 @@ async function save() {
     scope: scope.value,
     version: report.value?.version || 0,
   });
-  await load(site.id);
+  await load(site.id, 'replace');
   message.value = '站点设置已保存';
 }
 function editReply(c: SiteComment, event: Event) {
@@ -329,9 +356,20 @@ function title(id: string) {
 </script>
 
 <template>
-  <div class="line">
+  <div class="ui-section-heading">
+    <h3 class="section-title">文档站</h3>
+    <span class="hint" v-if="current"
+      >当前状态 ·
+      {{ report?.needsApproval ? '待重新授权' : report?.site.enabled ? '已公开' : '未公开'
+      }}{{ dirty ? ' · 有未保存的修改' : '' }}</span
+    >
+  </div>
+  <div class="line site-actions" role="group" aria-label="文档站管理">
     <button class="accent" @click="create" :disabled="busy || !scope">新建文档站</button>
-    <button @click="requestLeave() && run(() => load(report?.site.id))" :disabled="busy">
+    <button
+      @click="requestLeave() && run(() => load(report?.site.id || selected))"
+      :disabled="busy"
+    >
       重新载入站点
     </button>
     <button
@@ -345,12 +383,15 @@ function title(id: string) {
     </button>
   </div>
   <p v-if="message" role="status">{{ message }}</p>
-  <p v-if="!current">发布独立的文字站点。每个站点可设置主题、域名和文章生效时间。</p>
+  <section v-if="!current && !busy" class="ui-panel">
+    <h3>从笔记创建文档站</h3>
+    <p>先设置站点标题和路径，再添加文章副本。核对正文和公开范围后，选择发布或保留为草稿。</p>
+  </section>
   <p v-if="report?.needsApproval" role="alert">
     绑定、授权或域名已变化。旧公开入口已停止，请核对副本和域名后重新授权。
   </p>
   <div class="line" v-if="report?.site.enabled || report?.needsApproval">
-    <button :disabled="stopping || (busy && !dispatching)" @click="stopNow">
+    <button class="danger" :disabled="stopping || (busy && !dispatching)" @click="stopNow">
       立即关闭已发布站点
     </button>
     <a
@@ -365,104 +406,137 @@ function title(id: string) {
       >访问公开站点</a
     >
   </div>
-  <fieldset v-if="current" :disabled="busy" class="tile">
-    <div class="grid">
-      <label>站点标题<input v-model="current.title" maxlength="120" /></label>
-      <label>路径（2 至 49 位，小写英文开头）<input v-model="current.slug" maxlength="49" /></label>
-      <label>搜索摘要<input v-model="current.summary" maxlength="300" /></label>
-      <label
-        >主题<select v-model="current.theme">
-          <option>青绿</option>
-          <option>靛蓝</option>
-          <option>砂岩</option>
-        </select></label
-      >
-      <label
-        >域名<select v-model="current.domain">
-          <option value="">当前站点</option>
-          <option v-if="domainUnavailable" :value="current.domain">域名未验证</option>
-          <option v-for="d in domains" :key="d">{{ d }}</option>
-        </select></label
-      >
+  <fieldset v-if="current" :disabled="busy" class="tile site-editor">
+    <div class="site-body">
+      <section>
+        <h3>站点设置</h3>
+        <div class="grid">
+          <label>站点标题<input v-model="current.title" maxlength="120" /></label>
+          <label
+            >路径（2 至 49 位，小写英文开头）<input v-model="current.slug" maxlength="49"
+          /></label>
+          <label>搜索摘要<input v-model="current.summary" maxlength="300" /></label>
+          <label
+            >主题<select v-model="current.theme">
+              <option>青绿</option>
+              <option>靛蓝</option>
+              <option>砂岩</option>
+            </select></label
+          >
+        </div>
+        <h3>文章副本</h3>
+        <p>
+          导入后仅发布文本副本，不加载原文图片与附件。开始时间为空的文章保持私有。时间按本设备时区填写。
+        </p>
+        <p>
+          共 {{ current.pages.length }} / {{ maxSitePages }} 篇 ·
+          {{ (siteSize / 1000000).toFixed(2) }} / 1.8 MB
+        </p>
+        <div class="line">
+          <select v-model="note" aria-label="选择文章">
+            <option value="">选择普通笔记</option>
+            <option
+              v-for="e in entries.filter(
+                (e) =>
+                  e.type === 'note' && e.id && (!e.documentType || e.documentType === 'markdown'),
+              )"
+              :key="e.id"
+              :value="e.id"
+            >
+              {{ e.path }}
+            </option>
+          </select>
+          <button
+            :disabled="!note || current.pages.length >= maxSitePages || siteSize >= maxSiteBytes"
+            @click="run(addPage)"
+          >
+            添加文章副本
+          </button>
+        </div>
+        <details v-for="p in current.pages" :key="p.id">
+          <summary>{{ p.title }} · {{ articleStatus(p) }}</summary>
+          <div class="grid">
+            <label>文章标题<input v-model="p.title" maxlength="120" /></label>
+            <label>目录分组<input v-model="p.section" maxlength="80" /></label>
+            <label>摘要<input v-model="p.summary" maxlength="300" /></label>
+            <label
+              >开始时间<input
+                type="datetime-local"
+                :value="stamp(p.start)"
+                @input="p.start = timestamp($event)"
+            /></label>
+            <label
+              >撤回时间<input
+                type="datetime-local"
+                :value="stamp(p.end)"
+                @input="p.end = timestamp($event)"
+            /></label>
+          </div>
+          <textarea
+            v-model="p.markdown"
+            rows="12"
+            style="width: 100%; box-sizing: border-box"
+            :maxlength="maxPageCharacters"
+            aria-label="核对公开正文"
+          ></textarea>
+          <div class="line">
+            <button @click="p.start = Date.now()">保存后立即生效</button
+            ><button @click="p.start = null">转为草稿</button>
+            <button class="danger" @click="removePage(p.id)">移除副本</button>
+            <button
+              v-if="current.subscription && mail && publishedIds.has(p.id)"
+              :disabled="drafts"
+              @click="run(() => notify(p.id))"
+            >
+              通知订阅者
+            </button>
+          </div>
+        </details>
+      </section>
+      <aside class="ui-panel site-preview">
+        <h3>目录预览</h3>
+        <p class="hint">按当前编辑内容预览，包含尚未公开的文章。</p>
+        <strong>{{ current.title || '未命名站点' }}</strong>
+        <p>{{ current.summary }}</p>
+        <p v-if="!current.pages.length">选择普通笔记并添加副本。</p>
+        <details v-for="p in current.pages" :key="p.id">
+          <summary>{{ p.title || '未命名文章' }}</summary>
+          <small>{{ p.section }} · {{ articleStatus(p) }}</small>
+          <pre>{{ p.markdown }}</pre>
+        </details>
+      </aside>
     </div>
-    <div class="line">
-      <label><input type="checkbox" v-model="current.enabled" />公开站点</label>
-      <label><input type="checkbox" v-model="current.comments" />接受评论，先审后发</label>
-      <label
-        ><input
-          type="checkbox"
-          v-model="current.subscription"
-          :disabled="!mail && !current.subscription"
-        />邮件订阅{{ mail ? '' : '（未配置投递）' }}</label
-      >
-    </div>
-    <p>
-      导入后仅发布文本副本，不加载原文图片与附件。开始时间为空的文章保持私有。时间按本设备时区填写。
-    </p>
-    <p>
-      共 {{ current.pages.length }} / {{ maxSitePages }} 篇 ·
-      {{ (siteSize / 1000000).toFixed(2) }} / 1.8 MB
-    </p>
-    <div class="line">
-      <select v-model="note" aria-label="选择文章">
-        <option value="">选择普通笔记</option>
-        <option
-          v-for="e in entries.filter(
-            (e) => e.type === 'note' && e.id && (!e.documentType || e.documentType === 'markdown'),
-          )"
-          :key="e.id"
-          :value="e.id"
-        >
-          {{ e.path }}
-        </option>
-      </select>
-      <button
-        :disabled="!note || current.pages.length >= maxSitePages || siteSize >= maxSiteBytes"
-        @click="run(addPage)"
-      >
-        添加文章副本
-      </button>
-    </div>
-    <details v-for="p in current.pages" :key="p.id">
-      <summary>{{ p.title }} · {{ articleStatus(p) }}</summary>
+    <div class="publish-panel">
+      <h3>公开范围与发布</h3>
       <div class="grid">
-        <label>文章标题<input v-model="p.title" maxlength="120" /></label>
-        <label>目录分组<input v-model="p.section" maxlength="80" /></label>
-        <label>摘要<input v-model="p.summary" maxlength="300" /></label>
         <label
-          >开始时间<input
-            type="datetime-local"
-            :value="stamp(p.start)"
-            @input="p.start = timestamp($event)"
-        /></label>
-        <label
-          >撤回时间<input
-            type="datetime-local"
-            :value="stamp(p.end)"
-            @input="p.end = timestamp($event)"
-        /></label>
-      </div>
-      <textarea
-        v-model="p.markdown"
-        rows="12"
-        style="width: 100%; box-sizing: border-box"
-        :maxlength="maxPageCharacters"
-        aria-label="核对公开正文"
-      ></textarea>
-      <div class="line">
-        <button @click="p.start = Date.now()">保存后立即生效</button
-        ><button @click="p.start = null">转为草稿</button>
-        <button @click="removePage(p.id)">移除副本</button>
-        <button
-          v-if="current.subscription && mail && publishedIds.has(p.id)"
-          :disabled="drafts"
-          @click="run(() => notify(p.id))"
+          >域名<select v-model="current.domain">
+            <option value="">当前站点</option>
+            <option v-if="domainUnavailable" :value="current.domain">域名未验证</option>
+            <option v-for="d in domains" :key="d">{{ d }}</option>
+          </select></label
         >
-          通知订阅者
-        </button>
       </div>
-    </details>
-    <div class="line"><button class="accent" @click="run(save)">保存站点与发布安排</button></div>
+      <div class="line">
+        <label><input type="checkbox" v-model="current.enabled" />公开站点</label>
+        <label><input type="checkbox" v-model="current.comments" />接受评论，先审后发</label>
+        <label
+          ><input
+            type="checkbox"
+            v-model="current.subscription"
+            :disabled="!mail && !current.subscription"
+          />邮件订阅{{ mail ? '' : '（未配置投递）' }}</label
+        >
+      </div>
+      <p role="status">
+        {{
+          current.enabled
+            ? '保存后按每篇文章的时间公开。没有开始时间的文章仍为草稿。'
+            : '保存后站点保持私有，公开入口将关闭。'
+        }}
+      </p>
+      <div class="line"><button class="accent" @click="run(save)">保存站点与发布安排</button></div>
+    </div>
   </fieldset>
   <template v-if="report">
     <details v-if="report.uncertain.length">
@@ -525,3 +599,54 @@ function title(id: string) {
     </details>
   </template>
 </template>
+
+<style scoped>
+.site-actions button {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.site-editor {
+  min-inline-size: 0;
+}
+.site-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(270px, 1fr);
+  gap: var(--ui-pad);
+  align-items: start;
+}
+.site-body .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.site-body select {
+  flex: 1;
+}
+.site-body .line select {
+  max-width: 400px;
+}
+.site-editor .site-preview {
+  background: var(--surface);
+  max-height: 520px;
+  overflow: auto;
+}
+.site-editor .site-preview > strong {
+  display: block;
+  font-size: var(--ui-section);
+  margin-top: 16px;
+}
+.site-preview pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .site-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 650px) {
+  .site-body .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

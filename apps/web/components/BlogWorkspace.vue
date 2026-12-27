@@ -83,6 +83,10 @@ const selected = computed(() => state.details[state.selectedId]);
 const form = computed(() => state.forms[state.selectedId]);
 const posts = computed(() => state.dashboard?.posts || []);
 const postSort = ref('default');
+const focusedPage = computed(() => props.section === 'design' || props.section === 'articles');
+const extraFilters = computed(() =>
+  [postSort.value !== 'default', !!categoryFilter.value, !!tagFilter.value].filter(Boolean).length,
+);
 const visiblePosts = computed(() => {
   const terms = query.value.trim().normalize('NFKC').toLowerCase().split(/\s+/);
   const visible =
@@ -224,6 +228,7 @@ function showArticles(nextFilter = 'all') {
   emit('section', 'articles');
 }
 function clearFilters() {
+  postSort.value = 'default';
   categoryFilter.value = '';
   tagFilter.value = '';
   query.value = '';
@@ -297,7 +302,7 @@ onMounted(() => {
 });
 </script>
 <template>
-  <section class="blog-workspace blog-admin" aria-labelledby="blog-title">
+  <section class="blog-workspace blog-admin" :class="{'blog-focused-page':focusedPage}" aria-labelledby="blog-title">
     <header class="blog-header">
       <div class="blog-heading">
         <button
@@ -315,8 +320,14 @@ onMounted(() => {
         </div>
       </div>
       <div class="blog-header-actions">
+        <button v-if="focusedPage && state.dashboard && !state.dashboard.settings.enabled"
+          class="blog-badge blog-admin-site-state draft site-settings-link" type="button"
+          title="站点尚未开启。开启后已发布内容才会公开。前往站点设置"
+          aria-label="站点未开启，前往设置" @click="emit('section','settings')">
+          <Icon name="lock" :size="14"/>站点未开启<Icon name="forward" :size="12"/>
+        </button>
         <span
-          v-if="state.dashboard"
+          v-else-if="state.dashboard"
           class="blog-badge blog-admin-site-state"
           :class="state.dashboard.settings.enabled ? 'published' : 'draft'"
         >
@@ -329,7 +340,8 @@ onMounted(() => {
           href="/blog"
           target="_blank"
           rel="noopener"
-          >访问站点 <Icon name="share" :size="15" /></a
+          aria-label="访问站点"
+          ><span v-if="focusedPage" class="blog-public-compact">已公开 · </span>访问站点 <Icon name="share" :size="15" /></a
         ><button type="button" class="blog-button primary" @click="picker = true">
           <Icon name="plus" :size="17" /> 选择笔记
         </button>
@@ -356,7 +368,7 @@ onMounted(() => {
       <p>正在加载博客…</p>
     </div>
     <template v-else-if="state.dashboard">
-      <div v-if="!state.dashboard.settings.enabled" class="blog-site-off">
+      <div v-if="!focusedPage && !state.dashboard.settings.enabled" class="blog-site-off">
         <Icon name="lock" :size="18" /><span
           >站点尚未开启。你可以先准备文章，开启后已发布内容才会公开。</span
         ><button type="button" class="blog-text-button" @click="emit('section', 'settings')">
@@ -441,7 +453,7 @@ onMounted(() => {
         <div class="blog-section-title blog-admin-page-heading">
           <div>
             <h2>文章</h2>
-            <p>公开的是发布时的快照。编辑原稿后，手动发布更新。</p>
+            <p v-if="posts.length">公开的是发布时的快照。编辑原稿后，手动发布更新。</p>
           </div>
           <button
             class="blog-icon-button"
@@ -455,9 +467,9 @@ onMounted(() => {
             <Icon name="refresh" :size="18" />
           </button>
         </div>
-        <div class="blog-article-layout" :class="{ 'has-selection': !!state.selectedId }">
+        <div class="blog-article-layout" :class="{ 'has-selection': !!state.selectedId, 'is-empty':!posts.length && !state.selectedId }">
           <aside class="blog-article-list" aria-label="博客文章列表">
-            <div class="blog-admin-toolbar">
+            <div v-if="posts.length" class="blog-admin-toolbar">
               <label class="blog-search"
                 ><Icon name="search" :size="16" /><input
                   v-model="query"
@@ -471,6 +483,9 @@ onMounted(() => {
                 <option value="changes">待发布更新</option>
                 <option value="withdrawn">已下架</option>
               </select>
+              <details class="blog-advanced-filters">
+                <summary><Icon name="filter" :size="15" />分类、标签与排序<span v-if="extraFilters"> · 已选 {{extraFilters}} 项</span></summary>
+                <div>
               <select v-model="postSort" class="blog-state-filter" aria-label="文章排序">
                 <option value="default">默认排序</option>
                 <option value="updated">最近修改</option>
@@ -484,13 +499,15 @@ onMounted(() => {
                 <option value="">全部标签</option>
                 <option v-for="[name,count] in taxonomy.tags" :key="name" :value="name">{{name}}（{{count}}）</option>
               </select>
+                </div>
+              </details>
               <p class="blog-admin-list-count" role="status">
                 {{ visiblePosts.length }} 篇文章<span v-if="visiblePosts.length !== posts.length"
                   >，共 {{ posts.length }} 篇</span
                 >
               </p>
             </div>
-            <div v-if="categoryFilter || tagFilter" class="blog-filter-chip">
+            <div v-if="posts.length && (categoryFilter || tagFilter)" class="blog-filter-chip">
               {{ [categoryFilter, tagFilter && '#' + tagFilter].filter(Boolean).join(' · ')
               }}<button aria-label="清除分类标签过滤" @click="clearFilters">×</button>
             </div>
@@ -500,7 +517,12 @@ onMounted(() => {
               <button v-if="posts.length" class="blog-text-button" @click="clearFilters">
                 清除搜索和筛选
               </button>
-              <button v-else class="blog-text-button" @click="picker = true">从笔记中选稿 →</button>
+              <template v-else>
+                <p>先选择一篇笔记准备草稿，确认发布后才会公开。</p>
+                <button type="button" class="blog-button primary" @click="picker = true">
+                  从笔记中选稿 <Icon name="forward" :size="16" />
+                </button>
+              </template>
             </div>
             <button
               v-for="post in visiblePosts"
@@ -789,7 +811,7 @@ onMounted(() => {
               重新读取文章
             </button>
           </div>
-          <div v-else class="blog-empty blog-select-placeholder">
+          <div v-else-if="posts.length" class="blog-empty blog-select-placeholder">
             <Icon name="book" :size="42" />
             <h3>为一篇好文章，留一个位置</h3>
             <p>选择左侧文章，或从知识库中选一篇笔记。</p>

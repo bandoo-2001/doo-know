@@ -14,7 +14,7 @@ import type {
 import { api } from '../api';
 import { copyText } from '../copy-text';
 
-const props = defineProps<{ folder: string }>();
+const props = defineProps<{ folder: string; inline?:boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const folder = ref(props.folder);
 const fileFilter = ref(''),
@@ -141,17 +141,15 @@ function copy(link: string) {
     message.value = '链接已复制';
   });
 }
+defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
 </script>
 <template>
-  <AModal
-    centered
-    :open="true"
-    :width="650"
-    :footer="null"
-    :closable="!busy"
-    class="resource-publish-modal"
-    :title="folder ? '发布目录资源' : '已发布目录'"
-    @cancel="!busy && emit('close')"
+  <component :is="inline ? 'section' : AModal"
+    v-bind="inline ? {class:'settings-card'} : {
+      centered:true, open:true, width:650, footer:null, closable:!busy,
+      class:'resource-publish-modal', title:folder?'发布目录资源':'已发布目录',
+      onCancel:()=>!busy && emit('close')
+    }"
   >
     <div class="resource-panel">
       <div class="line">
@@ -300,9 +298,10 @@ function copy(link: string) {
         </div>
       </template>
     </div>
-  </AModal>
+  </component>
 </template>
 <style scoped>
+.settings-card .resource-panel { max-height:none; }
 .resource-panel {
   max-height: 70dvh;
   overflow: auto;

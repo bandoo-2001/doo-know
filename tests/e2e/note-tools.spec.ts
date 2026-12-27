@@ -109,6 +109,7 @@ test('daily automation is opt-in, session scoped and does not duplicate a note',
   await palette.fill('今日日记');
   await palette.press('Enter');
   const name = await page.getByLabel('文件名', { exact: true }).inputValue();
+  await page.getByRole('button', { name: '管理周期规则', exact:true }).click();
   await page.getByRole('button', { name: '开启自动创建' }).click();
   await expect(page.getByRole('button', { name: '关闭自动创建' })).toBeVisible();
   const writes: string[] = [];
@@ -127,6 +128,7 @@ test('daily automation is opt-in, session scoped and does not duplicate a note',
   await palette.fill('今日日记');
   await palette.press('Enter');
   await expect(page.getByRole('button', { name: '打开本期笔记' })).toBeVisible();
+  await page.getByRole('button', { name: '管理周期规则', exact:true }).click();
   await page.getByRole('button', { name: '关闭自动创建' }).click();
   expect(writes).toHaveLength(1);
 });

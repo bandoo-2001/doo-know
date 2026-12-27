@@ -110,7 +110,7 @@ test('a lost import response retries the same request identity without duplicate
 test('save preferences is confined to its section and quiet hours follow display timezone', async ({
   page,
 }) => {
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const workspace = app(page),
     save = workspace.getByRole('button', { name: '保存偏好', exact: true });
   await expect(save).toBeVisible();

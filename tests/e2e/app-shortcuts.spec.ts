@@ -8,15 +8,17 @@ import { expandToDooGroup } from '../support/to-doo-ant-controls';
 
 test('pins apps without opening them, retains shortcuts after reload and removes them', async ({ page, context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
+  await page.setViewportSize({width:1280,height:840});
   await page.goto('/?view=apps');
-  await page.getByRole('button', { name: '将博客加入左侧菜单', exact: true }).click();
+  await page.getByRole('button', { name: '将发布中心加入左侧菜单', exact: true }).click();
   await page.getByRole('button', { name: '将To Doo加入左侧菜单', exact: true }).click();
   await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('button', { name: '将博客从左侧菜单移除', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: '将发布中心从左侧菜单移除', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await showMainMenu(page);
   const menu = page.getByRole('navigation', { name: '工作区', exact: true });
-  await menu.getByRole('button', { name: '博客', exact: true }).click();
+  await menu.getByRole('button', { name: '发布中心', exact: true }).click();
+  await page.locator('.app-section-tabs').getByRole('button',{name:'博客',exact:true}).click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await expect(page).toHaveURL(/app=blog/);
   await showMainMenu(page);
@@ -26,11 +28,12 @@ test('pins apps without opening them, retains shortcuts after reload and removes
   await menu.getByRole('button', { name: 'To Doo', exact: true }).click();
   await expect(page.locator('.to-doo-workspace')).toBeVisible();
   await expect(page).toHaveURL(/app=to-doo/);
+  await page.setViewportSize({width:1280,height:840});
   await page.goto('/?view=apps');
-  await page.getByRole('button', { name: '将博客从左侧菜单移除', exact: true }).click();
+  await page.getByRole('button', { name: '将发布中心从左侧菜单移除', exact: true }).click();
   await page.reload();
   await showMainMenu(page);
-  await expect(menu.getByRole('button', { name: '博客', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('button', { name: '发布中心', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('button', { name: 'To Doo', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
   await closeSidebar(page);
@@ -38,8 +41,9 @@ test('pins apps without opening them, retains shortcuts after reload and removes
 
 test('opening a pinned app retains the mounted unsaved note', async ({ page, context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
+  await page.setViewportSize({width:1280,height:840});
   await page.goto('/?view=apps');
-  await page.getByRole('button', { name: '将博客加入左侧菜单', exact: true }).click();
+  await page.getByRole('button', { name: '将发布中心加入左侧菜单', exact: true }).click();
   const original = '# 快捷应用\n\n原文保持不变。\n';
   const note = await openDocumentNote(page, context, original);
   await showSource(page);
@@ -48,7 +52,8 @@ test('opening a pinned app retains the mounted unsaved note', async ({ page, con
   const handle = await editor.elementHandle();
   await showMainMenu(page);
   const menu = page.getByRole('navigation', { name: '工作区', exact: true });
-  await menu.getByRole('button', { name: '博客', exact: true }).click();
+  await menu.getByRole('button', { name: '发布中心', exact: true }).click();
+  await page.locator('.app-section-tabs').getByRole('button',{name:'博客',exact:true}).click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await showMainMenu(page);
   await page.locator('.workspace-footer').getByRole('button', { name: '返回 DooKnow', exact: true }).click();
@@ -60,9 +65,10 @@ test('opening a pinned app retains the mounted unsaved note', async ({ page, con
 
 test('returning to the default menu respects the unsaved To Doo confirmation before opening a pinned app', async ({ page, context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
+  await page.setViewportSize({width:1280,height:840});
   await page.goto('/?view=apps');
-  await page.getByRole('button', { name: '将博客加入左侧菜单', exact: true }).click();
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.getByRole('button', { name: '将发布中心加入左侧菜单', exact: true }).click();
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');
   const zone = app.getByLabel('显示时区', { exact: true });
@@ -78,8 +84,9 @@ test('returning to the default menu respects the unsaved To Doo confirmation bef
   await returnFromToDoo(page);
   await confirm.getByRole('button', { name: '放弃更改并离开', exact: true }).click();
   await showMainMenu(page);
-  await menu.getByRole('button', { name: '博客', exact: true }).click();
+  await menu.getByRole('button', { name: '发布中心', exact: true }).click();
   await closeSidebar(page);
+  await page.locator('.app-section-tabs').getByRole('button',{name:'博客',exact:true}).click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await expect(page).toHaveURL(/app=blog/);
 });

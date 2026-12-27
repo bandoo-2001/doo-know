@@ -89,7 +89,14 @@ for (const size of [{ width: 1440, height: 900 }, { width: 1080, height: 812 }, 
       } else {
         const quadrants = app.locator('.todo-quadrant');
         await expect(quadrants).toHaveCount(4);
-        for (const quadrant of await quadrants.all()) {
+        const tabs = app.getByRole('tablist', { name: '切换象限' }).getByRole('tab');
+        await expect(tabs).toHaveCount(size.width === 390 ? 4 : 0);
+        for (const [index, quadrant] of (await quadrants.all()).entries()) {
+          if (size.width === 390) {
+            await tabs.nth(index).click();
+            await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true');
+          }
+          await expect(quadrant).toBeVisible();
           const rect = (await quadrant.boundingBox())!;
           expect(rect.y + rect.height).toBeLessThanOrEqual(size.height + 1);
         }

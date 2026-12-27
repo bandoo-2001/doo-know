@@ -1,3 +1,4 @@
+import { registerToolDesigner } from './tool-designer.js';
 import { registerApprovals } from './approvals.js';
 import { registerKnowledgeReview } from './knowledge-review.js';
 import { PassThrough } from 'node:stream';
@@ -26,6 +27,7 @@ export function registerAi(
   models: Models,
   studioBinding?: () => string,
 ) {
+  registerToolDesigner(app,models,owner);
   const sweepApprovals = registerApprovals(app, db, runtime, studioBinding, owner);
   registerKnowledgeReview(app, db, runtime);
   registerOfficeCitations(app, db, runtime);

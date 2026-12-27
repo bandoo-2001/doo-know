@@ -1,3 +1,4 @@
+import { openStudio, switchStudio, expectStudio } from '../support/studio-navigation';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../support/browser-test';
@@ -7,13 +8,6 @@ import type { StudioSnapshot } from '../../shared/studio';
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
-async function load(page: Page) {
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const area = page.locator('.studio');
-  await expect(area.locator('.studio-head .status')).toHaveText('已同步');
-  return area;
-}
 async function prepare(page: Page) {
   const csrf = await page.request.get('/api/security/csrf');
   const headers = { origin: new URL(csrf.url()).origin, 'x-csrf-token': (await csrf.json()).token };
@@ -29,9 +23,7 @@ async function prepare(page: Page) {
 }
 test('统一收集箱保存想法，分流到项目与阅读列表后保留原文且不重复关联', async ({ page }) => {
   const { id, name, snapshot } = await prepare(page);
-  const area = await load(page);
-  const open = () => area.getByRole('button', { name: '统一收集箱', exact: true }).click();
-  await open();
+  const area = await openStudio(page, '统一收集箱');
   await area.getByLabel('想法标题').fill(name);
   await area.getByLabel('想法正文').fill('准备第一次核验工作');
   await area.getByRole('button', { name: '保存想法' }).click();
@@ -49,8 +41,8 @@ test('统一收集箱保存想法，分流到项目与阅读列表后保留原�
   const original = await (await page.request.get('/api/notes/' + project.notes[0])).json();
   expect(original.content).toContain('准备第一次核验工作');
   expect(original.relativePath).toBe('00-Inbox/' + name + '.md');
-  await load(page);
-  await open();
+  await page.reload();
+  await expectStudio(page, '统一收集箱');
   await area.getByLabel('搜索收集箱').fill(name);
   await expect(row).toHaveCount(1);
   await area.getByLabel('仅待分流').check();
@@ -71,13 +63,16 @@ test('项目关联日程可从地图打开目标项目和正确日期，动态�
   });
   expect(block.ok()).toBeTruthy();
   const key = 'block:' + (await block.json()).ids[0];
-  const area = await load(page);
+  const area = await openStudio(page, '关系地图');
   const choose = async (label: string) =>
     area.getByRole('button', { name: label, exact: true }).click();
-  await choose('关系地图');
   await area.getByLabel('筛选关系节点').fill(name);
   await area.getByLabel('关系起点').selectOption('project:' + id);
   await choose('打开起点');
+  await expectStudio(page, '项目空间');
+  await expect(page).toHaveURL((url) => url.searchParams.get('project') === id);
+  await page.reload();
+  await expectStudio(page, '项目空间');
   await expect(area.getByLabel('项目', { exact: true })).toHaveValue(id);
   await area.getByText('关联资料和任务', { exact: true }).click();
   await area.getByLabel('查找日程日期').fill(start.date);
@@ -85,8 +80,7 @@ test('项目关联日程可从地图打开目标项目和正确日期，动态�
   await area.getByRole('checkbox', { name: new RegExp(title) }).check();
   await expect(area.locator('.studio-head .status')).toHaveText('已同步');
   expect((await snapshot()).data.projects.find((p) => p.id === id)?.calendar).toEqual([key]);
-  await load(page);
-  await choose('关系地图');
+  await switchStudio(page, '关系地图');
   await area.getByLabel('筛选关系节点').fill(title);
   await area.getByLabel('关系起点').selectOption(key);
   await choose('打开起点');
@@ -139,8 +133,7 @@ test('跨目录搜索属性只显示选中目录，权限中心停止单篇分�
   const visitor = await browser.newContext({ baseURL });
   try {
     expect((await visitor.request.get(url)).status()).toBe(200);
-    const area = await load(page);
-    await area.getByRole('button', { name: '跨目录笔记', exact: true }).click();
+    const area = await openStudio(page, '跨目录笔记');
     await area.getByLabel('筛选笔记属性').fill(marker);
     const rows = area.locator('.structured tbody tr');
     await expect(rows).toHaveCount(2);
@@ -152,7 +145,7 @@ test('跨目录搜索属性只显示选中目录，权限中心停止单篇分�
       .getByRole('checkbox', { name: '30-Knowledge/个人知识管理/方法', exact: true })
       .check();
     await expect(rows).toHaveCount(2);
-    await area.getByRole('button', { name: '资料与隐私', exact: true }).click();
+    await switchStudio(page, '公开范围');
     const control = area
       .locator('.line')
       .filter({ has: area.page().getByRole('button', { name: note.relativePath, exact: true }) });

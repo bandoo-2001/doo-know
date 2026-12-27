@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
-import { selectToDooContext, goToToDooSection } from '../support/to-doo-navigation';
+import { activeSettingsCategory, selectToDooContext, goToToDooSection } from '../support/to-doo-navigation';
 
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
@@ -12,33 +12,28 @@ test('settings tabs preserve deep links through history and reload within the sh
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expect(app.locator('.todo-settings-tabs')).toHaveCount(1);
   await expect(app.locator('.todo-page-heading h1')).toHaveText('设置');
-  await expect(app.getByRole('tab', { name: '提醒与连接', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '提醒与连接')).toBeVisible();
   await expect(app.getByRole('button', { name: '保存偏好', exact: true })).toHaveCount(0);
   await selectToDooContext(page, '清单管理');
-  await expect(app.getByRole('tab', { name: '清单管理', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '清单管理')).toBeVisible();
   await page.reload();
-  await expect(app.getByRole('tab', { name: '清单管理', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '清单管理')).toBeVisible();
   await selectToDooContext(page, '数据与恢复');
   await expect(app.getByRole('button', { name: '导出 JSON', exact: true })).toBeVisible();
+  const compact = await app.getByRole('button', { name: '返回设置分类' }).isVisible();
+  const index = app.getByRole('navigation', { name: 'To Doo 设置分类' });
   await page.goBack();
-  await expect(app.getByRole('tab', { name: '清单管理', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  if (compact) {
+    await expect(index).toBeVisible();
+    await page.goBack();
+  }
+  await expect(activeSettingsCategory(page, '清单管理')).toBeVisible();
   await page.goForward();
-  await expect(app.getByRole('tab', { name: '数据与恢复', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  if (compact) {
+    await expect(index).toBeVisible();
+    await page.goForward();
+  }
+  await expect(activeSettingsCategory(page, '数据与恢复')).toBeVisible();
 });
 test('calendar view controls preserve the anchor and task layouts remain in the task view picker', async ({
   page,

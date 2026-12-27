@@ -24,12 +24,13 @@ const emit = defineEmits<{ edit: [kind: EditorKind]; read: []; split: [enabled: 
     </button>
     <button
       type="button"
+      aria-label="Markdown 源码"
       :disabled="disabled"
       :aria-pressed="!reading && kind === 'source'"
       :class="{ active: !reading && kind === 'source' }"
       @click="emit('edit', 'source')"
     >
-      Markdown 源码
+      <span class="mode-prefix">Markdown </span>源码
     </button>
     <button
       type="button"

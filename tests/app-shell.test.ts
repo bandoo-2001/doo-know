@@ -238,9 +238,8 @@ it('opens an explicitly encrypted copy offline and preserves both versions on re
       await page.getByRole('button', { name: label, exact: true }).click();
     };
     const open = async () => {
-      await page.goto(root + '/?view=apps');
-      await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-      await page.getByRole('button', { name: '离线笔记', exact: true }).click();
+      await page.goto(root + '/?view=apps&tool=offline');
+      await page.getByRole('button', { name: '离线笔记', exact: true }).waitFor();
     };
     await open();
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);

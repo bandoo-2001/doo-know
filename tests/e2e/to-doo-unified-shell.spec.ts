@@ -33,7 +33,7 @@ test('the shared header keeps save visible while a long settings form scrolls', 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 700 });
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await expandToDooGroup(app, '日期与提醒');
   await expect(app.getByLabel('显示时区', { exact: true })).toBeVisible();

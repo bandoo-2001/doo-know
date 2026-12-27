@@ -108,7 +108,7 @@ test('matrix menu identifies the current classification and restores automatic u
   });
 });
 
-test('mobile task tools and dates stay readable with board jumps and four visible quadrants', async ({
+test('mobile task tools and dates stay readable with board jumps and four reachable quadrant tabs', async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -158,7 +158,17 @@ test('mobile task tools and dates stay readable with board jumps and four visibl
   await expect(app(page).getByRole('navigation', { name: '象限概览', exact: true })).not.toBeVisible();
   const quadrants = app(page).locator('.todo-quadrant');
   await expect(quadrants).toHaveCount(4);
-  for (let index = 0; index < 4; index++) await expect(quadrants.nth(index)).toBeInViewport({ ratio: 1 });
+  const tabs = app(page).getByRole('tablist', { name: '切换象限' }).getByRole('tab');
+  await expect(tabs).toHaveCount(4);
+  for (let index = 0; index < 4; index++) {
+    const tab = tabs.nth(index);
+    await expect(tab).toBeInViewport({ ratio: 1 });
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    await expect(tab).toHaveAttribute('aria-controls', (await quadrants.nth(index).getAttribute('id'))!);
+    await expect(quadrants.nth(index)).toBeInViewport({ ratio: 1 });
+    await expect(app(page).getByRole('tabpanel')).toHaveCount(1);
+  }
   await page.screenshot({
     path: info.outputPath('mobile-matrix.png'),
     fullPage: true,

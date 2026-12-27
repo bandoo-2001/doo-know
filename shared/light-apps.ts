@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { MiniField, MiniTable, Studio } from './studio.js';
 import { finiteDecimal, validateCell, validateField } from './mini-fields.js';
 
-export const writableFieldKinds = ['文本', '数字', '日期', '评分', '网址', '枚举', '进度'] as const;
+import { writableFieldKinds, toolProfileSchema, profileIssue } from './personal-tools.js';
+export { writableFieldKinds };
 export const flowSteps = ['通知', '笔记', '任务', 'AI 分析', 'Webhook'] as const;
 export const comparisons = ['包含', '等于', '非空', '大于', '小于'] as const;
 const plainName = z
@@ -31,6 +32,7 @@ export const lightSchema = z
     sandboxAppend: z.boolean().optional(),
     html: z.string().max(65536),
     rule: condition,
+    tool: toolProfileSchema.optional(),
   })
   .refine((spec) => new Set(spec.fields).size === spec.fields.length);
 export type LightSpec = z.infer<typeof lightSchema>;
@@ -84,7 +86,11 @@ export function targetTable(data: Studio, spec: LightSpec) {
 export function formIssue(t: MiniTable, spec: LightSpec) {
   if (!lightSchema.safeParse(spec).success) return '请填写名称，选择 1 至 40 个字段并核对步骤';
   try {
-    formFields(t, spec);
+    const fields = formFields(t, spec);
+    if (spec.tool) {
+      const issue = profileIssue(spec.tool, fields);
+      if (issue) return issue;
+    }
   } catch (e) {
     return (e as Error).message;
   }

@@ -1,3 +1,4 @@
+import { openStudio } from '../support/studio-navigation';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 
@@ -31,10 +32,7 @@ test('planner previews a task after a conflicting event and writes its exact acc
       end: { date: day, time: '09:30', timeZone },
     },
   });
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: /个人工作台 · 项目空间/ }).click();
-  const area = page.locator('.studio');
-  await area.getByRole('button', { name: '排期与统计', exact: true }).click();
+  const area = await openStudio(page, '排期与统计');
   const panel = area.locator('.studio-planning');
   await expect(panel.getByRole('heading', { name: '两周甘特图与工作量' })).toBeVisible();
   const more = panel.getByRole('button', { name: '载入其余记录' });
@@ -95,8 +93,7 @@ test('a newly paired watch can receive reminders only after a per-device grant a
   try {
     const request = await watch.post('/api/to-doo/watch/v1/pair/start', { data: {} });
     const { userCode, deviceCode } = await request.json();
-    await page.goto('/?view=apps&app=to-doo&appSection=settings');
-    await page.getByRole('tab', { name: '提醒与连接' }).click();
+    await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=connections');
     await page.getByRole('tab', { name: '手表', exact: true }).click();
     const panel = page.getByRole('region', { name: '手表配对', exact: true });
     await panel.getByLabel('手表配对码').fill(userCode);

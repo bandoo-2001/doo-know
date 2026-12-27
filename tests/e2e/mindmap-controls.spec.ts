@@ -15,7 +15,9 @@ test('脑图右键菜单新增和删除节点可保存，快捷键帮助适配�
   await page.getByRole('button', { name: '创建与导入', exact: true }).click();
   await page.getByRole('button', { name: '新建脑图', exact: true }).click();
   const create = page.getByRole('dialog', { name: '新建脑图', exact: true });
-  await create.getByLabel('文件名', { exact: true }).fill('脑图操作菜单');
+  await create
+    .getByLabel('文件名', { exact: true })
+    .fill('脑图操作菜单-' + crypto.randomUUID().slice(0, 6));
   await create.getByRole('button', { name: '创建', exact: true }).click();
   const workspace = page.getByTestId('diagram-document-workspace');
   const root = workspace.locator('me-root me-tpc');
@@ -57,6 +59,13 @@ test('脑图右键菜单新增和删除节点可保存，快捷键帮助适配�
   await page.keyboard.press('Escape');
   await expect(help).toBeHidden();
   await page.setViewportSize({ width: 320, height: 640 });
+  await expect(root).toBeInViewport({ ratio: 0.9 });
+  await expect(node).toBeInViewport({ ratio: 0.9 });
+  for (const name of ['保存图形', '更多操作']) {
+    await expect(workspace.getByRole('button', { name, exact: true })).toBeInViewport({
+      ratio: 0.98,
+    });
+  }
   await workspace.getByRole('button', { name: '脑图快捷键', exact: true }).click();
   const bounds = (await help.boundingBox())!;
   expect(bounds.x).toBeGreaterThanOrEqual(0);

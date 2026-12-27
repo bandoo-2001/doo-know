@@ -35,6 +35,7 @@ const editing = ref(false);
 const loading = ref(true);
 const saving = ref(false);
 const pdfView = ref<InstanceType<typeof OfficePdf>>();
+const pdfToolsOpen = ref(false);
 const dirty = ref(false);
 const loadError = ref('');
 const saveError = ref('');
@@ -171,10 +172,10 @@ onBeforeUnmount(() => {
 <template>
   <section class="office-open" :aria-label="doc.name">
     <header>
-      <AButton :disabled="saving" @click="emit('close')"
-        ><Icon name="back" :size="15" /> 返回目录</AButton
+      <AButton class="office-back" aria-label="返回目录" title="返回目录" :disabled="saving" @click="emit('close')"
+        ><Icon name="back" :size="18" /><span>返回目录</span></AButton
       >
-      <h1>{{ doc.name }}</h1>
+      <h1 :title="doc.name">{{ doc.name }}</h1>
       <span v-if="dirty" class="office-status" role="status">有未保存的修改</span>
       <AButton v-if="editable && !editing && !loadError" :disabled="loading" @click="editing = true"
         >编辑</AButton
@@ -182,7 +183,20 @@ onBeforeUnmount(() => {
       <AButton v-if="editing" type="primary" :loading="saving" @click="save">保存到知识库</AButton>
       <AButton v-if="editing && !dirty && !saving" @click="editing = false">返回预览</AButton>
       <AButton v-if="saveError && dirty" @click="downloadCopy">下载修改副本</AButton>
-      <AButton :href="root + '/download'">下载原件</AButton>
+      <AButton
+        v-if="doc.fileType === 'pdf' && !loadError"
+        class="office-more"
+        :aria-expanded="pdfToolsOpen"
+        aria-label="更多文件操作"
+        title="下载原件、缩放与阅读进度"
+        @click="pdfToolsOpen = !pdfToolsOpen"
+      ><Icon name="more" /></AButton>
+      <AButton
+        :class="{ 'office-download': doc.fileType === 'pdf' && !loadError }"
+        :href="root + '/download'"
+        aria-label="下载原件"
+        title="下载原件"
+      ><Icon name="download" :size="17" /><span>下载原件</span></AButton>
     </header>
     <p v-if="notice" class="office-status" role="status">{{ notice }}</p>
     <AAlert v-if="warning" type="warning" :message="warning" show-icon />
@@ -223,13 +237,15 @@ onBeforeUnmount(() => {
         @ready="loading = false"
         @error="failed"
       />
-      <OfficePdf ref="pdfView"
+      <OfficePdf ref="pdfView" :tools-open="pdfToolsOpen"
         :initial-page="initialPage" :title="doc.name" :id="doc.id" :source-version="doc.updatedAt"
         v-else-if="doc.fileType === 'pdf' && bytes"
         :bytes="bytes"
         @ready="loading = false"
         @error="failed"
-      />
+      >
+        <a :href="root + '/download'"><Icon name="download" :size="16" />下载原件</a>
+      </OfficePdf>
     </div>
   </section>
 </template>
@@ -249,12 +265,22 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
 }
+.office-open header :deep(.ant-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--ui-control, 36px);
+}
+.office-open header :deep(.office-more.ant-btn) { display: none; }
 .office-open h1 {
-  flex: 1 1 170px;
+  flex: 1 1 100px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   margin: 0;
-  font-size: 20px;
+  font-size: 17px;
 }
 .office-status {
   color: var(--muted);
@@ -282,5 +308,25 @@ onBeforeUnmount(() => {
   justify-content: center;
   align-items: center;
   gap: 8px;
+}
+@media (max-width: 720px) {
+  .office-open { gap: 4px; padding: 4px 6px; }
+  .office-open header { gap: 4px; }
+  .office-open header :deep(.office-more.ant-btn) { display: inline-flex; }
+  .office-open header :deep(.office-download.ant-btn),
+  .office-open header :deep(.ant-btn:is(.office-back, a) span) { display: none; }
+  .office-open header :deep(.ant-btn:is(.office-back, .office-more, a)) {
+    padding-inline: 0;
+    min-width: var(--ui-control, 36px);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .office-open header :deep(.office-more.ant-btn[aria-expanded='true']) {
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+  .office-open h1 { font-size: 15px; }
+  .office-surface { height: max(240px, calc(100dvh - 174px)); }
 }
 </style>

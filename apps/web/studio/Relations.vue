@@ -75,6 +75,21 @@ const all = computed<Link[]>(() => [
 ]);
 const visible = computed(() => neighbourhood(all.value, from.value, depth.value));
 const chart = computed(() => chartLayout(from.value, nodes.value, all.value, depth.value));
+const showMap = ref(true);
+const branches = computed(() => {
+  const levels = new Map(chart.value.nodes.map(n => [n.id, n.level]));
+  return chart.value.nodes.filter(n => n.level > 0).map(n => ({
+    ...n,
+    parents: chart.value.lines.flatMap(edge => {
+      const outward = edge.to === n.id;
+      if (!outward && edge.from !== n.id) return [];
+      const other = outward ? edge.from : edge.to;
+      if ((levels.get(other) ?? Infinity) >= n.level) return [];
+      const label = other === from.value ? '起点' : title(other);
+      return [outward ? label + ' → ' + edge.relation + ' →' : '← ' + edge.relation + ' ← ' + label];
+    }),
+  }));
+});
 const history = computed(() =>
   timeline(props.data.edges, date.value).filter(
     (i) => !from.value || i.edge.from === from.value || i.edge.to === from.value,
@@ -437,10 +452,15 @@ const historyLimit = ref(100),
       </div>
       <p>关系时间轴 · {{ history.length }} 条变更 · 当前范围 {{ visible.links.length }} 条关系</p>
       <p v-if="server?.truncated">原文关系只包含图谱本次返回的局部结果。</p>
-      <section v-if="from" class="tile chart">
+      <div v-if="from" class="ui-toolbar map-options" role="group" aria-label="关系展示方式">
+        <button type="button" :aria-pressed="showMap" @click="showMap=true">关系图</button>
+        <button type="button" :aria-pressed="!showMap" @click="showMap=false">关系列表</button>
+      </div>
+      <section v-if="from && showMap" class="tile chart ui-panel">
         <h3>{{ location(from) }}</h3>
-        <div v-if="chart.lines.length" class="map-scroll">
-          <svg :width="chart.width" :height="chart.height" role="group" aria-label="邻近关系图">
+        <div v-if="chart.lines.length" class="map-scroll" role="group" aria-label="邻近关系图"
+          :class="{ 'map-deep': chart.width>=690, 'map-deeper':chart.width>=920 }">
+          <svg :width="chart.width" :height="chart.height" :viewBox="'0 0 '+chart.width+' '+chart.height">
             <defs>
               <marker
                 id="studio-arrow"
@@ -451,14 +471,14 @@ const historyLimit = ref(100),
                 markerHeight="6"
                 orient="auto"
               >
-                <path d="M 0 0 L 10 5 L 0 10 z" fill="#6e91b3" />
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--blue)" />
               </marker>
             </defs>
             <path
               v-for="line in chart.lines"
               :key="line.id"
               :d="line.d"
-              stroke="#6e91b3"
+              stroke="var(--blue)"
               stroke-width="1.5"
               fill="none"
               marker-end="url(#studio-arrow)"
@@ -492,6 +512,14 @@ const historyLimit = ref(100),
               </text>
             </g>
           </svg>
+          <div class="map-branches">
+            <button v-for="point in branches" :key="point.id" type="button" :aria-label="'探索 ' + point.title"
+              :title="point.path || point.title" @click="focus(point.id)">
+              <small>第 {{point.level}} 层 · {{point.kind}}</small>
+              <small v-for="(parent,i) in point.parents" :key="i">{{parent}}</small>
+              <strong>{{point.title}}</strong>
+            </button>
+          </div>
         </div>
         <p v-else>这一项暂无可见关联，可添加自定义关系或检查主题建议。</p>
         <p v-if="chart.limited">每层最多显示 9 项，完整关系见下方列表。</p>
@@ -752,26 +780,47 @@ const historyLimit = ref(100),
 .knowledge-map select {
   max-width: min(100%, 390px);
 }
-.map-scroll {
-  overflow: auto;
-}
+.chart {container: map-branch / inline-size; overflow-wrap:anywhere}
+.map-options {margin-block:var(--ui-gap)}
+.map-scroll {min-width:0}
 .chart svg {
   display: block;
+  max-width:100%;
+  height:auto;
+}
+.map-branches {display:none; gap:var(--ui-gap);padding-left:14px;border-left:1px solid var(--border)}
+.map-branches button {position:relative;min-width:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.map-branches button::before {
+  content:""; position:absolute;top:50%;left:-15px;width:14px;height:1px;background:var(--blue)
+}
+.map-branches button small {color:var(--muted);font-size:var(--ui-caption);margin-right:8px}
+.map-branches strong {display:block;font-size:var(--ui-body);font-weight:500;color:var(--blue)}
+@container map-branch (max-width:459px) {
+  .chart svg {display:none}
+  .map-branches {display:grid}
+}
+@container map-branch (max-width:689px) {
+  .map-deep svg {display:none}
+  .map-deep .map-branches {display:grid}
+}
+@container map-branch (max-width:919px) {
+  .map-deeper svg {display:none}
+  .map-deeper .map-branches {display:grid}
 }
 .chart rect {
   fill: var(--surface);
-  stroke: #8d9caf;
+  stroke: var(--ui-field-line);
 }
 .chart rect.root {
-  fill: #4876c022;
-  stroke: #587dcc;
+  fill: var(--blue-soft);
+  stroke: var(--blue);
 }
 .chart g {
   cursor: pointer;
 }
 .chart g:hover rect,
 .chart g:focus rect {
-  stroke: #477adc;
+  stroke: var(--blue);
   stroke-width: 2;
 }
 .chart text {

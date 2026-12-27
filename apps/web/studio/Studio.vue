@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AiLaunch } from '../../../shared/ai-contracts';
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { newestEntries } from '../notebook-home';
 import Icon from '../components/Icon.vue';
 import Notifications from './Notifications.vue';
@@ -12,20 +12,30 @@ import { loadAgendaLinks } from './project-agenda';
 import { studioDay } from './today';
 import { download } from './mini';
 import OfflineNotes from '../components/OfflineNotes.vue';
-import Media from './Media.vue';
-import LightApps from './LightApps.vue';
-import Sites from './Sites.vue';
-import Reading from './Reading.vue';
 import Inbox from './Inbox.vue';
 import { collectInbox, type InboxItem } from './inbox';
-import CrossFolders from './CrossFolders.vue';
-import MiniData from './MiniData.vue';
-import Relations from './Relations.vue';
-import Planner from './Planner.vue';
-import Projects from './Projects.vue';
-import LibraryReview from './LibraryReview.vue';
+import type { StudioPage } from './pages';
+import AppSectionNav from '../components/AppSectionNav.vue';
+import type { WorkspaceRoute } from '../navigation';
+import type { AppLocation } from '../app-catalog';
+import { asyncPanel } from '../async-panel';
 import './studio.css';
+
+// The dashboard and inbox share a snapshot. Load each independent editor only when opened.
+const Media = asyncPanel(() => import('./Media.vue'));
+const LightApps = asyncPanel(() => import('./LightApps.vue'));
+const Sites = asyncPanel(() => import('./Sites.vue'));
+const Reading = asyncPanel(() => import('./Reading.vue'));
+const MiniData = asyncPanel(() => import('./MiniData.vue'));
+const Planner = asyncPanel(() => import('./Planner.vue'));
+const Relations = asyncPanel(() => import('./Relations.vue'));
+const Projects = asyncPanel(() => import('./Projects.vue'));
+const LibraryReview = asyncPanel(() => import('./LibraryReview.vue'));
+const CrossFolders = asyncPanel(() => import('./CrossFolders.vue'));
+
 const props = defineProps<{
+  page: StudioPage;
+  destination: WorkspaceRoute;
   tree: TreeEntry[];
   recentVisits?: string[];
   draftScope?: import('../drafts').DraftScope;
@@ -39,10 +49,9 @@ const emit = defineEmits<{
   calendar: [date: string];
   quick: [id: string];
   clip: [value: NonNullable<ReturnType<typeof import('../incoming-clip').takeClip>>];
-  close: [];
+  go: [route: WorkspaceRoute];
+  locate: [location: AppLocation, replace?: boolean];
 }>();
-const planner = ref<InstanceType<typeof Planner>>();
-const projectsView = ref<InstanceType<typeof Projects>>();
 const linkedEvents = ref<ToDooSnapshot>();
 const dayPending = ref(false);
 async function fetchProjectDate(date: string) {
@@ -64,33 +73,8 @@ async function fetchProjectDate(date: string) {
     dayPending.value = false;
   }
 }
-const media = ref<InstanceType<typeof Media>>();
-const library = ref<InstanceType<typeof LibraryReview>>();
-const reading = ref<InstanceType<typeof Reading>>();
-const inboxView = ref<InstanceType<typeof Inbox>>();
-const offline = ref<InstanceType<typeof OfflineNotes>>();
-const mini = ref<InstanceType<typeof MiniData>>();
-const light = ref<InstanceType<typeof LightApps>>();
-const sites = ref<InstanceType<typeof Sites>>();
-const pages = [
-  '今日工作台',
-  '统一收集箱',
-  '排期与统计',
-  '项目空间',
-  'Mini 数据库',
-  '跨目录笔记',
-  '阅读与摘录',
-  '媒体与识别',
-  '离线笔记',
-  '关系地图',
-  '文档站',
-  '轻应用',
-  '资料与隐私',
-];
-const projectSelected = ref('');
-const tabs = ref<HTMLElement>();
-const page = ref(pages[0]),
-  model = ref<StudioSnapshot>(),
+const page = computed(() => props.page);
+const model = ref<StudioSnapshot>(),
   todo = ref<ToDooSnapshot>(),
   error = ref(''),
   notice = ref(''),
@@ -98,20 +82,11 @@ const page = ref(pages[0]),
   saving = ref(false),
   dirty = ref(false),
   drag = ref(-1);
-watch(
-  page,
-  () => {
-    const strip = tabs.value;
-    const current = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!strip || !current) return;
-    const bounds = strip.getBoundingClientRect();
-    const selected = current.getBoundingClientRect();
-    if (selected.left < bounds.left || selected.right > bounds.right) {
-      strip.scrollLeft += (selected.left + selected.right - bounds.left - bounds.right) / 2;
-    }
-  },
-  { flush: 'post' },
-);
+function publication(target: 'blog' | 'sites' | 'light-apps' | 'shares' | 'folders', id?: string) {
+  if (target === 'light-apps') emit('go', { app: target, form: id });
+  else if (target === 'blog') emit('go', { app: 'blog' });
+  else emit('go', { app: 'blog', tool: target, site: id });
+}
 const entries = computed(() => {
   const result: TreeEntry[] = [];
   function walk(tree: TreeEntry[]) {
@@ -171,6 +146,40 @@ const recent = computed(() =>
     8,
   ),
 );
+const recentExpanded = ref(false);
+const recentWork = computed(() => {
+  const items = visited.value.map((v) => ({ ...v, kind: '访问' }));
+  const edits = [
+    ...recent.value.map((e) => ({
+      id: 'note:' + e.id,
+      title: e.name,
+      kind: '笔记',
+      at: e.updatedAt || '',
+    })),
+    ...(todo.value?.tasks || [])
+      .filter((t) => !t.archivedAt && !t.deletedAt)
+      .slice()
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 4)
+      .map((t) => ({ id: 'task:' + t.id, title: t.title, kind: '任务', at: t.updatedAt })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const seen = new Set(items.map((item) => item.id));
+  const collected = new Set(inbox.value.slice(0, 4).map((item) => item.id));
+  // Keep recently accessed work first. Avoid showing the same documents in adjacent summaries.
+  const changes = edits.filter((entry) => !seen.has(entry.id));
+  if (!model.value?.data.layout.find((w) => w.name === '收集箱' && !w.hidden))
+    return [...items, ...changes];
+  const duplicate = (e: (typeof changes)[number]) => collected.has(e.id.slice(5));
+  return [...items, ...changes.filter((e) => !duplicate(e)), ...changes.filter(duplicate)];
+});
+const todayLabel = computed(() =>
+  new Intl.DateTimeFormat('zh-CN', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(today.value + 'T12:00:00Z')),
+);
 function resetLayout() {
   if (!model.value || saving.value) return;
   drag.value = -1;
@@ -201,6 +210,12 @@ async function load() {
     model.value = snapshot;
     dirty.value = false;
     linkedEvents.value = undefined;
+    if (
+      !['今日工作台', '统一收集箱', '关系地图', '项目空间', '排期与统计', 'Mini 数据库'].includes(
+        page.value,
+      )
+    )
+      return;
     try {
       todo.value = await api<ToDooSnapshot>(
         '/api/to-doo/state?kinds=list,task,occurrence,timeBlock,calendarEvent,habit,habitEntry,focusSession,reminderEvent&limit=1000',
@@ -254,87 +269,51 @@ function updated(id: string) {
 function exportCopy() {
   download(new Blob([JSON.stringify(model.value?.data, null, 2)]), '工作台编辑副本.json');
 }
-function requestLeave() {
-  return (
-    (planner.value?.requestLeave() ?? true) &&
-    (projectsView.value?.requestLeave() ?? true) &&
-    (offline.value?.requestLeave() ?? true) &&
-    (media.value?.requestLeave() ?? true) &&
-    (library.value?.requestLeave() ?? true) &&
-    (reading.value?.requestLeave() ?? true) &&
-    (inboxView.value?.requestLeave() ?? true) &&
-    (mini.value?.requestLeave?.() ?? true) &&
-    (light.value?.requestLeave() ?? true) &&
-    (sites.value?.requestLeave() ?? true) &&
-    !saving.value &&
-    (!dirty.value || confirm('工作台有未保存的修改，仍要离开吗？'))
-  );
-}
+// Only the active page can own a draft. Async placeholders have no editor methods.
+const activeEditor = ref<{ hasUnsavedChanges?(): boolean; requestLeave?(): boolean }>();
+const editing = computed(() => !!activeEditor.value?.hasUnsavedChanges?.());
 defineExpose({
-  hasUnsavedChanges: () =>
-    !!planner.value?.hasUnsavedChanges() ||
-    !!projectsView.value?.hasUnsavedChanges() ||
-    !!offline.value?.hasUnsavedChanges() ||
-    !!media.value?.hasUnsavedChanges() ||
-    !!library.value?.hasUnsavedChanges() ||
-    !!reading.value?.hasUnsavedChanges() ||
-    !!inboxView.value?.hasUnsavedChanges() ||
-    !!mini.value?.hasUnsavedChanges?.() ||
-    !!light.value?.hasUnsavedChanges() ||
-    !!sites.value?.hasUnsavedChanges() ||
-    dirty.value ||
-    saving.value,
-  requestLeave,
+  hasUnsavedChanges: () => editing.value || dirty.value || saving.value,
+  requestLeave: () =>
+    !saving.value &&
+    (activeEditor.value?.requestLeave?.() ?? true) &&
+    (!dirty.value || confirm('工作台有未保存的修改，仍要离开吗？')),
 });
 onMounted(load);
 </script>
 <template>
   <div class="studio">
-    <div class="line studio-head">
-      <button @click="requestLeave() && emit('close')">‹ 应用</button>
-      <h1>个人工作台</h1>
+    <AppSectionNav
+      :destination="destination"
+      @go="emit('go', $event)"
+      @settings="emit('settings', $event)"
+    >
       <span class="status">{{
         loading ? '载入中' : saving ? '正在保存' : dirty ? '有未保存的修改' : model ? '已同步' : ''
       }}</span
       ><button
+        v-if="page !== '文档站' && page !== '轻应用'"
+        type="button"
+        class="studio-refresh"
+        aria-label="刷新"
+        title="刷新"
         @click="load"
-        :disabled="
-          loading ||
-          saving ||
-          !!sites ||
-          !!light ||
-          !!mini?.hasUnsavedChanges?.() ||
-          !!projectsView?.hasUnsavedChanges() ||
-          !!media?.hasUnsavedChanges() ||
-          !!library?.hasUnsavedChanges() ||
-          !!reading?.hasUnsavedChanges() ||
-          !!inboxView?.hasUnsavedChanges() ||
-          !!offline?.hasUnsavedChanges() ||
-          !!planner?.hasUnsavedChanges()
-        "
+        :disabled="loading || saving || editing"
       >
-        刷新
+        <Icon name="refresh" :size="16" />
       </button>
-    </div>
+    </AppSectionNav>
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="line" v-if="dirty && model && !saving">
       <button @click="save">重试保存</button><button @click="exportCopy">导出编辑副本</button>
     </div>
-    <nav ref="tabs" class="line studio-nav" aria-label="工作台功能">
-      <button
-        v-for="p in pages"
-        :key="p"
-        :aria-pressed="page === p"
-        @click="page !== p && requestLeave() && (page = p)"
-      >
-        {{ p }}
-      </button>
-    </nav>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-else-if="todo?.page.truncated">任务仅统计当前已载入的数据。</p>
     <template v-if="model && (!loading || page === '轻应用')">
       <MiniData
-        ref="mini"
+        ref="activeEditor"
+        :location="destination"
+        @locate="(location, replace) => emit('locate', location, replace)"
         :scope="model.scope"
         :saving="saving"
         @link="openVisited"
@@ -345,7 +324,7 @@ onMounted(load);
         @save="save" />
       <template v-else-if="page === '排期与统计'"
         ><Planner
-          ref="planner"
+          ref="activeEditor"
           v-if="todo"
           :todo="todo"
           :projects="model.data.projects"
@@ -360,14 +339,7 @@ onMounted(load);
         :scope="model.scope"
         @file="(id: string) => emit('file', id)"
         @calendar="(date) => emit('calendar', date)"
-        @project="
-          (id) => {
-            if (requestLeave()) {
-              projectSelected = id;
-              page = '项目空间';
-            }
-          }
-        "
+        @project="(id) => emit('go', { app: 'projects', project: id })"
         v-else-if="page === '关系地图'"
         :data="model.data"
         :links="links"
@@ -376,8 +348,11 @@ onMounted(load);
         @task="(id) => emit('task', id)"
         @ask="(req) => emit('ask', req)" />
       <Projects
-        :selected="projectSelected"
-        @select="(id) => (projectSelected = id)"
+        :selected="destination.project"
+        @list="
+          (id) => emit('go', { app: 'to-doo', appSection: 'tasks', list: id, taskFilter: 'all' })
+        "
+        @select="(project, replace) => emit('locate', { project }, replace)"
         @calendar="(date) => emit('calendar', date)"
         @file="(id: string) => emit('file', id)"
         @ask="(req) => emit('ask', req)"
@@ -385,14 +360,15 @@ onMounted(load);
         :data="model.data"
         :entries="entries"
         :todo="linkedEvents || todo"
-        ref="projectsView"
+        ref="activeEditor"
+        :today="today"
         :day-pending="dayPending"
         @date="fetchProjectDate"
         @open="(id) => emit('open', id)"
         @task="(id) => emit('task', id)"
         @save="save" />
       <OfflineNotes
-        ref="offline"
+        ref="activeEditor"
         v-else-if="page === '离线笔记'"
         :scope="model.scope"
         :entries="entries"
@@ -400,23 +376,36 @@ onMounted(load);
       <LightApps
         @refresh="load"
         v-else-if="page === '轻应用'"
-        ref="light"
+        ref="activeEditor"
+        :scope="model.scope"
+        :version="model.version"
+        @open="id => emit('go',{app:'light-apps',run:id})"
+        @settings="emit('settings','ai')"
+        :selected="destination.form"
+        @select="(form) => emit('locate', { form })"
         :key="model.scope"
         :data="model.data"
         :dirty="dirty"
         :saving="saving || loading"
         @ask="(req) => emit('ask', req)"
         @save="save" />
-      <Sites v-else-if="page === '文档站'" ref="sites" :entries="entries" />
+      <Sites
+        v-else-if="page === '文档站'"
+        ref="activeEditor"
+        :entries="entries"
+        :selected="destination.site"
+        @select="(site, replace) => emit('locate', { site }, replace)" />
       <Media
-        ref="media"
+        ref="activeEditor"
+        :key="destination.tool"
+        :mode="destination.tool === 'ocr' ? 'ocr' : 'reading'"
         v-else-if="page === '媒体与识别'"
         :scope="model.scope"
         :entries="entries"
         @open="(id) => emit('open', id)" />
       <Inbox
         v-else-if="page === '统一收集箱'"
-        ref="inboxView"
+        ref="activeEditor"
         :data="model.data"
         :items="inbox"
         :saving="saving || dirty"
@@ -424,9 +413,9 @@ onMounted(load);
         @save="save"
         @updated="updated"
         @quick="(id) => emit('quick', id)"
-        @projects="requestLeave() && (page = '项目空间')" />
+        @projects="emit('go', { app: 'projects' })" />
       <Reading
-        ref="reading"
+        ref="activeEditor"
         :saving="saving || loading"
         @clip="(clip) => emit('clip', clip)"
         @file="(id, page) => emit('file', id, page)"
@@ -443,19 +432,35 @@ onMounted(load);
         @open="(id) => emit('open', id)" />
       <LibraryReview
         v-else-if="page === '资料与隐私'"
-        ref="library"
+        ref="activeEditor"
+        :key="destination.tool || 'files'"
+        :section="
+          destination.tool === 'public'
+            ? '公开范围'
+            : destination.tool === 'sync'
+              ? '同步设置'
+              : '文件检查'
+        "
+        @navigate="publication"
         :scope="model.scope"
         @settings="(id) => emit('settings', id)"
         @open="(id) => emit('open', id)" />
       <template v-else>
-        <div class="line today-actions">
-          <strong>{{ today }}</strong
-          ><button class="accent" @click="emit('quick', 'note')">新建笔记</button
-          ><button @click="emit('quick', 'whiteboard')">新建白板</button
-          ><button @click="emit('quick', 'task')">新建任务</button
-          ><button @click="emit('quick', 'schedule')">新建日程</button
-          ><button @click="emit('task')">任务清单</button
-          ><button @click="emit('quick', 'calendar')">日程日历</button>
+        <div class="today-actions ui-section-heading">
+          <div>
+            <strong :title="today">{{ todayLabel }}</strong>
+            <p v-if="agenda">
+              {{ agenda.due.length }} 项今日待办 · {{ agenda.schedule.length }} 个日程
+            </p>
+          </div>
+          <div class="ui-toolbar">
+            <button class="accent" @click="emit('quick', 'note')">
+              <Icon name="plus" :size="15" />新建笔记
+            </button>
+            <button @click="emit('quick', 'task')">新建任务</button>
+            <button @click="emit('quick', 'schedule')">新建日程</button>
+            <button @click="emit('quick', 'whiteboard')">新建白板</button>
+          </div>
         </div>
         <details class="layout-toggle">
           <summary>调整首页布局</summary>
@@ -484,16 +489,42 @@ onMounted(load);
             </button>
           </div>
         </details>
-        <div class="grid">
+        <div class="grid today-grid">
           <section
             v-for="w in model.data.layout.filter((i) => !i.hidden)"
             :key="w.name"
+            :data-widget="w.name"
             class="tile"
             :class="{ wide: w.wide }"
           >
-            <h3 class="widget-title">
-              <Icon :name="icons[w.name] || 'file'" :size="17" />{{ w.name }}
-            </h3>
+            <div class="ui-section-heading">
+              <h3 class="widget-title">
+                <Icon :name="icons[w.name] || 'file'" :size="17" />{{ w.name }}
+              </h3>
+              <button class="quiet" v-if="w.name === '今天'" @click="emit('task')">任务清单</button>
+              <button
+                class="quiet"
+                v-else-if="w.name === '日程'"
+                @click="emit('quick', 'calendar')"
+              >
+                日程日历
+              </button>
+              <button
+                class="quiet"
+                v-else-if="w.name === '收集箱'"
+                @click="emit('go', { tool: 'inbox' })"
+              >
+                整理全部 {{ inbox.length }} 项
+              </button>
+              <button
+                class="quiet"
+                v-else-if="w.name === '最近工作' && recentWork.length > 4"
+                :aria-expanded="recentExpanded"
+                @click="recentExpanded = !recentExpanded"
+              >
+                {{ recentExpanded ? '收起' : '查看全部' }}
+              </button>
+            </div>
             <template v-if="w.name === '今天'"
               ><button
                 class="item"
@@ -512,18 +543,21 @@ onMounted(load);
                 :key="e.id"
                 @click="emit('calendar', today)"
               >
-                {{ e.time }} · {{ e.title || '任务时间块' }}
+                <time>{{ e.time }}</time> {{ e.title || '任务时间块' }}
               </button>
               <p v-if="agenda && !agenda.schedule.length">暂无今日日程</p></template
             >
             <template v-else-if="w.name === '习惯'"
-              ><p v-for="h in agenda?.habits" :key="h.id">
-                {{ h.name }} · {{ h.status }}<span v-if="h.date !== today">（{{ h.date }}）</span>
+              ><p class="habit-brief" v-for="h in agenda?.habits" :key="h.id">
+                <span
+                  >{{ h.name }}<span v-if="h.date !== today">（{{ h.date }}）</span></span
+                >
+                <span :class="{ logged: h.status === '已记录' }">{{ h.status }}</span>
               </p>
               <p v-if="agenda && !agenda.habits.length">今日没有计划习惯</p></template
             >
             <template v-else-if="w.name === '收集箱'">
-              <template v-for="item in inbox.slice(0, 8)" :key="item.key">
+              <template v-for="item in inbox.slice(0, 4)" :key="item.key">
                 <button v-if="item.id" class="item" @click="openCollected(item)">
                   {{ item.section === 'tasks' ? '任务 · ' : '' }}{{ item.title }}
                 </button>
@@ -535,33 +569,27 @@ onMounted(load);
                   >下载 · {{ item.title }}</a
                 >
               </template>
-              <button @click="page = '统一收集箱'">整理全部 {{ inbox.length }} 项</button>
+              <p v-if="!inbox.length">收集箱暂无资料</p>
             </template>
-            <template v-else-if="w.name === '最近工作'"
-              ><button class="item" v-for="v in visited" :key="v.id" @click="openVisited(v.id)">
-                {{ v.title }}</button
-              ><small v-if="visited.length">最近修改</small
-              ><button class="item" v-for="e in recent" :key="e.id" @click="emit('open', e.id!)">
-                {{ e.name }}</button
-              ><button
+            <template v-else-if="w.name === '最近工作'">
+              <button
                 class="item"
-                v-for="t in todo?.tasks
-                  .slice()
-                  .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-                  .slice(0, 4)"
-                :key="t.id"
-                @click="emit('task', t.id)"
+                v-for="v in recentWork.slice(0, recentExpanded ? undefined : 4)"
+                :key="v.id"
+                :title="v.title"
+                @click="openVisited(v.id)"
               >
-                {{ t.title }}
-              </button></template
-            >
+                <small>{{ v.kind }}</small> {{ v.title }}
+              </button>
+              <p v-if="!recentWork.length">暂无最近访问或修改</p>
+            </template>
             <Notifications
               v-else
               :scope="model.scope"
               @thread="(id) => emit('ask', { threadId: id, job: 'ask', question: '', noteIds: [] })"
               @action="
                 (key) => {
-                  if (key === 'flow') page = '轻应用';
+                  if (key === 'flow') emit('go', { app: 'light-apps' });
                   else if (key === 'status') emit('settings', 'status');
                   else emit('quick', 'notifications');
                 }

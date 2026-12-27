@@ -26,6 +26,7 @@ import {
 type Node = {
   tag: string;
   props: Record<string, any>;
+  style: { display: string };
   children: Node[];
   text: string;
   parent?: Node;
@@ -113,6 +114,7 @@ function mount(name: string, initial: Record<string, any>) {
     tag,
     text,
     props: {},
+    style: { display: '' },
     children: [],
     scrollTop: 0,
   });

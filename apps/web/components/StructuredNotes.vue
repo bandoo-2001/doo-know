@@ -6,6 +6,7 @@ import type { NoteFields } from '../../../shared/folder-views';
 import { api } from '../api';
 import { createDraftStore, type DraftScope } from '../drafts';
 import DocumentProperties from './DocumentProperties.vue';
+import RecordActions from '../studio/RecordActions.vue';
 
 const props = defineProps<{
   entries: TreeEntry[];
@@ -13,6 +14,7 @@ const props = defineProps<{
   mode: 'table' | 'cards' | 'board' | 'calendar';
   scope?: DraftScope;
   preferencesKey?: string;
+  crossDirectory?: boolean;
 }>();
 const emit = defineEmits<{ open: [entry: TreeEntry]; saved: [] }>();
 const notes = computed(() =>
@@ -67,7 +69,12 @@ const labels = new Map([
   ['aliases', '别名'],
   ['title', '标题'],
 ]);
-const heading = (key: string) => labels.get(key) || key;
+function heading(key: string) {
+  const label = labels.get(key);
+  if (props.crossDirectory && label && columns.value.includes(label))
+    return label + ' (' + key + ')';
+  return label || key;
+}
 const editor = ref<NoteDocument>(),
   saving = ref(false),
   editing = ref(false),
@@ -128,17 +135,32 @@ watch([query, () => props.filter], () => {
   }, 300);
 });
 onBeforeUnmount(pause);
-const columns = computed(() =>
-  [
-    ...new Set([
-      'tags',
-      'status',
-      ...fields.value.flatMap((row) => row.properties.map((p) => p.key)),
-    ]),
-  ].filter((k) => k !== 'title'),
-);
+const columns = computed(() => {
+  const keys = new Set(fields.value.flatMap((row) => row.properties.map((p) => p.key)));
+  // A localized user-defined field is distinct from the built-in property.
+  // Don't show an empty built-in column beside the user's identically named one.
+  const defaults = ['tags', 'status'].filter(
+    (key) => !props.crossDirectory || keys.has(key) || !keys.has(key === 'tags' ? '标签' : '状态'),
+  );
+  return [...new Set([...defaults, ...keys])].filter((k) => k !== 'title');
+});
 const normal = (text: string) => text.normalize('NFKC').toLowerCase();
 const shown = computed(() => columns.value.filter((k) => !hidden.value.includes(k)));
+const statusKeys = computed(() => shown.value.filter((key) => ['status', '状态'].includes(key)));
+const otherKeys = computed(() =>
+  props.crossDirectory ? shown.value.filter((key) => !statusKeys.value.includes(key)) : shown.value,
+);
+const boardKey = computed(() =>
+  props.crossDirectory &&
+  group.value === 'status' &&
+  !columns.value.includes('status') &&
+  columns.value.includes('状态')
+    ? '状态'
+    : group.value,
+);
+function dateLabel(time?: string) {
+  return time && Number.isFinite(Date.parse(time)) ? localDay(new Date(time)) : '—';
+}
 function toggleColumn(key: string) {
   hidden.value = hidden.value.includes(key)
     ? hidden.value.filter((k) => k !== key)
@@ -199,11 +221,13 @@ const groups = computed(() => {
   const result = new Map<string, typeof rows.value>();
   for (const row of rows.value) {
     const value =
-      props.mode === 'board' ? row.properties.find((p) => p.key === group.value)?.value : undefined;
+      props.mode === 'board'
+        ? row.properties.find((p) => p.key === boardKey.value)?.value
+        : undefined;
     const labels = Array.isArray(value) ? value.map((v) => String(v ?? '')).filter(Boolean) : [];
     const names = labels.length
       ? new Set(labels)
-      : [props.mode === 'board' ? row.values.get(group.value) || '未设置' : ''];
+      : [props.mode === 'board' ? row.values.get(boardKey.value) || '未设置' : ''];
     for (const name of names) {
       if (!result.has(name)) result.set(name, []);
       result.get(name)!.push(row);
@@ -327,7 +351,11 @@ async function apply(content: string) {
 }
 </script>
 <template>
-  <section class="structured" aria-label="结构化笔记">
+  <section
+    class="structured"
+    :class="{ 'cross-directory': crossDirectory }"
+    aria-label="结构化笔记"
+  >
     <div class="controls">
       <input
         v-model="query"
@@ -335,8 +363,15 @@ async function apply(content: string) {
         aria-label="筛选笔记属性"
         placeholder="搜索标题、标签或属性值"
       />
-      <select v-if="mode === 'board'" v-model="group" aria-label="按属性分组">
-        <option v-if="!columns.includes(group)" :value="group">按{{ heading(group) }}分组</option>
+      <select
+        v-if="mode === 'board'"
+        :value="boardKey"
+        @change="group = ($event.target as HTMLSelectElement).value"
+        aria-label="按属性分组"
+      >
+        <option v-if="!columns.includes(boardKey)" :value="boardKey">
+          按{{ heading(boardKey) }}分组
+        </option>
         <option v-for="key in columns" :key="key" :value="key">按{{ heading(key) }}分组</option>
       </select>
       <select v-if="mode === 'calendar'" v-model="dateKey" aria-label="日历日期字段">
@@ -367,8 +402,8 @@ async function apply(content: string) {
       </div>
     </details>
     <div class="info" role="status">
-      当前目录 · {{ rows.length }} 篇匹配 · 已载入 {{ fields.length }} / {{ notes.length }} 篇
-      Markdown 笔记
+      {{ crossDirectory ? '所选目录' : '当前目录' }} · {{ rows.length }} 篇匹配 · 已载入
+      {{ fields.length }} / {{ notes.length }} 篇{{ crossDirectory ? '' : ' Markdown 笔记' }}
       <template v-if="busy"
         ><span> · {{ searching ? '正在搜索整个目录…' : '正在读取…' }}</span>
         <AButton type="link" @click="pause">暂停</AButton>
@@ -389,19 +424,58 @@ async function apply(content: string) {
       <table>
         <thead>
           <tr>
-            <th>笔记</th>
-            <th>操作</th>
-            <th v-for="key in shown" :key="key">{{ heading(key) }}</th>
+            <th scope="col">笔记</th>
+            <th v-if="crossDirectory && statusKeys.length" scope="col">状态</th>
+            <th v-if="crossDirectory" scope="col">更新时间</th>
+            <th v-for="key in otherKeys" scope="col" :key="key">{{ heading(key) }}</th>
+            <th scope="col">操作</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.entry.id">
-            <td>
-              <button class="open" @click="emit('open', row.entry)">{{ row.title }}</button
-              ><small v-if="row.error">{{ row.error }}</small>
+            <td class="note-cell">
+              <button class="open" @click="emit('open', row.entry)">{{ row.title }}</button>
+              <small v-if="row.error">{{ row.error }}</small>
+              <span class="note-folder" v-if="crossDirectory" :title="row.entry.path">
+                {{ row.entry.path.split('/').slice(0, -1).join('/') || '根目录' }}
+              </span>
             </td>
-            <td>
+            <td v-if="crossDirectory && statusKeys.length" class="note-status">
+              <template v-for="key in statusKeys" :key="key">
+                <span v-if="row.values.get(key)" :title="heading(key)"
+                  >{{ statusKeys.length > 1 ? heading(key) + ' · ' : ''
+                  }}{{ row.values.get(key) }}</span
+                >
+              </template>
+              <span v-if="!statusKeys.some((k) => row.values.get(k))" class="unset">未设置</span>
+            </td>
+            <td v-if="crossDirectory" class="note-updated">
+              <time
+                :datetime="row.entry.updatedAt"
+                :title="row.entry.updatedAt && new Date(row.entry.updatedAt).toLocaleString()"
+                >{{ dateLabel(row.entry.updatedAt) }}</time
+              >
+            </td>
+            <td v-for="key in otherKeys" class="note-value" :key="key">
+              {{ row.values.get(key) || '—' }}
+            </td>
+            <td class="note-actions">
+              <RecordActions
+                v-if="crossDirectory"
+                :name="row.title"
+                edit-label="编辑属性"
+                :disabled="editing || !!row.error"
+                @edit="edit(row.entry)"
+              >
+                <div class="note-preview">
+                  <p>{{ row.entry.path }}</p>
+                  <p v-for="key in shown" :key="key">
+                    {{ heading(key) }} · {{ row.values.get(key) || '—' }}
+                  </p>
+                </div>
+              </RecordActions>
               <AButton
+                v-else
                 type="link"
                 size="small"
                 :disabled="editing || !!row.error"
@@ -409,7 +483,6 @@ async function apply(content: string) {
                 >编辑属性</AButton
               >
             </td>
-            <td v-for="key in shown" :key="key">{{ row.values.get(key) || '—' }}</td>
           </tr>
         </tbody>
       </table>
@@ -452,14 +525,30 @@ async function apply(content: string) {
       >
         <h3 v-if="name">{{ name }} · {{ list.length }}</h3>
         <article v-for="row in list" :key="row.entry.id">
-          <button class="open" @click="emit('open', row.entry)">{{ row.title }}</button>
+          <div v-if="crossDirectory" class="note-card-title">
+            <button class="open" @click="emit('open', row.entry)">{{ row.title }}</button>
+            <RecordActions
+              :name="row.title"
+              edit-label="编辑属性"
+              :disabled="editing || !!row.error"
+              @edit="edit(row.entry)"
+            />
+          </div>
+          <button v-else class="open" @click="emit('open', row.entry)">{{ row.title }}</button>
+          <span v-if="crossDirectory"
+            >{{ dateLabel(row.entry.updatedAt) }} · {{ row.entry.path }}</span
+          >
           <small v-if="row.error">{{ row.error }}</small>
           <template v-for="[key, value] in row.values" :key="key">
-            <div v-if="value && key !== 'title' && (mode !== 'board' || key !== group)">
+            <div v-if="value && key !== 'title' && (mode !== 'board' || key !== boardKey)">
               <span>{{ heading(key) }}</span> {{ value }}
             </div>
           </template>
-          <AButton size="small" :disabled="editing || !!row.error" @click="edit(row.entry)"
+          <AButton
+            v-if="!crossDirectory"
+            size="small"
+            :disabled="editing || !!row.error"
+            @click="edit(row.entry)"
             >编辑属性</AButton
           >
         </article>
@@ -636,5 +725,199 @@ small,
 [role='alert'] {
   display: block;
   color: var(--ui-danger-text);
+}
+
+.cross-directory {
+  padding: var(--ui-gap) 0 0;
+  container: cross-notes / inline-size;
+}
+.cross-directory .controls :is(input:not([type='checkbox']), select) {
+  border-color: var(--ui-field-line);
+  min-height: var(--ui-control);
+  background: var(--surface);
+  border-radius: var(--ui-radius);
+}
+.cross-directory .controls input[type='search'] {
+  flex: 1 1 210px;
+}
+.cross-directory .column-picker {
+  padding: 0;
+  border: 0;
+  background: none;
+  margin: var(--ui-gap) 0 0;
+}
+.cross-directory .column-picker summary {
+  padding-block: 4px;
+}
+.cross-directory .info {
+  margin: 4px 0 10px;
+  font-size: var(--ui-caption);
+}
+.cross-directory .scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+  overscroll-behavior-x: contain;
+}
+.cross-directory table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.cross-directory .note-folder {
+  display: block;
+  font-size: var(--ui-caption);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cross-directory .note-updated {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.cross-directory .note-status span {
+  display: inline-block;
+  padding: 2px 7px;
+  color: var(--blue);
+  background: var(--blue-soft);
+  border-radius: var(--ui-radius);
+  font-size: var(--ui-caption);
+}
+.cross-directory .note-status .unset {
+  color: var(--muted);
+  background: var(--surface);
+}
+.cross-directory :is(th, td) {
+  padding: 8px 10px;
+  min-width: 110px;
+}
+.cross-directory tr:last-child td {
+  border-bottom: 0;
+}
+.cross-directory .note-cell,
+.cross-directory th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 180px;
+  max-width: 250px;
+  box-shadow: 1px 0 var(--border);
+}
+.cross-directory td:is(.note-cell, .note-actions) {
+  background: var(--panel);
+}
+.cross-directory .note-actions,
+.cross-directory th:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  min-width: calc(var(--ui-control) + 16px);
+  width: calc(var(--ui-control) + 16px);
+  box-shadow: -1px 0 var(--border);
+  text-align: center;
+  padding-inline: 6px;
+}
+.cross-directory .open {
+  min-width: 0;
+  min-height: 0;
+  display: block;
+  line-height: 1.45;
+  font-weight: 550;
+}
+.cross-directory tbody tr:hover td {
+  background: var(--surface);
+}
+.note-preview {
+  max-height: 34dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--ui-body);
+}
+.note-preview p {
+  margin: 0 0 6px;
+}
+.cross-directory .note-card-title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+@container cross-notes (max-width:620px) {
+  .cross-directory .controls input[type='search'] {
+    flex-basis: 100%;
+  }
+  .cross-directory .controls select {
+    flex: 1 1 128px;
+  }
+  .cross-directory .controls :is(input:not([type='checkbox']), select) {
+    font-size: 16px;
+  }
+  .cross-directory .scroll {
+    overflow: visible;
+  }
+  .cross-directory table,
+  .cross-directory tbody {
+    display: block;
+    min-width: 0;
+  }
+  .cross-directory thead,
+  .cross-directory .note-value {
+    display: none;
+  }
+  .cross-directory tbody tr {
+    display: grid;
+    align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) var(--ui-control);
+    gap: 6px 10px;
+    border-bottom: 1px solid var(--border);
+    padding: 10px;
+  }
+  .cross-directory tbody tr:last-child {
+    border: none;
+  }
+  .cross-directory .scroll tbody tr td {
+    position: static;
+    height: auto;
+    min-width: 0;
+    max-width: none;
+    width: auto;
+    border: none;
+    padding: 0;
+    box-shadow: none;
+  }
+  .cross-directory .note-cell {
+    grid-column: 1/3;
+    grid-row: 1;
+  }
+  .cross-directory .note-actions {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  .cross-directory .note-status {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .cross-directory .scroll tbody tr td.note-status {
+    max-width: 100px;
+  }
+  .cross-directory .note-updated {
+    grid-row: 2;
+    grid-column: 1/3;
+    font-size: var(--ui-caption);
+  }
+  .cross-directory .note-status + .note-updated {
+    grid-column: 2;
+  }
+  .cross-directory .note-cell .open {
+    padding: 2px 0;
+  }
+  .cross-directory .note-folder {
+    margin-top: 2px;
+  }
+  .cross-directory .scroll tr:hover td {
+    background: none;
+  }
 }
 </style>

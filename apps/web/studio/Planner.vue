@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import {
   TO_DOO_COLLECTIONS,
   type ToDooSnapshot,
@@ -214,9 +214,53 @@ const filtered = computed(() =>
 const candidates = computed(() => filtered.value.filter((p) => p.ready));
 const summary = computed(() => workload(visible.value));
 const projects = computed(() => projectWorkload(periods.value, props.projects || []));
-const days = computed(() =>
-  validDay(date.value) ? Array.from({ length: 14 }, (_, i) => dayOffset(date.value, i)) : [],
-);
+// Browsing the chart should not change the date of an unconfirmed plan.
+const chartStart = ref(props.today);
+const scale = ref<'day' | 'week'>('day');
+const ganttBox = ref<HTMLElement>();
+const expanded = ref('');
+const columns = computed(() => {
+  if (!validDay(chartStart.value)) return [];
+  const span = scale.value === 'week' ? 7 : 1;
+  return Array.from({ length: 14 / span }, (_, i) => ({
+    first: dayOffset(chartStart.value, i * span),
+    last: dayOffset(chartStart.value, (i + 1) * span - 1),
+  }));
+});
+const chartEnd = computed(() => columns.value.at(-1)?.last);
+const canShift = (offset: number) => {
+  if (!validDay(chartStart.value)) return false;
+  const target = dayOffset(chartStart.value, offset);
+  return validDay(target) && target >= data.value.page.from && target <= data.value.page.to;
+};
+function browse(start: string) {
+  if (!validDay(start)) return;
+  chartStart.value = start;
+  void nextTick(() => {
+    if (ganttBox.value) ganttBox.value.scrollLeft = 0;
+  });
+}
+watch(date, browse);
+watch(scale, () => browse(chartStart.value));
+watch([query, group], () => {
+  expanded.value = '';
+});
+function related(p: PlanningRow) {
+  return [
+    ...p.predecessors.map((link) => ({
+      id: link.taskId,
+      key: 'before:' + link.taskId,
+      disabled: !link.occurrenceId,
+      text: '前置 · ' + link.title + (link.lag ? ' +' + link.lag + ' 分钟' : ''),
+    })),
+    ...p.after.map((link) => ({
+      id: link.id,
+      key: 'after:' + link.id,
+      disabled: false,
+      text: '后置 · ' + link.title,
+    })),
+  ];
+}
 const gantt = computed(() =>
   filtered.value.filter((p) => !['skipped', 'cancelled'].includes(p.o.status)),
 );
@@ -441,116 +485,144 @@ async function sync(item?: Change) {
 </script>
 <template>
   <section class="studio-planning">
-    <div class="line">
-      <label
-        >计划日期
-        <input
-          type="date"
-          aria-label="计划日期"
-          v-model="date"
-          :disabled="busy || uncertain"
-          :min="todo.page.from"
-          :max="todo.page.to"
-      /></label>
-      <label
-        >从 <input type="time" aria-label="工作开始" v-model="from" :disabled="busy || uncertain"
-      /></label>
-      <label
-        >至 <input type="time" aria-label="工作结束" v-model="until" :disabled="busy || uncertain"
-      /></label>
-      <button v-if="scope" :disabled="busy || !validHours" @click="saveHours">记住时段</button>
-    </div>
-    <div class="line">
-      <select aria-label="排期与统计范围" v-model="group" :disabled="busy || uncertain">
-        <option value="">全部已载入任务</option>
-        <option v-for="p in projects" :key="p.id" :value="'project:' + p.id">
-          项目 · {{ p.name }}
-        </option>
-        <option value="list:inbox">收集箱</option>
-        <option
-          v-for="l in data.lists.filter((l) => l.id !== 'inbox')"
-          :key="l.id"
-          :value="'list:' + l.id"
+    <div class="plan-setup">
+      <section class="ui-panel">
+        <div class="ui-section-heading">
+          <h3>工作时段</h3>
+          <span class="hint">{{ zone }}</span>
+        </div>
+        <div class="plan-period">
+          <label class="plan-date"
+            >计划日期
+            <input
+              type="date"
+              aria-label="计划日期"
+              v-model="date"
+              :disabled="busy || uncertain"
+              :min="todo.page.from"
+              :max="todo.page.to"
+          /></label>
+          <label
+            >开始
+            <input type="time" aria-label="工作开始" v-model="from" :disabled="busy || uncertain"
+          /></label>
+          <label
+            >结束
+            <input type="time" aria-label="工作结束" v-model="until" :disabled="busy || uncertain"
+          /></label>
+        </div>
+        <button
+          class="quiet remember"
+          v-if="scope"
+          :disabled="busy || !validHours"
+          @click="saveHours"
         >
-          清单 · {{ l.name }}
-        </option>
-      </select>
-      <input
-        type="search"
-        v-model="query"
-        aria-label="筛选显示的任务"
-        placeholder="筛选显示的任务"
-        :disabled="busy || uncertain"
-      />
-      <label
-        ><input
-          type="checkbox"
-          v-model="allowLate"
-          :disabled="busy || uncertain"
-        />允许排在截止后</label
-      >
-      <button class="accent" :disabled="!canPlan" @click="prepare(parseTime(from))">
-        预览智能排期
-      </button>
+          记住时段
+        </button>
+        <p v-if="!eligibleDays" role="alert">
+          请选择 {{ todo.page.from }} 至 {{ todo.page.to }} 内的日期。
+        </p>
+        <p v-if="!validHours" role="alert">结束时间需晚于开始时间。</p>
+      </section>
+      <section class="ui-panel">
+        <h3>排期建议</h3>
+        <div class="plan-choices">
+          <select aria-label="排期与统计范围" v-model="group" :disabled="busy || uncertain">
+            <option value="">全部已载入任务</option>
+            <option v-for="p in projects" :key="p.id" :value="'project:' + p.id">
+              项目 · {{ p.name }}
+            </option>
+            <option value="list:inbox">收集箱</option>
+            <option
+              v-for="l in data.lists.filter((l) => l.id !== 'inbox')"
+              :key="l.id"
+              :value="'list:' + l.id"
+            >
+              清单 · {{ l.name }}
+            </option>
+          </select>
+          <input
+            type="search"
+            v-model="query"
+            aria-label="筛选显示的任务"
+            placeholder="筛选显示的任务"
+            :disabled="busy || uncertain"
+          />
+          <label
+            ><input
+              type="checkbox"
+              v-model="allowLate"
+              :disabled="busy || uncertain"
+            />允许排在截止后</label
+          >
+          <button class="accent" :disabled="!canPlan" @click="prepare(parseTime(from))">
+            预览智能排期
+          </button>
+        </div>
+        <p class="hint">按所选项目或清单排期，保留已有时间块。搜索只改变显示内容。</p>
+      </section>
     </div>
-    <p>
-      工作区时区
-      {{
-        zone
-      }}。智能排期按所选项目或清单、截止时间、优先级和前置关系分配整段时间，保留已有时间块。文字搜索只筛选显示内容。
-    </p>
     <p v-if="incomplete" role="status">
       本页统计只包含已载入记录，完整载入后可排期。<button :disabled="busy" @click="loadRemaining">
         载入其余记录
       </button>
     </p>
-    <p v-if="!eligibleDays">请选择 {{ todo.page.from }} 至 {{ todo.page.to }} 内的日期。</p>
-    <p v-if="!validHours">结束时间需晚于开始时间。</p>
+
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
-    <div class="line">
-      <strong>待排期 · {{ candidates.length }}</strong>
-      <button
-        v-for="p in candidates.slice(0, candidateLimit)"
-        :key="p.o.id"
-        :draggable="canPlan"
-        :disabled="!canPlan"
-        @dragstart="beginDrag($event, p.o.id)"
-        @dragend="dragged = ''"
-        :aria-pressed="selected === p.o.id"
-        @click="selectTask(p.o.id)"
-      >
-        {{ p.title }} ·
-        {{ p.estimate || p.editableBlock?.durationMinutes || data.settings.defaultDurationMinutes }}
-        分钟
-        <small v-if="p.cycleDate">{{ p.cycleDate }}</small>
-        <small v-if="reason(p)">{{ reason(p) }}</small>
-      </button>
-      <button v-if="candidateLimit < candidates.length" @click="candidateLimit += 30">
-        查看更多任务
-      </button>
-    </div>
-    <p>拖动任务至起始时段，或先选任务再点时间。遇到冲突按 15 分钟顺延，核对后写入。</p>
-    <div class="line">
-      <button
-        v-for="t in hours"
-        :key="t"
-        :disabled="!canPlan || !selected"
-        @dragover.prevent
-        @drop.prevent="drop(t)"
-        @click="prepare(t, selected)"
-      >
-        {{ formatTime(t) }}
-      </button>
-    </div>
-    <details v-if="reserved.length">
-      <summary>当日占用 · {{ reserved.length }} 段</summary>
-      <p v-for="item in reserved" :key="item.id">
-        {{ item.allDay ? '全天' : clock.format(item.start) + ' – ' + clock.format(item.end) }} ·
-        {{ item.title }}
+    <section class="ui-panel plan-manual">
+      <div class="ui-section-heading">
+        <h3>待排期 · {{ candidates.length }}</h3>
+        <span v-if="selected" class="hint">已选 {{ byId.get(selected)?.title }}</span>
+      </div>
+      <div v-if="candidates.length" class="ui-toolbar plan-candidates">
+        <button
+          v-for="p in candidates.slice(0, candidateLimit)"
+          :key="p.o.id"
+          :draggable="canPlan"
+          :disabled="!canPlan"
+          @dragstart="beginDrag($event, p.o.id)"
+          @dragend="dragged = ''"
+          :aria-pressed="selected === p.o.id"
+          @click="selectTask(p.o.id)"
+        >
+          {{ p.title }} ·
+          {{
+            p.estimate || p.editableBlock?.durationMinutes || data.settings.defaultDurationMinutes
+          }}
+          分钟
+          <small v-if="p.cycleDate">{{ p.cycleDate }}</small>
+          <small v-if="reason(p)">{{ reason(p) }}</small>
+        </button>
+        <button v-if="candidateLimit < candidates.length" @click="candidateLimit += 30">
+          查看更多任务
+        </button>
+      </div>
+      <p v-if="candidates.length" class="hint">
+        拖动任务到时段，或先选任务再点时间。冲突时按 15 分钟顺延，核对后写入。
       </p>
-    </details>
-    <section v-if="preview" class="tile">
+      <p v-else class="hint">当前范围暂无待排期任务。</p>
+      <div v-if="candidates.length" class="plan-slots" role="group" aria-label="选择起始时间">
+        <button
+          v-for="t in hours"
+          :key="t"
+          :disabled="!canPlan || !selected"
+          @dragover.prevent
+          @drop.prevent="drop(t)"
+          @click="prepare(t, selected)"
+        >
+          {{ formatTime(t) }}
+        </button>
+      </div>
+      <details v-if="reserved.length">
+        <summary>当日占用 · {{ reserved.length }} 段</summary>
+        <p v-for="item in reserved" :key="item.id">
+          {{ item.allDay ? '全天' : clock.format(item.start) + ' – ' + clock.format(item.end) }} ·
+          {{ item.title }}
+        </p>
+      </details>
+    </section>
+    <section v-if="preview" class="tile plan-preview">
       <h3>待确认安排 · {{ preview.changes.length }} 项</h3>
       <p v-for="change in preview.changes" :key="change.occurrenceId">
         {{ change.start.date }} {{ change.start.time }} · {{ details(change).title }} ·
@@ -574,12 +646,14 @@ async function sync(item?: Change) {
       <p v-for="issue in issues" :key="issue.id">{{ issue.title }} · {{ issue.reason }}</p>
     </details>
 
-    <section class="tile">
-      <h3>两周甘特图与工作量</h3>
-      <p>
-        ◆
-        标记截止日，色条显示计划至截止日。下表按任务实例统计，不含已跳过和取消的任务，实际时间取已完成的专注记录。
-      </p>
+    <section class="ui-panel plan-report">
+      <div class="ui-section-heading">
+        <h3>两周甘特图与工作量</h3>
+        <div class="ui-toolbar chart-toggle" role="group" aria-label="甘特图时间刻度">
+          <button :aria-pressed="scale === 'day'" @click="scale = 'day'">按日</button>
+          <button :aria-pressed="scale === 'week'" @click="scale = 'week'">按周</button>
+        </div>
+      </div>
       <div class="metrics">
         <div>
           <span>已完成</span><strong>{{ summary.completed }} / {{ summary.count }}</strong>
@@ -594,6 +668,135 @@ async function sync(item?: Change) {
           <span>实际用时</span><strong>{{ summary.actual }} 分钟</strong>
         </div>
       </div>
+      <div class="ui-section-heading chart-controls">
+        <strong>{{ chartStart }} 至 {{ chartEnd }}</strong>
+        <div class="ui-toolbar" role="group" aria-label="浏览甘特图">
+          <button
+            aria-label="甘特图前一周"
+            title="前一周"
+            :disabled="!canShift(-7)"
+            @click="browse(dayOffset(chartStart, -7))"
+          >
+            ‹
+          </button>
+          <button @click="browse(today)">回到今天</button>
+          <button
+            aria-label="甘特图后一周"
+            title="后一周"
+            :disabled="!canShift(7)"
+            @click="browse(dayOffset(chartStart, 7))"
+          >
+            ›
+          </button>
+        </div>
+      </div>
+      <p class="hint chart-key">
+        <span>◆ 截止日</span><span class="key-plan">计划</span><span class="key-done">已完成</span>
+        <span class="chart-swipe" v-if="scale === 'day'">横滑查看日期</span>
+      </p>
+      <p v-if="!gantt.length">当前筛选没有可显示的任务。</p>
+      <div
+        class="overflow chart-scroll"
+        ref="ganttBox"
+        tabindex="0"
+        role="region"
+        aria-label="甘特图，可横向滚动"
+      >
+        <table class="gantt" :class="{ weekly: scale === 'week' }">
+          <thead>
+            <tr>
+              <th scope="col" class="task-cell">任务</th>
+              <th scope="col" class="rel-cell">前后置关系</th>
+              <th scope="col" class="time-cell">预计 / 实际</th>
+              <th
+                v-for="d in columns"
+                :key="d.first"
+                class="date-cell"
+                :class="{ current: d.first <= today && d.last >= today }"
+                scope="col"
+                :title="d.first === d.last ? d.first : d.first + ' 至 ' + d.last"
+              >
+                {{ d.first.slice(5)
+                }}<span v-if="d.last !== d.first">至 {{ d.last.slice(5) }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="p in gantt.slice(0, rowLimit)" :key="p.o.id">
+              <tr>
+                <td class="task-cell">
+                  <button class="task-title" @click="emit('task', p.task.id)">{{ p.title }}</button>
+                  <small v-if="p.o.status === 'done'">已完成</small>
+                  <small v-else-if="reason(p)">{{ reason(p) }}</small>
+                  <small v-if="p.cycleDate">本期 {{ p.cycleDate }}</small>
+                  <small v-if="p.due">截止 {{ p.due }}</small>
+                  <button
+                    class="row-toggle"
+                    :aria-expanded="expanded === p.o.id"
+                    :aria-label="'任务详情 · ' + p.title"
+                    @click="expanded = expanded === p.o.id ? '' : p.o.id"
+                  >
+                    {{ expanded === p.o.id ? '收起' : '详情' }}
+                    <span aria-hidden="true">{{ expanded === p.o.id ? '⌃' : '⌄' }}</span>
+                  </button>
+                </td>
+                <td class="rel-cell">
+                  <button
+                    v-for="link in related(p)"
+                    :key="link.key"
+                    class="link"
+                    :disabled="link.disabled"
+                    @click="emit('task', link.id)"
+                  >
+                    {{ link.text }}
+                  </button>
+                  <span v-if="!p.after.length && !p.predecessors.length">—</span>
+                </td>
+                <td class="time-cell">{{ p.estimate ?? '—' }} / {{ Math.round(p.actual) }}</td>
+                <td
+                  v-for="d in columns"
+                  :key="d.first"
+                  class="date-cell"
+                  :class="{
+                    occupied: p.start && p.end && p.start <= d.last && p.end >= d.first,
+                    complete: p.o.status === 'done',
+                    current: d.first <= today && d.last >= today,
+                  }"
+                >
+                  <span v-if="p.due && p.due >= d.first && p.due <= d.last" :title="'截止 ' + p.due"
+                    >◆</span
+                  >
+                </td>
+              </tr>
+              <tr v-if="expanded === p.o.id" class="extra-row">
+                <td :colspan="columns.length + 3">
+                  <div class="extra-content">
+                    <strong>{{ p.title }}</strong>
+                    <p>
+                      预计 {{ p.estimate == null ? '未设置' : p.estimate + ' 分钟' }} · 实际
+                      {{ Math.round(p.actual) }} 分钟 · 已排 {{ p.planned }} 分钟
+                    </p>
+                    <button
+                      v-for="link in related(p)"
+                      :key="link.key"
+                      class="link"
+                      :disabled="link.disabled"
+                      @click="emit('task', link.id)"
+                    >
+                      {{ link.text }}
+                    </button>
+                    <p v-if="!p.after.length && !p.predecessors.length">没有前后置关系</p>
+                  </div>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <button v-if="gantt.length > rowLimit" @click="rowLimit += 50">继续显示任务</button>
+      <p class="hint">
+        统计所选范围的任务实例，不含已跳过和取消的任务。色条表示计划至截止日，实际时间取已完成的专注记录。
+      </p>
       <p>
         {{ summary.unestimated }} 项未估时。已完成且有估时的 {{ summary.comparable }} 项合计偏差
         {{ summary.variance > 0 ? '+' : '' }}{{ summary.variance }} 分钟。
@@ -622,62 +825,6 @@ async function sync(item?: Change) {
           </table>
         </div>
       </details>
-      <p v-if="!gantt.length">当前筛选没有可显示的任务。</p>
-      <div class="overflow" tabindex="0" aria-label="甘特图，可横向滚动">
-        <table class="gantt">
-          <thead>
-            <tr>
-              <th>任务</th>
-              <th>前后置关系</th>
-              <th>预计 / 实际</th>
-              <th v-for="d in days" :key="d">{{ d.slice(5) }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in gantt.slice(0, rowLimit)" :key="p.o.id">
-              <td>
-                <button @click="emit('task', p.task.id)">{{ p.title }}</button>
-                <small v-if="p.o.status === 'done'">已完成</small>
-                <small v-else-if="reason(p)">{{ reason(p) }}</small>
-                <small v-if="p.cycleDate">本期 {{ p.cycleDate }}</small>
-                <small v-if="p.due">截止 {{ p.due }}</small>
-              </td>
-              <td>
-                <button
-                  v-for="link in p.predecessors"
-                  :key="link.taskId"
-                  class="link"
-                  :disabled="!link.occurrenceId"
-                  @click="emit('task', link.taskId)"
-                >
-                  前置 · {{ link.title }}{{ link.lag ? ' +' + link.lag + ' 分钟' : '' }}
-                </button>
-                <button
-                  v-for="link in p.after"
-                  :key="link.id"
-                  class="link"
-                  @click="emit('task', link.id)"
-                >
-                  后置 · {{ link.title }}
-                </button>
-                <span v-if="!p.after.length && !p.predecessors.length">—</span>
-              </td>
-              <td>{{ p.estimate ?? '—' }} / {{ Math.round(p.actual) }}</td>
-              <td
-                v-for="d in days"
-                :key="d"
-                :class="{
-                  occupied: p.start && p.end && p.start <= d && p.end >= d,
-                  complete: p.o.status === 'done',
-                }"
-              >
-                {{ p.due === d ? '◆' : '' }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <button v-if="gantt.length > rowLimit" @click="rowLimit += 50">继续显示任务</button>
     </section>
 
     <details>
@@ -764,45 +911,276 @@ async function sync(item?: Change) {
 </template>
 <style scoped>
 .studio-planning {
+  container: planning / inline-size;
   min-width: 0;
 }
-.studio-planning .gantt :is(td, th):nth-child(n + 4) {
-  min-width: 58px;
-  text-align: center;
-  font-size: 12px;
+.studio-planning h3 {
+  margin: 0;
 }
-.studio-planning .gantt td:first-child,
-.studio-planning .gantt th:first-child {
+.plan-setup {
+  display: grid;
+  grid-template-columns: minmax(355px, 0.9fr) minmax(0, 1.2fr);
+  gap: var(--ui-gap);
+}
+.plan-setup .ui-panel:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.plan-setup .ui-section-heading {
+  width: 100%;
+}
+.plan-period,
+.plan-choices {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr 1fr;
+  gap: 8px;
+  margin-top: var(--ui-gap);
+  width: 100%;
+  align-items: end;
+}
+.plan-period label {
+  font-size: var(--ui-caption);
+  color: var(--muted);
+}
+.plan-period label input:not([type='checkbox']) {
+  margin-top: 4px;
+  display: block;
+  width: 100%;
+  font-size: 14px;
+  padding-inline: 6px;
+  color: var(--text);
+}
+.studio-planning .remember {
+  align-self: flex-end;
+  margin-top: auto;
+  padding-block: 3px;
+}
+.plan-choices {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+}
+.plan-choices .accent {
+  justify-self: end;
+}
+.studio-planning .plan-choices input,
+.studio-planning .plan-choices select {
+  min-width: 0;
+}
+.plan-manual,
+.plan-report {
+  margin-top: var(--ui-gap);
+}
+.plan-candidates {
+  max-height: 200px;
+  overflow-y: auto;
+  margin-block: var(--ui-gap);
+}
+.plan-candidates button {
+  max-width: min(100%, 340px);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.plan-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(65px, 100%), 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.studio-planning .plan-slots button {
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.studio-planning .plan-slots button:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--surface);
+}
+.studio-planning .plan-manual details {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.plan-manual summary {
+  font-size: var(--ui-body);
+  color: var(--blue);
+}
+.studio-planning .plan-preview {
+  border-color: var(--blue);
+}
+.studio-planning .plan-preview p {
+  color: var(--text);
+}
+.studio-planning .plan-preview p[role='alert'] {
+  color: var(--ui-danger-text);
+}
+.chart-toggle {
+  gap: 0;
+}
+.chart-toggle button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.chart-toggle button:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.plan-report .chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-caption);
+  margin-block: 8px;
+}
+.chart-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chart-key .chart-swipe {
+  display: none;
+  margin-left: auto;
+  color: var(--blue);
+}
+.key-plan::before,
+.key-done::before {
+  content: '';
+  width: 14px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--blue);
+}
+.key-done::before {
+  background: var(--ui-success-text);
+}
+.chart-controls {
+  font-variant-numeric: tabular-nums;
+  gap: 6px;
+}
+.chart-controls .ui-toolbar button {
+  min-width: var(--ui-control);
+}
+.chart-scroll {
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius);
+  scrollbar-width: thin;
+  scroll-padding-left: 150px;
+}
+.chart-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.studio-planning .gantt {
+  border-spacing: 0;
+  border-collapse: separate;
+  isolation: isolate;
+}
+.studio-planning .gantt .date-cell {
+  min-width: 46px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-size: 12px;
+  padding-inline: 4px;
+}
+.studio-planning .gantt.weekly .date-cell {
+  min-width: 60px;
+}
+.weekly thead .date-cell span {
+  display: block;
+}
+.studio-planning .gantt .task-cell {
   position: sticky;
   left: 0;
-  background: var(--surface);
+  width: 182px;
+  min-width: 156px;
+  max-width: 220px;
   z-index: 1;
-  min-width: 136px;
-  max-width: 190px;
-  box-shadow: 2px 0 0 #8899aa26;
+  padding: 5px 8px;
+  box-shadow: 1px 0 var(--border);
+}
+.gantt tbody .task-cell {
+  background: var(--panel);
+}
+.gantt .task-cell .task-title,
+.studio-planning .link,
+.gantt .task-cell .row-toggle {
+  text-align: left;
+  display: block;
+  padding: 2px 0;
+  color: var(--blue);
+  border: none;
+  background: none;
+  overflow-wrap: anywhere;
+}
+.gantt .task-cell .task-title {
+  min-height: 30px;
+  font-size: 14px;
+}
+.gantt .task-cell .row-toggle {
+  display: none;
+  min-height: 32px;
+  font-size: 13px;
+  color: var(--muted);
 }
 .gantt small {
   display: block;
   color: var(--muted);
 }
+.gantt .time-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gantt .rel-cell {
+  width: 135px;
+  max-width: 170px;
+}
 .studio-planning .link {
-  text-align: left;
-  border: none;
   font-size: 13px;
-  padding: 4px;
-  display: block;
 }
-.occupied {
-  background: #4566c643;
+.studio-planning .gantt th.current {
+  color: var(--blue);
+  background: var(--blue-soft);
 }
-.occupied.complete {
-  background: #41998948;
+.gantt td.date-cell {
+  position: relative;
+  border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.gantt td.current {
+  background: color-mix(in srgb, var(--blue) 4%, var(--panel));
+}
+.gantt td.occupied::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 6px) 0 auto;
+  height: 12px;
+  background: color-mix(in srgb, var(--blue) 42%, var(--panel));
+}
+.gantt td.occupied.complete::before {
+  background: color-mix(in srgb, var(--ui-success-text) 50%, var(--panel));
+}
+.gantt .date-cell > span {
+  position: relative;
+}
+.gantt .extra-row {
+  display: none;
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
-  gap: 14px;
-  margin: 16px 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ui-gap);
+  margin-block: var(--ui-pad);
+}
+.metrics > div {
+  border-left: 2px solid var(--border);
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.metrics > div:first-child {
+  border-color: var(--blue);
 }
 .metrics span,
 .metrics strong {
@@ -810,11 +1188,145 @@ async function sync(item?: Change) {
 }
 .metrics span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--ui-caption);
 }
 .metrics strong {
   font-size: 18px;
   font-variant-numeric: tabular-nums;
+}
+@container planning (max-width:1040px) {
+  .gantt .rel-cell,
+  .gantt .time-cell {
+    display: none;
+  }
+  .gantt .task-cell .row-toggle {
+    display: block;
+  }
+  .gantt .extra-row {
+    display: table-row;
+  }
+  .studio-planning .gantt .extra-row td {
+    max-width: none;
+    padding: 0;
+    background: var(--surface);
+  }
+  .gantt .extra-content {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    max-width: calc(100cqi - var(--ui-pad) * 2 - 4px);
+    padding: var(--ui-pad);
+    overflow-wrap: anywhere;
+  }
+  .chart-key .chart-swipe {
+    display: inline-flex;
+  }
+}
+@container planning (max-width:810px) {
+  .plan-setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plan-setup .ui-panel:first-child {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: end;
+  }
+  .plan-setup .ui-section-heading,
+  .plan-setup [role='alert'] {
+    grid-column: 1/-1;
+  }
+  .plan-period {
+    margin-top: 0;
+  }
+  .plan-setup .remember {
+    grid-column: 2;
+  }
+}
+@container planning (max-width:540px) {
+  .plan-setup .ui-panel:first-child {
+    display: flex;
+    align-items: stretch;
+    position: relative;
+    gap: 0;
+  }
+  .plan-setup .ui-panel:first-child .hint {
+    margin-right: 98px;
+  }
+  .plan-period {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plan-period .plan-date {
+    grid-column: 1/-1;
+  }
+  .plan-period label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px;
+    align-items: center;
+  }
+  .plan-period label input:not([type='checkbox']) {
+    min-height: var(--ui-control);
+    font-size: 16px;
+  }
+  .plan-setup .remember {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+  .plan-choices {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .plan-choices :is(select, input[type='search']) {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .plan-manual .plan-candidates button {
+    font-size: 14px;
+  }
+  .plan-candidates {
+    max-height: 160px;
+  }
+  .plan-slots {
+    grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics strong {
+    font-size: 16px;
+  }
+  .chart-scroll {
+    scroll-padding-left: 130px;
+  }
+  .studio-planning .gantt .task-cell {
+    min-width: 118px;
+    width: 128px;
+    max-width: 145px;
+  }
+  .studio-planning .gantt.weekly .task-cell {
+    min-width: 120px;
+    width: 44%;
+  }
+  .gantt .task-cell .task-title {
+    min-height: 36px;
+  }
+}
+@container planning (max-width:335px) {
+  .plan-period label:not(.plan-date) {
+    display: block;
+  }
+  .plan-setup .ui-panel:first-child .hint {
+    display: none;
+  }
+  .studio-planning .gantt .task-cell {
+    min-width: 108px;
+    max-width: 116px;
+    padding-inline: 6px;
+  }
+  .plan-choices .accent {
+    padding-inline: 6px;
+  }
 }
 .heat {
   display: flex;
@@ -823,20 +1335,20 @@ async function sync(item?: Change) {
 .heat span {
   width: 16px;
   aspect-ratio: 1;
-  background: #899bac18;
+  background: var(--surface);
   border-radius: 3px;
 }
 .heat .scheduled {
-  background: #8799aa55;
+  background: var(--ui-field-line);
 }
 .heat .hit {
-  background: #388675;
+  background: var(--ui-success-text);
 }
 .heat .skipped {
-  background: #c8884f;
+  background: var(--ui-warning-text);
 }
 .heat .paused {
   background: transparent;
-  outline: 1px dotted #899bac77;
+  outline: 1px dotted var(--muted);
 }
 </style>

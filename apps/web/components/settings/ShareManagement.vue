@@ -92,6 +92,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (expiryTimer) clearInterval(expiryTimer);
 });
+defineExpose({hasUnsavedChanges:()=>!!busy.value, requestLeave:()=>!busy.value});
 </script>
 <template>
   <section class="settings-card">

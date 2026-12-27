@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 import { confirmToDooAction } from '../support/to-doo-ant-controls';
+import { activeSettingsCategory, selectToDooContext } from '../support/to-doo-navigation';
 
 const settingsPath = '/?view=apps&app=to-doo&appSection=settings';
 test.beforeEach(async ({ context }) => {
@@ -15,16 +16,17 @@ test('To Doo settings navigate from a bare URL and undo only the preference draf
   const reads: string[] = [];
   page.on('request', (request) => reads.push(new URL(request.url()).pathname));
   await page.goto(settingsPath);
-  const nav = page.getByRole('tablist', { name: 'To Doo 设置分类' });
-  await expect(nav).toHaveAttribute('aria-orientation', phone ? 'horizontal' : 'vertical');
+  const nav = page.getByRole(phone ? 'navigation' : 'tablist', { name: 'To Doo 设置分类' });
+  if (phone) await expect(page.getByRole('button', { name: '保存偏好' })).toHaveCount(0);
+  else await expect(nav).toHaveAttribute('aria-orientation', 'vertical');
   for (const label of ['偏好', '提醒与连接', '数据与恢复', '清单管理'])
-    await expect(nav.getByRole('tab', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(nav.getByRole(phone ? 'button' : 'tab', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+  if (phone) await selectToDooContext(page, '偏好');
   const duration = page.getByRole('spinbutton', { name: '默认安排分钟', exact: true });
   const saved = await duration.inputValue();
   await duration.fill(saved === '42' ? '43' : '42');
-  await nav
-    .getByRole('tab', { name: '偏好', exact: true })
-    .press(phone ? 'ArrowRight' : 'ArrowDown');
+  if (phone) await selectToDooContext(page, '提醒与连接');
+  else await nav.getByRole('tab', { name: '偏好', exact: true }).press('ArrowDown');
   await expect(page).toHaveURL(/appPage=connections/);
   await expect(page.getByRole('heading', { name: '桌面提醒', exact: true })).toBeVisible();
   expect(reads).not.toContain('/api/to-doo/calendars/feeds');
@@ -33,22 +35,20 @@ test('To Doo settings navigate from a bare URL and undo only the preference draf
   await page.getByText('连接外部只读日历', { exact: true }).click();
   const source = page.getByRole('textbox', { name: '来源名称', exact: true });
   await source.fill('未提交的日历来源');
-  await nav.getByRole('tab', { name: '偏好', exact: true }).click();
+  await selectToDooContext(page, '偏好');
   await page.getByRole('button', { name: '撤销更改', exact: true }).click();
   await expect(duration).toHaveValue(saved);
   await expect(page.getByRole('button', { name: '保存偏好', exact: true })).toBeDisabled();
   await page.goBack();
-  await expect(nav.getByRole('tab', { name: '提醒与连接', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  if (phone) {
+    await expect(nav).toBeVisible();
+    await page.goBack();
+  }
+  await expect(activeSettingsCategory(page, '提醒与连接')).toBeVisible();
   await expect(source).toHaveValue('未提交的日历来源');
   await source.fill('');
   await page.reload();
-  await expect(nav.getByRole('tab', { name: '提醒与连接', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  );
+  await expect(activeSettingsCategory(page, '提醒与连接')).toBeVisible();
 });
 
 test('list management searches nested lists, edits a template and confirms deletion for the selected list', async ({

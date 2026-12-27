@@ -24,7 +24,7 @@ test('statistics presets reveal date controls only for a custom interval', async
 test('saving reveals and focuses an invalid timezone inside folded preferences', async ({
   page,
 }) => {
-  await page.goto('/?view=apps&app=to-doo&appSection=settings');
+  await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   const field = app.getByLabel('显示时区', { exact: true });
   await expect(field).not.toBeVisible();

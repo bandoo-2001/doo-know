@@ -70,8 +70,15 @@ test('matrix uses four distinguishable surfaces and explains each action without
   await expect(quadrants).toHaveCount(4);
   await expect(page.locator('aside.todo-sidebar:not(.todo-drawer-sidebar)')).toHaveCount(1);
   await expect(page.locator('.todo-topbar').getByText('To Doo', { exact: true })).toBeVisible();
-  for (const heading of ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'])
+  for (const heading of ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要']) {
+    if (page.viewportSize()!.width <= 620) {
+      const tab = page.getByRole('tab', { name: new RegExp('^' + heading + '\\s*\\d+$') });
+      await expect(tab).toBeInViewport({ ratio: 1 });
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  }
   const colors = await quadrants.evaluateAll((elements) =>
     elements.map((element) => {
       const header = element.querySelector('.todo-panel-header')!;
@@ -208,12 +215,18 @@ test('priority edits persist independently from visible matrix classification an
   await page.goto(url);
   const quadrants = page.locator('.todo-quadrant');
   const priorityColors: string[] = [];
+  const tabs = page.getByRole('tablist', { name: '切换象限' }).getByRole('tab');
+  if (info.project.name === 'mobile') await expect(tabs).toHaveCount(4);
   for (const [index, title] of [
     '提交产品方案',
     '梳理下周迭代计划',
     '确认会议时间',
     '整理灵感与阅读清单',
   ].entries()) {
+    if (info.project.name === 'mobile') {
+      await tabs.nth(index).click();
+      await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true');
+    }
     const row = quadrants.nth(index).locator('.todo-task-row').filter({ hasText: title });
     await expect(row).toBeVisible();
     await expect(row.locator('.todo-task-deadline')).toBeVisible();
@@ -228,6 +241,7 @@ test('priority edits persist independently from visible matrix classification an
     path: `.local/to-doo-visible-workspace/${info.project.name}-matrix-populated.png`,
     animations: 'disabled',
   });
+  if (info.project.name === 'mobile') await tabs.first().click();
   await quadrants.first().getByRole('button', { name: '提交产品方案', exact: true }).click();
   const detail = page.getByRole('complementary', { name: '任务详情', exact: true });
   const classification = await openToDooDetailProperty(page, 'classification');

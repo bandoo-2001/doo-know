@@ -7,7 +7,7 @@ import {
   useInjectedWorkspaceMainMenu,
   type WorkspaceMainMenuDefinition,
 } from '../workspace-main-menu';
-import { workspaceApps, type WorkspaceAppId } from '../app-shortcuts';
+import { mobileFavorite, workspaceApps, type AppTool, type WorkspaceAppId } from '../app-shortcuts';
 import type { SettingsSection } from '../../../shared/settings-contracts';
 const props = defineProps<{
   username: string;
@@ -15,11 +15,18 @@ const props = defineProps<{
   collection?: 'notes' | 'recent' | 'favorites';
   pinnedApps: readonly WorkspaceAppId[];
   activeApp?: WorkspaceAppId;
+  compact?: boolean;
+  tool?: AppTool;
 }>();
 const shortcuts = computed(() =>
   props.pinnedApps.flatMap((id) => workspaceApps.filter((app) => app.id === id)),
 );
+const favorite = computed(
+  () => props.compact && workspaceApps.find((app) => app.id === mobileFavorite.value),
+);
+const saved = { id: 'favorites', label: '收藏', icon: 'star' };
 const emit = defineEmits<{
+  tool: [tool: AppTool];
   settings: [section?: SettingsSection];
   trash: [];
   'quick-center': [];
@@ -38,18 +45,32 @@ const defaultMenu = computed<WorkspaceMainMenuDefinition>(() => ({
     props.active === 'settings' || props.active === 'trash'
       ? props.active
       : props.active === 'apps'
-        ? props.activeApp && props.pinnedApps.includes(props.activeApp)
-          ? 'app:' + props.activeApp
-          : 'apps'
+        ? props.tool === 'today' || props.tool === 'inbox'
+          ? 'today'
+          : props.tool === 'cross' || props.tool === 'offline'
+            ? 'notes'
+            : props.tool === 'sync'
+              ? 'settings'
+              : props.activeApp &&
+                  (props.pinnedApps.includes(props.activeApp) ||
+                    (favorite.value && favorite.value.id === props.activeApp))
+                ? 'app:' + props.activeApp
+                : 'apps'
         : props.collection === 'recent' || props.collection === 'favorites'
           ? props.collection
           : 'notes',
   items: [
     { id: 'notes', label: '笔记', icon: 'file' },
     { id: 'recent', label: '最近', icon: 'clock' },
-    { id: 'favorites', label: '收藏', icon: 'star' },
+    favorite.value
+      ? { id: 'app:' + favorite.value.id, label: favorite.value.name, icon: favorite.value.icon }
+      : saved,
     { id: 'apps', label: '应用', icon: 'apps', separated: true },
-    ...shortcuts.value.map((app) => ({ id: 'app:' + app.id, label: app.name, icon: app.icon })),
+    ...(favorite.value ? [saved] : []),
+    { id: 'today', label: '工作台', icon: 'matrix', title: '个人工作台' },
+    ...shortcuts.value
+      .filter((item) => !favorite.value || favorite.value.id !== item.id)
+      .map((app) => ({ id: 'app:' + app.id, label: app.name, icon: app.icon })),
   ],
   utilities: [
     { id: 'trash', label: '回收站', icon: 'trash' },
@@ -58,6 +79,7 @@ const defaultMenu = computed<WorkspaceMainMenuDefinition>(() => ({
   onSelect(id) {
     if (id === 'notes') emit('notes');
     else if (id === 'recent' || id === 'favorites') emit('collection', id);
+    else if (id === 'today') emit('tool', 'today');
     else if (id === 'apps') emit('apps');
     else if (id === 'trash') emit('trash');
     else if (id === 'settings') emit('settings');
@@ -89,7 +111,8 @@ function accountEscape(event: KeyboardEvent) {
 function accountTab(event: KeyboardEvent) {
   const buttons = menu.value?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
   if (!buttons?.length) return;
-  const first = buttons[0], last = buttons[buttons.length - 1];
+  const first = buttons[0],
+    last = buttons[buttons.length - 1];
   if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
     event.preventDefault();
     (event.shiftKey ? last : first).focus();
@@ -109,7 +132,10 @@ function settings(section: SettingsSection) {
         class="workspace-menu-return"
         aria-label="返回 DooKnow"
         title="返回 DooKnow"
-        @click="closeMainMenu(); emit('return-app')"
+        @click="
+          closeMainMenu();
+          emit('return-app');
+        "
       >
         <Icon name="back" :size="22" /><span>返回</span>
       </button>
@@ -146,9 +172,22 @@ function settings(section: SettingsSection) {
           @keydown.tab.stop="accountTab"
         >
           <strong>{{ username || '当前账户' }}</strong>
-          <button tabindex="0" @click="close();closeMainMenu();emit('quick-center')"><Icon name="search" :size="17"/>统一搜索与快捷操作</button>
-          <button tabindex="0" @click="settings('account')"><Icon name="lock" :size="17" />账户设置</button>
-          <button tabindex="0" @click="settings('about')"><Icon name="book" :size="17" />帮助与快捷键</button>
+          <button
+            tabindex="0"
+            @click="
+              close();
+              closeMainMenu();
+              emit('quick-center');
+            "
+          >
+            <Icon name="search" :size="17" />统一搜索与快捷操作
+          </button>
+          <button tabindex="0" @click="settings('account')">
+            <Icon name="lock" :size="17" />账户设置
+          </button>
+          <button tabindex="0" @click="settings('about')">
+            <Icon name="book" :size="17" />帮助与快捷键
+          </button>
           <button
             tabindex="0"
             class="danger-action"

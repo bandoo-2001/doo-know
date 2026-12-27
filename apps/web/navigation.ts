@@ -1,3 +1,4 @@
+import { appLocation, knownApp, locationKeys, type AppDestination } from './app-catalog';
 import { toDooContextEntries } from './to-doo-context-navigation';
 export const toDooSections = [
   'overview',
@@ -27,8 +28,7 @@ export const toDooTaskFilters = [
   'trash',
 ] as const;
 export type ToDooTaskFilter = (typeof toDooTaskFilters)[number];
-export type WorkspaceRoute = {
-  app?: 'blog' | 'to-doo' | 'graph';
+export type WorkspaceRoute = AppDestination & {
   appSection?: 'overview' | 'articles' | 'taxonomy' | 'settings' | 'design' | ToDooAppSection;
   task?: string;
   occurrence?: string;
@@ -59,9 +59,29 @@ export type WorkspaceRoute = {
     | 'about'
     | 'maintenance';
 };
-export type ToDooRouteSelection = Pick<WorkspaceRoute,
-  'task' | 'occurrence' | 'habit' | 'anniversary' | 'list' | 'date' | 'calendarView' | 'taskFilter' | 'appPage'>;
-export function toDooRouteSelection({ task, occurrence, habit, anniversary, list, date, calendarView, taskFilter, appPage }: WorkspaceRoute): ToDooRouteSelection {
+export type ToDooRouteSelection = Pick<
+  WorkspaceRoute,
+  | 'task'
+  | 'occurrence'
+  | 'habit'
+  | 'anniversary'
+  | 'list'
+  | 'date'
+  | 'calendarView'
+  | 'taskFilter'
+  | 'appPage'
+>;
+export function toDooRouteSelection({
+  task,
+  occurrence,
+  habit,
+  anniversary,
+  list,
+  date,
+  calendarView,
+  taskFilter,
+  appPage,
+}: WorkspaceRoute): ToDooRouteSelection {
   return { task, occurrence, habit, anniversary, list, date, calendarView, taskFilter, appPage };
 }
 export type WorkspaceNavigationState = { canBack: boolean; canForward: boolean };
@@ -70,7 +90,10 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
     query = url.searchParams;
   if (query.get('view') === 'apps' && query.get('app') === 'office') return {};
   const parsed = Number(url.hash.match(/^#L([1-9]\d*)$/)?.[1]);
-  const toDoo = query.get('view') === 'apps' && query.get('app') === 'to-doo';
+  const requestedApp = query.get('app');
+  const apps = query.get('view') === 'apps';
+  const app = apps && knownApp(requestedApp) ? requestedApp : undefined;
+  const toDoo = app === 'to-doo';
   const date = query.get('date') || '';
   const validDate =
     /^\d{4}-\d{2}-\d{2}$/.test(date) &&
@@ -80,15 +103,25 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
     /^[A-Za-z0-9_-]{1,128}$/.test(query.get(key) || '') ? query.get(key)! : undefined;
   return {
     ...(entity('file') ? { file: entity('file') } : {}),
-    ...(query.get('view') === 'apps' && query.get('app') === 'graph'
-      ? {
-          app: 'graph' as const,
-          ...(query.get('appSection') === 'overview' ? { appSection: 'overview' as const } : {}),
-        }
+    ...(app ? { app } : {}),
+    ...(apps && (!requestedApp || app)
+      ? appLocation({
+          app,
+          tool: entity('tool') as AppDestination['tool'],
+          project: entity('project'),
+          database: entity('database'),
+          table: entity('table'),
+          savedView: entity('savedView'),
+          form: entity('form'),
+          run: entity('run'),
+          site: entity('site'),
+        })
+      : {}),
+    ...(app === 'graph' && query.get('appSection') === 'overview'
+      ? { appSection: 'overview' as const }
       : {}),
     ...(toDoo
       ? {
-          app: 'to-doo' as const,
           ...(toDooSections.includes(query.get('appSection') as ToDooAppSection)
             ? { appSection: query.get('appSection') as ToDooAppSection }
             : {}),
@@ -112,9 +145,8 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
             : {}),
         }
       : {}),
-    ...(query.get('view') === 'apps' && query.get('app') === 'blog'
+    ...(app === 'blog'
       ? {
-          app: 'blog' as const,
           ...(['overview', 'articles', 'taxonomy', 'settings', 'design'].includes(
             query.get('appSection') || '',
           )
@@ -146,7 +178,9 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
       ? {
           section: (query.get('section') === 'maintenance'
             ? 'backup'
-            : query.get('section') === 'plugins' ? 'mcp' : query.get('section')) as WorkspaceRoute['section'],
+            : query.get('section') === 'plugins'
+              ? 'mcp'
+              : query.get('section')) as WorkspaceRoute['section'],
         }
       : {}),
   };
@@ -188,6 +222,7 @@ export function createWorkspaceNavigation(options: {
       'section',
       'app',
       'appSection',
+      ...locationKeys,
       'task',
       'occurrence',
       'habit',
@@ -206,7 +241,17 @@ export function createWorkspaceNavigation(options: {
     if (route.view) url.searchParams.set('view', route.view);
     if (route.section) url.searchParams.set('section', route.section);
     if (route.view === 'apps' && route.app) url.searchParams.set('app', route.app);
-    if (route.view === 'apps' && route.app && route.appSection)
+    if (route.view === 'apps') {
+      for (const [key, value] of Object.entries(appLocation(route)))
+        if (value) url.searchParams.set(key, value);
+    }
+    if (
+      route.view === 'apps' &&
+      route.app &&
+      route.appSection &&
+      !route.tool &&
+      (route.app === 'blog' || route.app === 'to-doo' || route.app === 'graph')
+    )
       url.searchParams.set('appSection', route.appSection);
     if (route.view === 'apps' && route.app === 'to-doo') {
       for (const key of [

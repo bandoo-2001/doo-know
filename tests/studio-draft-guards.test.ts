@@ -10,7 +10,7 @@ const api = vi.fn();
 const open = vi.fn();
 let close: (() => void) | undefined;
 const scripts = new Map<string, string>();
-function mount(name: 'Media' | 'LibraryReview') {
+function mount(name: 'Media' | 'LibraryReview', props: Record<string, string> = {}) {
   if (!scripts.has(name)) {
     const path = new URL('../apps/web/studio/' + name + '.vue', import.meta.url);
     const parsed = parse(readFileSync(path, 'utf8'));
@@ -57,7 +57,12 @@ function mount(name: 'Media' | 'LibraryReview') {
     nextSibling: () => null,
     patchProp() {},
   });
-  const app = renderer.createApp(component, { entries: [], scope: 'test-owner', onOpen: open });
+  const app = renderer.createApp(component, {
+    entries: [],
+    scope: 'test-owner',
+    onOpen: open,
+    ...props,
+  });
   const exposed = app.mount({}) as unknown as {
     requestLeave: () => boolean;
     hasUnsavedChanges: () => boolean;
@@ -105,6 +110,47 @@ afterEach(() => {
   close = undefined;
   vi.unstubAllGlobals();
 });
+it.each(['文件检查', '同步设置'])(
+  'opens %s without requesting publication or AI permissions',
+  (section) => {
+    const { state } = mount('LibraryReview', { section });
+    expect(state.category.value).toBe(section);
+    expect(api).not.toHaveBeenCalled();
+  },
+);
+it('keeps independent publication statuses when one of the summary sources fails', async () => {
+  api.mockImplementation(async (url: string) => {
+    if (url === '/api/blog?limit=100') throw Error('离线');
+    if (url === '/api/studio/shares') return [{ id: 'a' }];
+    if (url === '/api/studio/apps?overview=1')
+      return { items: [{ published: true }, { published: false }] };
+    return { items: [] };
+  });
+  const { state } = mount('LibraryReview', { section: '公开范围' });
+  await vi.waitFor(() => expect(state.busy.value).toBe(false));
+  expect(state.failures.value).toEqual(['博客']);
+  expect(state.publications.value).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ target: 'shares', status: '1 篇有效' }),
+      expect.objectContaining({ target: 'light-apps', status: '1 个公开' }),
+    ]),
+  );
+  expect(api).toHaveBeenCalledTimes(5);
+});
+it.each([
+  ['reading', ['media', 'book'], new File(['picture'], 'image.png', { type: 'image/png' })],
+  ['ocr', ['image'], new File(['sound'], 'voice.mp3', { type: 'audio/mpeg' })],
+] as const)(
+  'scopes %s inputs and rejects incompatible files without clearing a draft',
+  async (mode, kinds, file) => {
+    const { state } = mount('Media', { mode });
+    expect(state.choices.value.map((item: { kind: string }) => item.kind)).toEqual(kinds);
+    state.text.value = '摘录';
+    await state.choose({ target: { files: [file] } });
+    expect(state.text.value).toBe('摘录');
+    expect(api).not.toHaveBeenCalled();
+  },
+);
 it('holds incoming OCR for review if the owner typed while recognition was pending', async () => {
   const { state, exposed } = mount('Media');
   const image = { width: 400, height: 300, close: vi.fn() };

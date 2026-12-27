@@ -12,7 +12,7 @@ test('saved default view applies to a fresh opening while explicit navigation an
   const before = await (await page.request.get('/api/to-doo/state')).json();
   const fresh = await context.newPage();
   try {
-    await page.goto('/?view=apps&app=to-doo&appSection=settings');
+    await page.goto('/?view=apps&app=to-doo&appSection=settings&appPage=preferences');
     await selectToDooOption(page, '默认视图', '专注');
     await page.getByRole('button', { name: '保存偏好', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('偏好已保存');
