@@ -21,7 +21,7 @@ const props = defineProps<{
   scope: string;
   version: number;
   disabled: boolean;
-  tables: { label: string; table: MiniTable }[];
+  tables: { label: string; table: MiniTable; count?: number }[];
   tools: (LightConfig & { changed: boolean })[];
 }>();
 const emit = defineEmits<{
@@ -29,6 +29,7 @@ const emit = defineEmits<{
   settings: [];
   refresh: [];
   design: [value: boolean];
+  history: [id: string];
 }>();
 const request = ref(''),
   model = ref(''),
@@ -54,6 +55,12 @@ const {
   selectSource,
 } = useToolSource(props);
 const source = ref<ToolSource>();
+const destination = computed(() =>
+  source.value
+    ? (props.tables.find((t) => t.table.id === source.value?.binding.table)?.label ??
+      source.value.label)
+    : plan.value?.title,
+);
 const updates = computed(() =>
   source.value && plan.value ? changeList(source.value, plan.value) : [],
 );
@@ -359,6 +366,7 @@ defineExpose({
           :disabled="generating || creating || !!plan"
         >
           <legend>可发送的字段定义 · {{ picked.length }} / {{ choices.length }}</legend>
+          <button v-if="adjusting" type="button" @click="emit('history',sourceId.slice(4))">查看设计历史</button>
           <p>
             只向模型提供以下勾选的字段名称和类型，不发送默认值、枚举选项或记录。{{
               adjusting ? '未勾选字段继续保留。' : '新工具仅使用勾选字段和新加的列。'
@@ -456,13 +464,27 @@ defineExpose({
     </template>
     <template v-else>
       <div class="trial-header">
-        <div>
-          <h3>试用工具</h3>
+        <div class="trial-scope">
+          <h3>{{ optionsOpen ? '调整工具设计' : '试用工具' }}</h3>
           <p>
-            以下为示例数据，试用操作不会写入知识库。{{
-              source ? '确认后沿用现有数据。' : '创建后从空表开始。'
-            }}
+            {{ source ? '目标表' : '将新建空表' }} · <strong>{{ destination }}</strong>
+            <span v-if="source"> · 保留 {{ source.total }} 条原记录</span>
           </p>
+          <details class="trial-check">
+            <summary>
+              核对 {{ plan.fields.length }} 个字段 · {{ plan.metrics.length }} 个指标 ·
+              {{ plan.charts.length }} 张图
+            </summary>
+            <dl>
+              <dt>字段</dt>
+              <dd>{{ plan.fields.map((f) => f.name + '（' + f.kind + '）').join('、') }}</dd>
+              <dt>指标</dt>
+              <dd>{{ plan.metrics.map((m) => m.title).join('、') || '无自定义指标' }}</dd>
+              <dt>图表</dt>
+              <dd>{{ plan.charts.map((c) => c.title).join('、') || '尚未设置' }}</dd>
+            </dl>
+          </details>
+          <p>示例数据仅供试用，创建或更新时不会写入目标表。</p>
         </div>
         <div class="trial-actions">
           <button type="button" :disabled="creating || generating" @click="cancel">放弃方案</button>
@@ -481,7 +503,7 @@ defineExpose({
         </div>
       </div>
       <section v-if="source" class="change-summary">
-        <strong>{{ source.label }} · 保留 {{ source.total }} 条原记录</strong>
+        <strong>改动范围 · {{ source.label }}</strong>
         <p v-for="change in updates" :key="change">{{ change }}</p>
         <p>保持已有字段、公开授权和流程。新增字段仅在个人工具中使用。</p>
       </section>
@@ -509,14 +531,7 @@ defineExpose({
             >
               完成调整
             </button>
-            <button
-              type="button"
-              class="accent"
-              :disabled="disabled || creating || generating || !!issue || conflict"
-              @click="install"
-            >
-              {{ creating ? '正在保存…' : source?.binding.app ? '确认更新工具' : '创建并打开' }}
-            </button>
+            <span class="design-hint">完成后预览并确认</span>
           </div>
           <label v-if="designTab === '外观'"
             >工具名称<input
@@ -902,10 +917,46 @@ defineExpose({
 }
 .trial-header {
   justify-content: space-between;
-  margin-block: 20px 14px;
+  margin-block: 12px;
+  padding: var(--ui-pad);
+  border-radius: var(--ui-panel-radius);
+  border: 1px solid var(--border);
+  background: var(--panel);
 }
 .trial-header h3 {
   margin: 0;
+}
+.trial-scope {
+  min-width: 0;
+  flex: 1 1 285px;
+  overflow-wrap: anywhere;
+}
+.tool-builder .trial-check {
+  margin: 5px 0 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.trial-check summary,
+.design-hint {
+  color: var(--blue);
+  font-size: 13px;
+  min-height: 28px;
+  line-height: 28px;
+}
+.trial-check dl {
+  font-size: 14px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 6px 0;
+}
+.trial-check dd {
+  margin: 0;
+}
+.trial-check dt,
+.design-hint {
+  color: var(--muted);
 }
 .tool-customize {
   border: 1px solid var(--border);
@@ -967,6 +1018,8 @@ defineExpose({
   }
   .trial-actions button {
     flex: auto;
+    justify-content: center;
+    min-height: 44px;
   }
   .tool-field {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -994,8 +1047,12 @@ defineExpose({
   .tool-brief .tool-composer textarea {
     min-height: 107px;
   }
+  .trial-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .trial-actions .accent {
-    width: 100%;
+    grid-column: 1 / -1;
   }
 }
 </style>

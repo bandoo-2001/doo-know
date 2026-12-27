@@ -71,11 +71,13 @@ export type ToolMeasure = z.infer<typeof measure>;
 export type ToolChart = z.infer<typeof chart>;
 export type ToolPlan = z.infer<typeof toolPlanSchema>;
 export type ToolData = {
+  views?: import('./tool-presentation.js').ToolViewList;
   id: string;
   title: string;
   profile: ToolProfile;
   fields: MiniField[];
   rows: MiniRow[];
+  references?: Record<string, number>;
   table: string;
   database: string;
   version: number;

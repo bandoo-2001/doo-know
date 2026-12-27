@@ -7,13 +7,14 @@ test.beforeEach(async ({ context }) => {
 });
 
 test('工作台按通知来源标记已读，保留其他来源的未读状态', async ({ page }) => {
+  let size = 12;
   await page.route('**/api/ai/conversations?offset=0', (route) =>
     route.fulfill({ json: [{ id: 'thread', updated: 1, title: '研究摘录' }] }),
   );
   await page.route('**/api/studio/apps?summary=1', (route) =>
     route.fulfill({
       json: {
-        events: Array.from({ length: 5 }, (_, i) => ({
+        events: Array.from({ length: size }, (_, i) => ({
           id: 'entry-' + i,
           title: '待处理表单' + i,
           done: [],
@@ -27,9 +28,17 @@ test('工作台按通知来源标记已读，保留其他来源的未读状态',
   const picker = notices.getByLabel('通知来源');
   await picker.selectOption({ label: '流程' });
   await expect(notices.locator('.notice-item')).toHaveCount(4);
-  await notices.getByRole('button', { name: '查看全部 5 项' }).click();
-  await expect(notices.locator('.notice-item')).toHaveCount(5);
-  await notices.getByRole('button', { name: '仅未读 · 5' }).click();
+  await notices.getByRole('button', { name: '仅标记可见 4 项已读' }).click();
+  await expect(notices.getByRole('button', { name: '仅未读 · 8' })).toBeVisible();
+  await notices.getByRole('button', { name: '查看全部 12 项' }).click();
+  await expect(notices.locator('.notice-item')).toHaveCount(12);
+  size=13;
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(notices.getByText('有 1 条新消息')).toBeVisible();
+  await expect(notices.locator('.notice-item')).toHaveCount(12);
+  await notices.getByRole('button', { name: '显示最新' }).click();
+  await expect(notices.locator('.notice-item')).toHaveCount(13);
+  await notices.getByRole('button', { name: '仅未读 · 9' }).click();
   await notices.getByRole('button', { name: '本机标记该来源已读' }).click();
   await expect(notices.locator('.notice-item')).toHaveCount(0);
   await picker.selectOption({ label: '助手' });

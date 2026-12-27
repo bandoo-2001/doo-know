@@ -2,12 +2,21 @@
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
 import { gitDecorations as decorations } from '../git/status';
-const props = defineProps<{ entries: TreeEntry[]; selected: string; expanded: ReadonlySet<string>; depth?: number; menuPath?: string }>();
+const props = defineProps<{
+  entries: TreeEntry[];
+  selected: string;
+  expanded: ReadonlySet<string>;
+  depth?: number;
+  menuPath?: string;
+}>();
 const emit = defineEmits<{
   select: [entry: TreeEntry];
   menu: [entry: TreeEntry, event: MouseEvent | KeyboardEvent];
   toggle: [path: string];
 }>();
+function extension(entry: TreeEntry) {
+  return entry.type === 'folder' ? '' : entry.name.match(/^.+(\.[^./]{1,10})$/u)?.[1] || '';
+}
 function menuKey(entry: TreeEntry, event: KeyboardEvent) {
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
     event.preventDefault();
@@ -20,7 +29,7 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
     <li v-for="entry in entries" :key="entry.path">
       <div
         :class="['tree-row', 'is-' + entry.type, { selected: entry.path === selected }]"
-        :style="{ paddingLeft: `${12 + (depth || 0) * 14}px` }"
+        :style="{ paddingLeft: `${10 + Math.min(depth || 0, 4) * 10}px` }"
         @contextmenu.prevent.stop="emit('menu', entry, $event)"
         @keydown="menuKey(entry, $event)"
       >
@@ -37,15 +46,36 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
           class="tree-select"
           :aria-current="entry.path === selected ? 'page' : undefined"
           :title="entry.path"
+          :aria-label="entry.name"
           @click="emit('select', entry)"
         >
-          <Icon :name="entry.type === 'folder' ? 'folder' : entry.documentType==='mindmap' ? 'graph' : entry.documentType==='flowchart' ? 'code' : entry.documentType==='whiteboard'||/\.excalidraw$/i.test(entry.path) ? 'whiteboard' : 'file'" :size="18" /><span>{{
-            entry.name
-          }}</span>
+          <Icon
+            :name="
+              entry.type === 'folder'
+                ? 'folder'
+                : entry.documentType === 'mindmap'
+                  ? 'graph'
+                  : entry.documentType === 'flowchart'
+                    ? 'code'
+                    : entry.documentType === 'whiteboard' || /\.excalidraw$/i.test(entry.path)
+                      ? 'whiteboard'
+                      : 'file'
+            "
+            :size="18"
+          /><span v-if="extension(entry)" class="tree-filename"
+            ><span class="tree-stem">{{ entry.name.slice(0, -extension(entry).length) }}</span
+            ><span class="tree-suffix">{{ extension(entry) }}</span></span
+          >
+          <span v-else>{{ entry.name }}</span>
         </button>
-        <span v-if="decorations.get(entry.path)" class="dooknow-git-decoration" role="img"
-          :aria-label="decorations.get(entry.path)?.title" :title="decorations.get(entry.path)?.title"
-          :style="{ backgroundColor: decorations.get(entry.path)?.color }" />
+        <span
+          v-if="decorations.get(entry.path)"
+          class="dooknow-git-decoration"
+          role="img"
+          :aria-label="decorations.get(entry.path)?.title"
+          :title="decorations.get(entry.path)?.title"
+          :style="{ backgroundColor: decorations.get(entry.path)?.color }"
+        />
         <button
           type="button"
           class="tree-more"
@@ -73,7 +103,31 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
   </ul>
 </template>
 <style>
-.dooknow-git-decoration { width: 8px; height: 8px; border-radius: 50%; margin: 0 4px; flex-shrink: 0; }
+.tree-scroll .tree-row .tree-select .tree-filename {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.tree-scroll .tree-select .tree-filename .tree-stem {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-scroll .tree-select .tree-filename .tree-suffix {
+  flex: none;
+  white-space: nowrap;
+}
+
+.dooknow-git-decoration {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin: 0 4px;
+  flex-shrink: 0;
+}
 .tree-more {
   display: flex;
   align-items: center;

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import PageState from '../components/PageState.vue';
+import QuoteLibrary from './QuoteLibrary.vue';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { pageMemory } from './page-memory';
-import type { Studio } from '../../../shared/studio';
+import type { DeferredTables, Studio } from '../../../shared/studio';
+import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
 import type { TreeEntry } from '../../../shared/contracts';
 import { uuid, download } from './mini';
 
@@ -10,6 +12,7 @@ type Entry = Studio['reading'][number];
 type Quote = Entry['quotes'][number];
 const props = defineProps<{
   data: Studio;
+  deferred?: DeferredTables;
   scope?: string;
   entries: TreeEntry[];
   saving?: boolean;
@@ -18,7 +21,7 @@ const emit = defineEmits<{
   save: [];
   open: [id: string, line?: number];
   file: [id: string, page?: number];
-  clip: [capture: { title: string; sourceUrl: string; markdown: string }];
+  clip: [capture: { title: string; sourceUrl: string; markdown: string; fromQuotes?: boolean }];
 }>();
 const source = ref(''),
   name = ref(''),
@@ -32,6 +35,36 @@ const source = ref(''),
   error = ref(''),
   unread = ref(false);
 const shelf = ref<HTMLElement>();
+const library = ref<InstanceType<typeof QuoteLibrary>>();
+const libraryOpen = ref(false);
+const relocating = ref(false);
+async function relocate(item: Entry, index: number) {
+  if (dirtyQuote.value && !confirm('放弃当前未提交的摘录编辑并重新定位？')) return;
+  resetQuote();
+  libraryOpen.value = false;
+  query.value = '';
+  unread.value = false;
+  editQuote(item, index);
+  relocating.value = true;
+  await nextTick();
+  shelf.value?.querySelector<HTMLElement>('.quote-form')?.scrollIntoView({ block: 'center' });
+}
+function toggleLibrary() {
+  if (libraryOpen.value && library.value?.hasDraft() && !confirm('放弃尚未保存的标签和项目选择？'))
+    return;
+  libraryOpen.value = !libraryOpen.value;
+}
+function classify(item: Entry, position: number, tags: string[], projectId: string) {
+  if (!props.data.reading.includes(item) || !item.quotes[position] || props.saving) return false;
+  const quotes = item.quotes.slice();
+  const next = { ...quotes[position] };
+  if (tags.length) next.tags = tags;
+  else delete next.tags;
+  if (projectId) next.projectId = projectId;
+  else delete next.projectId;
+  quotes[position] = next;
+  return replace(item, { quotes });
+}
 const adding = ref(!props.data.reading.length);
 const memory = pageMemory(props.scope, 'reading-position');
 const last = ref('');
@@ -138,7 +171,7 @@ function draft() {
 }
 const dirtyQuote = computed(() => !!active.value && draft() !== original.value);
 function hasUnsavedChanges() {
-  return !!(dirtyQuote.value || source.value || name.value);
+  return !!(dirtyQuote.value || source.value || name.value || library.value?.hasDraft());
 }
 function requestLeave() {
   return !hasUnsavedChanges() || confirm('离开会清空尚未添加的资料或正在编辑的摘录，继续吗？');
@@ -198,8 +231,9 @@ function changed(item: Entry, stamp?: string) {
   return !!stamp && !!current && stamp !== current;
 }
 function apply(reading: Entry[]) {
-  if (new TextEncoder().encode(JSON.stringify({ ...props.data, reading })).byteLength > 1800000) {
-    error.value = '此次修改将超过工作台的 1.8 MB 限制，请先精简其他资料。';
+  if (studioUsage({ ...props.data, reading }, props.deferred).total > studioLimit) {
+    error.value =
+      '此次修改将超过工作台的 ' + studioLimit / 1000000 + ' MB 限制，请先精简其他资料。';
     return false;
   }
   props.data.reading = reading;
@@ -262,6 +296,7 @@ function setProgress(item: Entry, value: number) {
   });
 }
 function resetQuote() {
+  relocating.value = false;
   active.value = '';
   text.value = comment.value = original.value = '';
   line.value = 0;
@@ -270,6 +305,7 @@ function resetQuote() {
 function editQuote(item: Entry, index = -1) {
   if (active.value === item.id && editing.value === index) return;
   if (dirtyQuote.value && !confirm('放弃当前未保存的摘录或批注？')) return;
+  relocating.value = false;
   const quote = item.quotes[index];
   active.value = item.id;
   editing.value = index;
@@ -302,8 +338,10 @@ function excerpt(item: Entry) {
     error.value = '每项资料最多保存 500 条摘录。';
     return;
   }
-  const unchanged = !!old && old.text === text.value && old.line === position;
+  const unchanged = !!old && !relocating.value && old.text === text.value && old.line === position;
   const quote: Quote = {
+    ...(old?.tags ? { tags: old.tags } : {}),
+    ...(old?.projectId ? { projectId: old.projectId } : {}),
     text: text.value,
     comment: comment.value,
     line: position,
@@ -373,218 +411,244 @@ function remove(id: string) {
 <template>
   <div class="reading-view" ref="shelf">
     <div class="ui-section-heading">
-      <h3 class="section-title">阅读与摘录</h3>
-      <button class="quiet" type="button" :aria-expanded="adding" @click="adding = !adding">
+      <h3 class="section-title">{{ libraryOpen ? '摘录库' : '阅读与摘录' }}</h3>
+      <button type="button" :aria-pressed="libraryOpen" @click="toggleLibrary">
+        {{ libraryOpen ? '返回阅读列表' : '摘录库' }}
+      </button>
+      <button
+        v-if="!libraryOpen"
+        class="quiet"
+        type="button"
+        :aria-expanded="adding"
+        @click="adding = !adding"
+      >
         {{ adding ? '收起新增' : '添加资料' }}
       </button>
-      <span class="hint"
+      <span class="hint" v-if="!libraryOpen"
         >共 {{ data.reading.length }} 项 ·
         {{ data.reading.filter((entry) => entry.progress < 100).length }} 项未读完</span
       >
     </div>
-    <section v-if="resume && !query" class="ui-panel reading-resume">
-      <div>
-        <small>继续阅读 · {{ resume.progress }}%</small><strong>{{ resume.name }}</strong>
+    <QuoteLibrary
+      v-if="libraryOpen"
+      ref="library"
+      :data="data"
+      :catalogue="catalogue"
+      :saving="saving"
+      :classify="classify"
+      :web-link="webLink"
+      :fragment="fragment"
+      @visit="visit"
+      @relocate="relocate"
+      @clip="(value) => emit('clip', value)"
+    />
+    <p v-if="libraryOpen && error" role="alert">{{ error }}</p>
+    <template v-if="!libraryOpen">
+      <section v-if="resume && !query" class="ui-panel reading-resume">
+        <div>
+          <small>继续阅读 · {{ resume.progress }}%</small><strong>{{ resume.name }}</strong>
+        </div>
+        <a
+          v-if="webLink(resume.source)"
+          :href="webLink(resume.source)"
+          @click="track(resume)"
+          target="_blank"
+          rel="noopener noreferrer"
+          >继续阅读</a
+        >
+        <button class="accent" v-else @click="visit(resume)">继续阅读</button>
+      </section>
+      <form v-if="adding" class="reading-input ui-panel" @submit.prevent="add">
+        <select
+          :value="catalogue.has(source) ? source : ''"
+          @change="source = ($event.target as HTMLSelectElement).value"
+          aria-label="选择笔记或办公文档"
+        >
+          <option value="">选择笔记或办公文档</option>
+          <option v-for="e in documents" :key="e.id" :value="e.id">
+            {{ e.type === 'office' ? e.fileType.toUpperCase() : '笔记' }} · {{ e.path }}
+          </option>
+        </select>
+        <input
+          :value="catalogue.has(source) ? '' : source"
+          @input="source = ($event.target as HTMLInputElement).value"
+          placeholder="https://"
+          aria-label="网页地址"
+          maxlength="2048"
+        />
+        <input v-model="name" placeholder="显示名称" maxlength="120" />
+        <button class="accent" :disabled="saving">稍后阅读</button>
+      </form>
+      <p v-if="webLink(source)" class="hint">
+        网页使用浏览器文字定位。需要持久高亮时，请先剪藏为笔记。
+      </p>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <div v-if="data.reading.length" class="line reading-filters">
+        <input
+          type="search"
+          maxlength="500"
+          aria-label="检索阅读列表"
+          v-model="query"
+          placeholder="搜索摘录、批注和标题"
+        />
+        <label><input type="checkbox" v-model="unread" />仅未读完</label>
+        <button @click="exportQuotes">导出摘录</button>
       </div>
-      <a
-        v-if="webLink(resume.source)"
-        :href="webLink(resume.source)"
-        @click="track(resume)"
-        target="_blank"
-        rel="noopener noreferrer"
-        >继续阅读</a
+      <p v-if="visible.length !== filtered.length">正在编辑的资料已保留在首位，不计入筛选导出。</p>
+      <PageState
+        v-if="!data.reading.length"
+        icon="book"
+        title="建立阅读列表"
+        description="选择库内资料或粘贴网页地址，加入稍后阅读。阅读时可以记录进度、摘录和批注。"
       >
-      <button class="accent" v-else @click="visit(resume)">继续阅读</button>
-    </section>
-    <form v-if="adding" class="reading-input ui-panel" @submit.prevent="add">
-      <select
-        :value="catalogue.has(source) ? source : ''"
-        @change="source = ($event.target as HTMLSelectElement).value"
-        aria-label="选择笔记或办公文档"
-      >
-        <option value="">选择笔记或办公文档</option>
-        <option v-for="e in documents" :key="e.id" :value="e.id">
-          {{ e.type === 'office' ? e.fileType.toUpperCase() : '笔记' }} · {{ e.path }}
-        </option>
-      </select>
-      <input
-        :value="catalogue.has(source) ? '' : source"
-        @input="source = ($event.target as HTMLInputElement).value"
-        placeholder="https://"
-        aria-label="网页地址"
-        maxlength="2048"
-      />
-      <input v-model="name" placeholder="显示名称" maxlength="120" />
-      <button class="accent" :disabled="saving">稍后阅读</button>
-    </form>
-    <p v-if="webLink(source)" class="hint">
-      网页使用浏览器文字定位。需要持久高亮时，请先剪藏为笔记。
-    </p>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <div v-if="data.reading.length" class="line reading-filters">
-      <input
-        type="search"
-        maxlength="500"
-        aria-label="检索阅读列表"
-        v-model="query"
-        placeholder="搜索摘录、批注和标题"
-      />
-      <label><input type="checkbox" v-model="unread" />仅未读完</label>
-      <button @click="exportQuotes">导出摘录</button>
-    </div>
-    <p v-if="visible.length !== filtered.length">正在编辑的资料已保留在首位，不计入筛选导出。</p>
-    <PageState
-      v-if="!data.reading.length"
-      icon="book"
-      title="建立阅读列表"
-      description="选择库内资料或粘贴网页地址，加入稍后阅读。阅读时可以记录进度、摘录和批注。"
-    >
-      <button v-if="!adding" class="accent" @click="adding = true">添加第一份资料</button>
-    </PageState>
-    <PageState v-else-if="!visible.length" icon="search" title="没有符合筛选条件的阅读资料">
-      <button
-        @click="
-          query = '';
-          unread = false;
-        "
-      >
-        清除筛选
-      </button>
-    </PageState>
-    <section class="tile reading-entry" v-for="item in visible" :key="item.id">
-      <div class="reading-head">
-        <div class="reading-title">
-          <template v-if="webLink(item.source)">
-            <a
-              :href="webLink(item.source)"
-              @click="track(item)"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ item.name }}</a
+        <button v-if="!adding" class="accent" @click="adding = true">添加第一份资料</button>
+      </PageState>
+      <PageState v-else-if="!visible.length" icon="search" title="没有符合筛选条件的阅读资料">
+        <button
+          @click="
+            query = '';
+            unread = false;
+          "
+        >
+          清除筛选
+        </button>
+      </PageState>
+      <section class="tile reading-entry" v-for="item in visible" :key="item.id">
+        <div class="reading-head">
+          <div class="reading-title">
+            <template v-if="webLink(item.source)">
+              <a
+                :href="webLink(item.source)"
+                @click="track(item)"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ item.name }}</a
+              >
+            </template>
+            <button
+              v-else-if="catalogue.has(item.source)"
+              class="reading-open"
+              @click="visit(item)"
+              :title="'继续阅读 · ' + item.name"
             >
-          </template>
-          <button
-            v-else-if="catalogue.has(item.source)"
-            class="reading-open"
-            @click="visit(item)"
-            :title="'继续阅读 · ' + item.name"
-          >
-            {{ item.name }}
-          </button>
-          <strong v-else>{{ item.name }}</strong>
-          <div class="reading-meter">
-            <progress
-              :value="item.progress"
-              max="100"
-              :aria-label="item.name + ' 阅读进度'"
-            ></progress>
-            <span>{{ item.progress }}%</span>
-            <span v-if="pdf(item) && item.page"
-              >第 {{ item.page }} 页{{ item.pages ? ' / 共 ' + item.pages + ' 页' : '' }}</span
-            >
-            <span>{{ item.quotes.length }} 条摘录</span>
+              {{ item.name }}
+            </button>
+            <strong v-else>{{ item.name }}</strong>
+            <div class="reading-meter">
+              <progress
+                :value="item.progress"
+                max="100"
+                :aria-label="item.name + ' 阅读进度'"
+              ></progress>
+              <span>{{ item.progress }}%</span>
+              <span v-if="pdf(item) && item.page"
+                >第 {{ item.page }} 页{{ item.pages ? ' / 共 ' + item.pages + ' 页' : '' }}</span
+              >
+              <span>{{ item.quotes.length }} 条摘录</span>
+            </div>
+          </div>
+          <div class="ui-toolbar">
+            <button class="quiet" @click="editQuote(item)">添加摘录</button>
+            <button @click="setProgress(item, item.progress === 100 ? 0 : 100)">
+              {{ item.progress === 100 ? '标为未读' : '标为已读' }}
+            </button>
+            <button v-if="webLink(item.source)" @click="clip(item)">剪藏网址</button>
           </div>
         </div>
-        <div class="ui-toolbar">
-          <button class="quiet" @click="editQuote(item)">添加摘录</button>
-          <button @click="setProgress(item, item.progress === 100 ? 0 : 100)">
-            {{ item.progress === 100 ? '标为未读' : '标为已读' }}
-          </button>
-          <button v-if="webLink(item.source)" @click="clip(item)">剪藏网址</button>
-        </div>
-      </div>
-      <details class="reading-options">
-        <summary>调整进度与管理</summary>
-        <div class="ui-toolbar">
-          <label
-            >进度
-            <input
-              type="range"
-              min="0"
-              max="100"
-              :value="item.progress"
-              @change="setProgress(item, Number(($event.target as HTMLInputElement).value))"
-            />
-            {{ item.progress }}%
-          </label>
-          <button class="danger" @click="remove(item.id)">移除</button>
-        </div>
-      </details>
-      <p v-if="!webLink(item.source) && !catalogue.has(item.source)" role="alert">
-        原文已移除或当前目录未载入，摘录仍保留。
-      </p>
-      <p v-else-if="changed(item, item.sourceVersion)" role="alert">
-        原文已有变化，继续阅读前请核对位置。
-      </p>
-      <form v-if="active === item.id" class="line quote-form" @submit.prevent="excerpt(item)">
-        <textarea v-model="text" required placeholder="摘录原文" maxlength="16384" />
-        <textarea v-model="comment" placeholder="批注" maxlength="16384" />
-        <label v-if="hasLocation(item)"
-          >{{ pdf(item) ? '来源页码' : '来源行号' }}
-          <input
-            type="number"
-            min="0"
-            :max="pdf(item) ? item.pages : undefined"
-            step="1"
-            v-model.number="line"
-            :aria-label="pdf(item) ? '来源页码' : '来源行号'"
-          />
-        </label>
-        <button :disabled="saving">{{ editing < 0 ? '保存摘录' : '更新摘录' }}</button>
-        <button type="button" @click="cancelQuote">取消编辑</button>
-      </form>
-      <article
-        v-for="{ quote: q, i } in quotes(item)"
-        :key="i"
-        :class="{ compactQuote: !expanded.includes(item.id) }"
-      >
-        <mark>{{ q.text }}</mark>
-        <p>{{ q.comment }}</p>
-        <p v-if="changed(item, q.sourceVersion)" role="alert">
-          摘录后原文有变动，原位置或高亮可能失效。
+        <details class="reading-options">
+          <summary>调整进度与管理</summary>
+          <div class="ui-toolbar">
+            <label
+              >进度
+              <input
+                type="range"
+                min="0"
+                max="100"
+                :value="item.progress"
+                @change="setProgress(item, Number(($event.target as HTMLInputElement).value))"
+              />
+              {{ item.progress }}%
+            </label>
+            <button class="danger" @click="remove(item.id)">移除</button>
+          </div>
+        </details>
+        <p v-if="!webLink(item.source) && !catalogue.has(item.source)" role="alert">
+          原文已移除或当前目录未载入，摘录仍保留。
         </p>
-        <div class="line">
-          <template v-if="webLink(item.source)">
-            <a
-              v-if="fragment(item.source, q.text)"
-              :href="fragment(item.source, q.text)"
-              @click="track(item)"
-              target="_blank"
-              rel="noopener noreferrer"
-              >定位网页原文</a
-            >
-            <button @click="clip(item, q)">剪藏此摘录</button>
-          </template>
-          <button v-else-if="catalogue.has(item.source)" @click="visit(item, q.line)">
-            {{
-              q.line && hasLocation(item)
-                ? '回到原文第 ' + q.line + (pdf(item) ? ' 页' : ' 行')
-                : '打开原文'
-            }}
-          </button>
-          <button class="quiet" @click="editQuote(item, i)">编辑摘录</button>
-          <details class="reading-options">
-            <summary :aria-label="'摘录操作 ' + (i + 1)">更多</summary>
-            <button class="danger" @click="removeQuote(item, i)">删除摘录</button>
-          </details>
-        </div>
-      </article>
-      <button
-        type="button"
-        v-if="item.quotes.length"
-        class="quote-toggle"
-        :aria-expanded="expanded.includes(item.id)"
-        @click="toggleQuotes(item)"
-      >
-        {{
-          expanded.includes(item.id)
-            ? '收起摘录'
-            : item.quotes.length === 1
-              ? '展开完整摘录'
-              : '展开全部 ' + item.quotes.length + ' 条摘录'
-        }}
-      </button>
-    </section>
+        <p v-else-if="changed(item, item.sourceVersion)" role="alert">
+          原文已有变化，继续阅读前请核对位置。
+        </p>
+        <form v-if="active === item.id" class="line quote-form" @submit.prevent="excerpt(item)">
+          <p v-if="relocating">对照原文后校正行号或页码。更新时将使用当前原文版本。</p>
+          <textarea v-model="text" required placeholder="摘录原文" maxlength="16384" />
+          <textarea v-model="comment" placeholder="批注" maxlength="16384" />
+          <label v-if="hasLocation(item)"
+            >{{ pdf(item) ? '来源页码' : '来源行号' }}
+            <input
+              type="number"
+              min="0"
+              :max="pdf(item) ? item.pages : undefined"
+              step="1"
+              v-model.number="line"
+              :aria-label="pdf(item) ? '来源页码' : '来源行号'"
+            />
+          </label>
+          <button :disabled="saving">{{ editing < 0 ? '保存摘录' : '更新摘录' }}</button>
+          <button type="button" @click="cancelQuote">取消编辑</button>
+        </form>
+        <article
+          v-for="{ quote: q, i } in quotes(item)"
+          :key="i"
+          :class="{ compactQuote: !expanded.includes(item.id) }"
+        >
+          <mark>{{ q.text }}</mark>
+          <p>{{ q.comment }}</p>
+          <p v-if="changed(item, q.sourceVersion)" role="alert">
+            摘录后原文有变动，原位置或高亮可能失效。
+          </p>
+          <div class="line">
+            <template v-if="webLink(item.source)">
+              <a
+                v-if="fragment(item.source, q.text)"
+                :href="fragment(item.source, q.text)"
+                @click="track(item)"
+                target="_blank"
+                rel="noopener noreferrer"
+                >定位网页原文</a
+              >
+              <button @click="clip(item, q)">剪藏此摘录</button>
+            </template>
+            <button v-else-if="catalogue.has(item.source)" @click="visit(item, q.line)">
+              {{
+                q.line && hasLocation(item)
+                  ? '回到原文第 ' + q.line + (pdf(item) ? ' 页' : ' 行')
+                  : '打开原文'
+              }}
+            </button>
+            <button class="quiet" @click="editQuote(item, i)">编辑摘录</button>
+            <details class="reading-options">
+              <summary :aria-label="'摘录操作 ' + (i + 1)">更多</summary>
+              <button class="danger" @click="removeQuote(item, i)">删除摘录</button>
+            </details>
+          </div>
+        </article>
+        <button
+          type="button"
+          v-if="item.quotes.length"
+          class="quote-toggle"
+          :aria-expanded="expanded.includes(item.id)"
+          @click="toggleQuotes(item)"
+        >
+          {{
+            expanded.includes(item.id)
+              ? '收起摘录'
+              : item.quotes.length === 1
+                ? '展开完整摘录'
+                : '展开全部 ' + item.quotes.length + ' 条摘录'
+          }}
+        </button>
+      </section>
+    </template>
   </div>
 </template>
 <style scoped>

@@ -17,7 +17,7 @@ import type { SharePage } from '../../shared/share-contracts.js';
 import { renderSharePage } from './share-page.js';
 import { statSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
 import csrf from '@fastify/csrf-protection';
 import multipart from '@fastify/multipart';
@@ -284,7 +284,8 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     const runtime = platform.get();
     return createOutcomeNoteService(runtime.config, db, runtime.notes, runtime.toDoo);
   });
-  registerStudioPlanning(app,()=>platform.get().toDoo);
+  registerStudioPlanning(app, () => platform.get().toDoo, db, () =>
+    JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]));
   registerDav(app,db,()=>platform.get().toDoo,req=>checkOwnerSession(req),config.secret);
   registerToDooInteropRoutes(app, () => platform.get().toDooInterop);
   registerWatchRoutes(app, db, () => platform.get(), new URL(config.origin).origin);
@@ -360,7 +361,15 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     notes,
     () => platform.get().knowledge,
   );
-  app.get('/api/tree', async (req) => notes.tree((req as any).ownerId, true));
+  app.get('/api/tree', async (req, reply) => {
+    const owner = (req as any).ownerId;
+    const tree = await notes.tree(owner, true);
+    const tag = 'W/"' + createHash('sha256')
+      .update(JSON.stringify([owner, platform.status().bindingVersion, tree])).digest('base64url') + '"';
+    reply.header('Cache-Control', 'private, no-store').header('ETag', tag);
+    if (req.headers['if-none-match'] === tag) return reply.code(304).send();
+    return tree;
+  });
   app.put<{ Params: { id: string } }>('/api/notes/:id/favorite', async (req) =>
     notes.setFavorite(
       (req as any).ownerId,
@@ -471,7 +480,7 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     note:(requestId,title,content)=>notes.createNote('00-Inbox',title,content,requestId),
     task:(requestId,title)=>platform.get().toDoo.command({action:'create_task',requestId,payload:{title}}),
   });
-  registerAudit(app, db, () => platform.get().config, notes);
+  registerAudit(app, db, () => platform.get().config, notes, () => platform.get().officeSearch);
   registerReferenceReview(app, db, () => platform.get().config, notes);
   registerPortableDeliveryRoutes(app,db,()=>platform.get(),checkOwnerSession);
   const diagramArtifacts = diagramArtifactService(db, notes, assets, webPrincipal);

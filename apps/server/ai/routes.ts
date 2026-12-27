@@ -10,6 +10,7 @@ import type { AppDatabase } from '../../../packages/core/db.js';
 import { fail, KnowledgeError } from '../../../packages/core/knowledge/errors.js';
 import { calendarDay, type Models } from './models.js';
 import { registerOfficeCitations } from './citations.js';
+import { searchHistory } from './history-search.js';
 import { aiHistory } from './history.js';
 import { assistant } from './assistant.js';
 import type { Runtime } from './evidence.js';
@@ -32,7 +33,7 @@ export function registerAi(
   const sweepApprovals = registerApprovals(app, db, runtime, studioBinding, owner);
   registerKnowledgeReview(app, db, runtime);
   registerOfficeCitations(app, db, runtime);
-  const history = aiHistory(db, () => runtime().config.knowledgeRoot);
+  const history = aiHistory(db, () => runtime().config.knowledgeRoot, studioBinding);
   const ai = assistant(db, runtime, models, history, studioBinding);
   const options = {
     bodyLimit: 256 * 1024,
@@ -99,6 +100,9 @@ export function registerAi(
       .header('X-Accel-Buffering', 'no')
       .send(stream);
   });
+  app.post('/api/ai/history/search', { ...options, bodyLimit: 4096 }, (req) =>
+    searchHistory(db, owner(req), req.body, runtime().config.knowledgeRoot, studioBinding),
+  );
   app.get('/api/ai/conversations', (req) =>
     history.list(owner(req), offset.parse(req.query).offset),
   );

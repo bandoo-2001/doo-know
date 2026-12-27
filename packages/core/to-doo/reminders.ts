@@ -98,7 +98,7 @@ export function createToDooReminders(service: ToDooService, options: ToDooRemind
       completion: 'acknowledge',
     };
   }
-  function pending(): ToDooReminderFeed {
+  function pending(offset = 0): ToDooReminderFeed {
     const state = service.snapshot({ all: true });
     const at = now();
     const result: ToDooReminderFeed = {
@@ -116,11 +116,15 @@ export function createToDooReminders(service: ToDooService, options: ToDooRemind
           dueAt(event) <= at.getTime(),
       )
       .sort((a, b) => dueAt(a) - dueAt(b) || a.id.localeCompare(b.id));
+    let eligible = 0;
     for (const event of events) {
       if (!reminderSourceValid(state, event, at)) continue;
       if (event.deliveryGeneration === 0 && dueAt(event) < at.getTime() - 15 * 60000)
         result.missedCount++;
-      else if (result.reminders.length < 50) result.reminders.push(resolve(state, event));
+      else if (eligible++ >= offset) {
+        if (result.reminders.length < 50) result.reminders.push(resolve(state, event));
+        else result.nextOffset = offset + 50;
+      }
     }
     return result;
   }

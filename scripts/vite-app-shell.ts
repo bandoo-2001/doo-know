@@ -23,6 +23,9 @@ function shellFiles(manifest: Record<string, Chunk>) {
 }
 
 export function appShell(): Plugin {
+  const tag = process.env.DOOKNOW_WEB_RELEASE || '';
+  const release = /^[0-9][a-zA-Z0-9.+-]{0,79}$/.test(tag) ? tag : '';
+  let build = '';
   return {
     name: 'dooknow-app-shell',
     apply: 'build',
@@ -35,7 +38,12 @@ export function appShell(): Plugin {
         const styles = html.match(links);
         if (!styles || !html.includes('<div id="app"></div>'))
           throw new Error('Missing app shell stylesheet or mount point');
+        build = createHash('sha256').update(html).update(release).digest('hex').slice(0, 16);
         return html
+          .replace(
+            '</head>',
+            `<meta name="dooknow-build" content="${build}" data-release="${release}"></head>`,
+          )
           .replace(links, '')
           .replace('<div id="app">', styles.join('\n') + '\n    <div id="app">');
       },
@@ -59,6 +67,12 @@ export function appShell(): Plugin {
         .digest('hex')
         .slice(0, 20);
       const worker = join(dir, 'to-doo-sw.js');
+      // This file must stay outside the cached shell. Already-open pages use
+      // it to compare their own build with the live server after an upgrade.
+      await writeFile(
+        join(dir, 'app-version.json'),
+        JSON.stringify({ build, release, shell: version }),
+      );
       const source = await readFile(worker, 'utf8');
       await writeFile(
         worker,

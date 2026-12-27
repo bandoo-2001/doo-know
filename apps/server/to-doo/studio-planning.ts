@@ -1,4 +1,8 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { createHash } from 'node:crypto';
+import type { AppDatabase } from '../../../packages/core/db.js';
+import { workspaceWriteSync } from '../../../packages/core/workspace/gate.js';
+import { studioPlanHistory } from './studio-plan-history.js';
 import { z } from 'zod';
 import {
   toDooEntitySchemas,
@@ -11,6 +15,7 @@ import { addDays, dateTimeInstant } from '../../../packages/core/to-doo/recurren
 import { HttpError } from '../../../packages/core/errors.js';
 
 const identity = {
+  scope: z.string().max(128).optional(),
   datasetId: z.string().min(1).max(128),
   version: z.string().min(1).max(128),
   requestId: z.uuid(),
@@ -20,6 +25,17 @@ const previewInput = z.strictObject({
   changes: z.array(toDooScheduleChangeSchema).min(1).max(96),
 });
 const applyInput = z.strictObject({ ...identity, plan: toDooEntitySchemas.plan });
+const historyQuery = z.strictObject({
+  scope: identity.scope,
+  datasetId: identity.datasetId,
+  before: z.coerce.number().int().positive().optional(),
+});
+const undoInput = z.strictObject({
+  scope: identity.scope,
+  datasetId: identity.datasetId,
+  batchId: z.uuid(),
+  requestId: z.uuid(),
+});
 
 type CalendarEvent = ToDooEntityMap['calendarEvent'];
 
@@ -111,9 +127,32 @@ function validate(
     throw new HttpError(409, '存在日程冲突，请刷新后重新安排');
 }
 
-export function registerStudioPlanning(app: FastifyInstance, service: () => ToDooService) {
+export function registerStudioPlanning(
+  app: FastifyInstance,
+  service: () => ToDooService,
+  db: AppDatabase,
+  binding: () => string,
+) {
+  const history = studioPlanHistory(db);
+  function scopeOf(req: FastifyRequest, expected?: string) {
+    const owner = (req as FastifyRequest & { ownerId?: string }).ownerId;
+    if (!owner) throw new HttpError(401, '需要登录');
+    const scope = createHash('sha256')
+      .update(JSON.stringify([owner, binding()]))
+      .digest('hex');
+    if (expected !== undefined && expected !== scope)
+      throw new HttpError(409, '工作区已切换，请重新打开排期与统计。');
+    return scope;
+  }
+  function inDataset(datasetId: string) {
+    const todo = service();
+    if (todo.snapshot({ kind: 'settings', limit: 1 }).datasetId !== datasetId)
+      throw new HttpError(409, '任务数据集已切换，请重新核对。');
+    return todo;
+  }
   app.post('/api/studio/planning/preview', async (req) => {
-    const { datasetId, version, requestId, changes } = previewInput.parse(req.body);
+    const { datasetId, version, requestId, changes, scope } = previewInput.parse(req.body);
+    scopeOf(req, scope);
     const todo = service();
     validate(todo, datasetId, version, changes, false);
     const result = todo.command({
@@ -129,12 +168,28 @@ export function registerStudioPlanning(app: FastifyInstance, service: () => ToDo
     return { preview: result.preview };
   });
   app.post('/api/studio/planning/apply', async (req) => {
-    const { datasetId, version, requestId, plan } = applyInput.parse(req.body);
+    const { datasetId, version, requestId, plan, scope } = applyInput.parse(req.body);
     if (plan.includeDependents || plan.conflicts.length || plan.appliedAt)
       throw new HttpError(409, '排期尚未完成核对');
-    const todo = service();
-    validate(todo, datasetId, version, plan.changes, !!todo.getReceipt(requestId));
-    const result = todo.command({ requestId, action: 'apply_plan', payload: { plan } });
-    return { ok: true, replayed: result.replayed };
+    return workspaceWriteSync(db, { kind: 'to-doo.studio-plan' }, () => {
+      const key = scopeOf(req, scope);
+      const todo = service();
+      const replay = !!todo.getReceipt(requestId);
+      validate(todo, datasetId, version, plan.changes, replay);
+      return history.apply(todo, key, datasetId, requestId, plan, replay);
+    });
+  });
+  app.get('/api/studio/planning/history', async (req, reply) => {
+    const { datasetId, scope, before } = historyQuery.parse(req.query);
+    const key = scopeOf(req, scope);
+    reply.header('cache-control', 'private, no-store');
+    return history.list(inDataset(datasetId), key, datasetId, before);
+  });
+  app.post('/api/studio/planning/undo', async (req) => {
+    const { datasetId, scope, batchId, requestId } = undoInput.parse(req.body);
+    return workspaceWriteSync(db, { kind: 'to-doo.studio-undo' }, () => {
+      const key = scopeOf(req, scope);
+      return history.undo(inDataset(datasetId), key, datasetId, batchId, requestId);
+    });
   });
 }

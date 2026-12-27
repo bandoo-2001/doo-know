@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OfficeAuditDetails from './OfficeAuditDetails.vue';
 import PageState from '../components/PageState.vue';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
@@ -6,6 +7,7 @@ import { publicationRows, expiring, type PublicationTarget } from './publication
 import { libraryAction } from './media-kinds';
 import type { MediaSource } from './media-source';
 import { sha256Hex } from '../../../shared/sha256';
+import type { OfficeAudit } from '../../../shared/office-audit';
 import type { AuditReport } from '../../../shared/studio';
 import type { PublicationList } from '../../../shared/folder-views';
 import type { BlogDashboard } from '../../../shared/blog-contracts';
@@ -25,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   settings: [id: string];
   recognize: [source: MediaSource];
+  file: [id: string, page?: number];
   open: [id: string];
   navigate: [target: PublicationTarget, id?: string];
 }>();
@@ -34,7 +37,7 @@ const report = ref<AuditReport>(),
   busy = ref(false),
   error = ref(''),
   q = ref(''),
-  mode = ref<'全部' | '内容重复' | '未发现直接引用'>('全部'),
+  mode = ref<'全部' | '内容重复' | '未发现直接引用' | '检查未完成'>('全部'),
   by = ref('目录');
 const sections = ['文件检查', '公开范围', '同步设置'] as const;
 const chosenSection = ref<(typeof sections)[number]>();
@@ -300,6 +303,15 @@ async function inspect() {
   report.value = latest;
   sites.value = await api('/api/resource-sites');
 }
+async function updateOffice(file: AuditReport['files'][number], retry: boolean) {
+  if (!file.index || !file.hash) return;
+  const status = await api<OfficeAudit>('/api/library-files/audit/office', 'POST', {
+    id: file.index.id,
+    hash: file.hash,
+    retry,
+  });
+  if (active && status.id === file.index.id) file.index = status;
+}
 function publishedDirectory(path: string) {
   return sites.value?.items.find(
     (site) =>
@@ -504,6 +516,7 @@ const fileGroups = computed(() => {
     全部: all,
     内容重复: all.filter((f) => f.hash && (counts.value.get(f.hash) || 0) > 1),
     未发现直接引用: all.filter((f) => !f.refs.length),
+    检查未完成: all.filter((f) => f.skip || (f.index && f.index.status !== 'ready')),
   };
 });
 const files = computed(() => {
@@ -824,7 +837,9 @@ const sizes = computed(() => {
       </div>
       <template v-if="report">
         <p>已检查 {{ report.scanned }} 项。仅统计普通 Markdown 直接引用，不据此判定文件可删除。</p>
-        <p role="alert" v-if="report.partial">部分文件超出检查范围或读取失败，统计不完整。</p>
+        <p role="alert" v-if="report.partial">
+          本轮文件检查或索引未完成，统计不完整。待处理结束后请重新检查。
+        </p>
         <details v-if="report.issues.length">
           <summary>需要核对的项目 · {{ report.issues.length }}</summary>
           <p v-for="(issue, i) in report.issues" :key="i">{{ issue.path }} · {{ issue.reason }}</p>
@@ -943,6 +958,14 @@ const sizes = computed(() => {
                       >
                     </span>
                   </label>
+                  <small v-if="f.skip">{{ f.skip }}</small>
+                  <OfficeAuditDetails
+                    v-if="f.index"
+                    :index="f.index"
+                    :busy="busy || processing"
+                    @check="(retry) => run(() => updateOffice(f, retry))"
+                    @page="(page) => f.index && emit('file', f.index.id, page)"
+                  />
                   <button
                     type="button"
                     v-if="libraryAction(f.path)"

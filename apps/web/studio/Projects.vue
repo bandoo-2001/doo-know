@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import PageState from '../components/PageState.vue';
+import ProjectPrompt from './ProjectPrompt.vue';
+import ProjectOverview from './ProjectOverview.vue';
+import { projectPortfolio } from './project-portfolio';
+import { api, ApiError } from '../api';
 import { projectPeriod, type ProjectFocus, type AiLaunch } from '../../../shared/ai-contracts';
-import { ref, computed, watch, onMounted, nextTick } from 'vue';
+import { ref, computed, watch, onMounted, nextTick, onBeforeUnmount } from 'vue';
 import { pageMemory } from './page-memory';
 import type { Studio } from '../../../shared/studio';
 import type { TreeEntry } from '../../../shared/contracts';
@@ -16,12 +20,15 @@ const props = defineProps<{
   selected?: string;
   dayPending?: boolean;
   today?: string;
+  version?: number;
+  dirty?: boolean;
+  saving?: boolean;
 }>();
 const emit = defineEmits<{
   ask: [input: AiLaunch];
   save: [];
   open: [id: string];
-  task: [id: string];
+  task: [id: string, occurrence?: string];
   list: [id: string];
   calendar: [date: string];
   date: [date: string];
@@ -132,6 +139,36 @@ const cached = ref(false);
 const lastLaunched = ref('');
 let switching = false;
 const currentId = computed(() => (unavailable.value ? undefined : project.value?.id));
+const modal = ref<'create' | 'rename' | 'task'>();
+const writing = ref(false);
+const actionError = ref('');
+const extraSummary = ref(false);
+const projectFilters = ref(false);
+const portfolioOpen = ref(false);
+const portfolioVisited = ref(false);
+function togglePortfolio() {
+  portfolioVisited.value = true;
+  portfolioOpen.value = !portfolioOpen.value;
+}
+function inspectProject(id: string, target: '概览' | '日志' | '行动', day?: string) {
+  if (currentId.value !== id && !requestLeave()) return;
+  const chosenProject = props.data.projects.find((p) => p.id === id);
+  if (!chosenProject) return;
+  projectQuery.value = '';
+  visibleStatus.value = chosenProject.archivedAt ? '已归档' : '日常';
+  current.value = id;
+  portfolioOpen.value = false;
+  if (target === '日志') journalDay.value = day || '';
+  changePane(target);
+  void nextTick(() => {
+    const button = sectionNav.value?.querySelector<HTMLButtonElement>('button[aria-pressed=true]');
+    button?.focus({ preventScroll: true });
+    if (target === '日志') sectionNav.value?.scrollIntoView({ block: 'start' });
+  });
+}
+const taskNotice = ref('');
+const opener = ref<HTMLElement>();
+const modalHasInput = ref(false);
 function memory(id: string) {
   return pageMemory(props.scope, 'project', id);
 }
@@ -167,6 +204,11 @@ function stash() {
   );
 }
 function requestLeave() {
+  if (writing.value) return false;
+  if (modal.value) {
+    if (modalHasInput.value && !confirm('放弃本次表单输入？')) return false;
+    closePrompt();
+  }
   if (
     !changed.value ||
     (!journalDirty.value && lastLaunched.value === question.value && cached.value)
@@ -178,7 +220,10 @@ function requestLeave() {
       : '项目问题或日志尚未提交，无法暂存。仍要放弃并离开吗？',
   );
 }
-defineExpose({ hasUnsavedChanges: () => changed.value, requestLeave });
+defineExpose({
+  hasUnsavedChanges: () => changed.value || modalHasInput.value || writing.value,
+  requestLeave,
+});
 function switchTemplate(e: Event) {
   const input = e.target as HTMLSelectElement;
   if (
@@ -306,6 +351,8 @@ watch(
         }
     }
     journalDay.value = '';
+    extraSummary.value = false;
+    taskNotice.value = '';
     search.value = '';
     sourceFilter.value = '';
     includeJournal.value = false;
@@ -387,17 +434,8 @@ const upcoming = computed(() =>
   agenda.value.appointments.filter((e) => e.date >= (props.today ?? day(new Date().toISOString()))),
 );
 const nextAction = computed(() => {
-  const open = agenda.value.rows.filter((row) => !row.done);
-  const scheduled = upcoming.value.find(
-    (entry) => entry.occurrence && open.some((row) => row.id === entry.occurrence),
-  );
-  return (
-    open.find((row) => row.id === scheduled?.occurrence) ||
-    open
-      .filter((row) => row.date !== '无计划日期')
-      .sort((a, b) => a.date.localeCompare(b.date))[0] ||
-    open[0]
-  );
+  if (!project.value) return;
+  return projectPortfolio([project.value], [], props.todo, new Date())[0]?.next;
 });
 function matches(title: string, selected: boolean) {
   return (
@@ -423,12 +461,27 @@ const logs = computed(() => {
       lines.push({ at: f.updatedAt, text: '专注 · ' + (f.taskTitle || f.topicName || '') });
   return lines.sort((a, b) => b.at.localeCompare(a.at));
 });
-function add() {
-  if (!requestLeave()) return;
-  const name = prompt('项目名称')?.trim();
-  if (!name) return;
-  if (name.length > 120 || props.data.projects.length >= 100) {
-    alert('项目名称最多 120 字，每个工作台最多 100 个项目');
+function openPrompt(mode: NonNullable<typeof modal.value>) {
+  if (mode === 'create' && !requestLeave()) return;
+  opener.value = document.activeElement as HTMLElement;
+  actionError.value = '';
+  modalHasInput.value = false;
+  modal.value = mode;
+}
+function closePrompt() {
+  modal.value = undefined;
+  modalHasInput.value = false;
+  nextTick(() => {
+    if (opener.value?.isConnected) opener.value.focus({ preventScroll: true });
+    else sectionNav.value?.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus();
+  });
+}
+function saveEntry(name: string) {
+  if (modal.value === 'task') return void createTask(name);
+  if (modal.value === 'rename') {
+    project.value.name = name;
+    closePrompt();
+    emit('save');
     return;
   }
   const p = { id: uuid(), name, notes: [], tasks: [], files: [], journal: [] };
@@ -436,17 +489,118 @@ function add() {
   projectQuery.value = '';
   props.data.projects.unshift(p);
   current.value = p.id;
+  closePrompt();
   emit('save');
 }
-function renameProject() {
-  const next = prompt('新项目名称', project.value.name)?.trim();
-  if (!next || next === project.value.name) return;
-  if (next.length > 120 || props.data.projects.some((p) => p.name === next)) {
-    alert('请使用不重复的项目名称，最多 120 字。');
+type TaskReceipt = {
+  requestId: string;
+  datasetId: string;
+  title: string;
+  taskId?: string;
+};
+const receipt = ref<TaskReceipt>();
+const taskMemory = computed(() => pageMemory(props.scope, 'project-task', currentId.value));
+watch(
+  currentId,
+  () => {
+    receipt.value = undefined;
+    try {
+      const stored = JSON.parse(taskMemory.value.read() || 'null');
+      if (
+        stored &&
+        typeof stored.title === 'string' &&
+        typeof stored.requestId === 'string' &&
+        typeof stored.datasetId === 'string' &&
+        (!stored.taskId || typeof stored.taskId === 'string')
+      )
+        receipt.value = stored;
+    } catch {
+      /* Invalid session data is not a request. */
+    }
+  },
+  { immediate: true },
+);
+function clearReceipt() {
+  receipt.value = undefined;
+  taskMemory.value.write();
+}
+const linked = computed(
+  () => !!receipt.value?.taskId && !!project.value?.tasks.includes(receipt.value.taskId),
+);
+watch(
+  [linked, () => props.version, () => props.saving, () => props.dirty],
+  () => {
+    if (!linked.value || props.dirty || props.saving) return;
+    taskNotice.value = '已创建并关联任务「' + receipt.value!.title + '」';
+    clearReceipt();
+  },
+  { immediate: true, flush: 'post' },
+);
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
+async function createTask(title: string) {
+  const target = currentId.value;
+  if (writing.value) return;
+  if (!target || !props.todo || props.dirty || props.saving) {
+    actionError.value = '请等待项目保存完成，并确认任务已载入。';
     return;
   }
-  project.value.name = next;
-  emit('save');
+  const request: TaskReceipt = receipt.value || {
+    requestId: uuid(),
+    title,
+    datasetId: props.todo.datasetId,
+  };
+  const storage = taskMemory.value;
+  if (request.datasetId !== props.todo.datasetId) {
+    actionError.value = 'To Doo 数据集已切换，请先核对原任务。';
+    return;
+  }
+  if (project.value.tasks.length >= 1000) {
+    actionError.value = '项目已关联 1000 项任务，请先解除部分关联。';
+    return;
+  }
+  const replay = !!receipt.value;
+  writing.value = true;
+  actionError.value = '';
+  try {
+    // Save the original request before sending. On an uncertain write only replay this request.
+    if (!request.taskId) {
+      storage.write(JSON.stringify(request));
+      const response = await api<{ ids: string[] }>('/api/to-doo/commands', 'POST', {
+        action: 'create_task',
+        payload: { title: request.title },
+        requestId: request.requestId,
+      });
+      if (!response.ids[0]) throw Error('创建结果尚待核对。');
+      request.taskId = response.ids[0];
+      storage.write(JSON.stringify(request));
+      window.dispatchEvent(new Event('dooknow-to-doo-changed'));
+    }
+    if (disposed || currentId.value !== target) return;
+    receipt.value = request;
+    if (props.todo.datasetId !== request.datasetId) throw Error('数据集已切换，请核对原任务。');
+    if (!project.value.tasks.includes(request.taskId)) project.value.tasks.push(request.taskId);
+    emit('save');
+    closePrompt();
+    changePane('行动');
+  } catch (e) {
+    if (
+      !replay &&
+      e instanceof ApiError &&
+      e.status >= 400 &&
+      e.status < 500 &&
+      ![408, 409].includes(e.status)
+    ) {
+      storage.write();
+    } else if (!disposed && currentId.value === target) {
+      receipt.value = request;
+    }
+    actionError.value = (e as Error).message;
+  } finally {
+    writing.value = false;
+  }
 }
 function complete() {
   const p = project.value;
@@ -580,8 +734,37 @@ function review() {
 </script>
 <template>
   <div class="project-view">
-    <div v-if="project || unavailable" class="line project-picker">
-      <button class="accent" @click="add">新建项目</button>
+    <ProjectPrompt
+      v-if="modal"
+      :mode="modal"
+      :project="project"
+      :projects="data.projects"
+      :pending="modal === 'task' ? receipt : undefined"
+      :busy="writing"
+      :error="actionError"
+      @submit="saveEntry"
+      @close="closePrompt"
+      @dirty="modalHasInput = $event"
+      @discard="
+        clearReceipt();
+        closePrompt();
+      "
+    />
+    <div
+      v-if="(project || unavailable) && !portfolioOpen"
+      class="line project-picker"
+      :class="{ filtering: projectFilters }"
+    >
+      <button class="accent" @click="openPrompt('create')">新建项目</button>
+      <button v-if="project" class="portfolio-toggle" @click="togglePortfolio">跨项目总览</button>
+      <button
+        v-if="project"
+        class="picker-options"
+        :aria-expanded="projectFilters"
+        @click="projectFilters = !projectFilters"
+      >
+        {{ projectFilters ? '收起' : projectQuery || visibleStatus !== '日常' ? '已筛选' : '筛选' }}
+      </button>
       <input
         v-if="project"
         v-model="projectQuery"
@@ -611,8 +794,14 @@ function review() {
       </select>
       <span class="hint" v-if="project && !choices.length">当前范围没有匹配项目</span>
     </div>
+    <template v-if="portfolioOpen">
+      <div class="ui-section-heading">
+        <h3 class="section-title">跨项目总览</h3>
+        <button class="quiet" @click="togglePortfolio">返回项目</button>
+      </div>
+    </template>
     <PageState
-      v-if="unavailable"
+      v-else-if="unavailable"
       role="status"
       icon="folder"
       title="项目已不存在或无权访问"
@@ -624,11 +813,15 @@ function review() {
       title="创建第一个项目"
       description="把笔记、任务和日程放在一起，跟进项目进度并记录工作日志。"
     >
-      <button class="accent" @click="add">新建项目</button>
+      <button class="accent" @click="openPrompt('create')">新建项目</button>
     </PageState>
     <template v-else>
-      <section class="project-summary ui-panel" aria-label="项目概览">
-        <div>
+      <section
+        class="project-summary ui-panel"
+        aria-label="项目概览"
+        :class="{ expanded: extraSummary }"
+      >
+        <div class="project-status">
           <h3>{{ project.name }}</h3>
           <span class="project-state">{{ status(project) }}</span>
           <div class="ui-section-heading">
@@ -642,14 +835,25 @@ function review() {
             aria-label="项目进度"
           />
         </div>
-        <div>
+        <div class="project-next">
           <span class="hint">下一步</span>
-          <button v-if="nextAction" class="project-link" @click="emit('task', nextAction.task)">
+          <button
+            v-if="nextAction"
+            class="project-link"
+            @click="emit('task', nextAction.task, nextAction.occurrence)"
+          >
             {{ nextAction.title }}
           </button>
           <p v-else>{{ periods.length ? '已载入的执行期均已完成' : '关联任务后查看下一步' }}</p>
         </div>
-        <div>
+        <button
+          class="quiet project-summary-toggle"
+          :aria-expanded="extraSummary"
+          @click="extraSummary = !extraSummary"
+        >
+          {{ extraSummary ? '收起概览' : '查看进度与日程' }}
+        </button>
+        <div class="project-schedule">
           <span class="hint">今天及后续日程</span>
           <button
             v-if="upcoming.length"
@@ -662,13 +866,21 @@ function review() {
         </div>
       </section>
       <div class="project-actions ui-toolbar">
+        <button
+          v-if="!receipt"
+          class="accent"
+          :disabled="!todo || saving || dirty"
+          @click="openPrompt('task')"
+        >
+          新建关联任务
+        </button>
         <button class="accent" @click="changePane('日志', true)">写进展</button>
         <button @click="revealLinks">关联资料</button>
-        <button @click="review">导出项目复盘</button>
         <details class="project-management">
           <summary>项目管理</summary>
           <div class="ui-toolbar">
-            <button @click="renameProject">重命名项目</button>
+            <button @click="openPrompt('rename')">重命名项目</button>
+            <button @click="review">导出项目复盘</button>
             <button @click="complete">
               {{ project.completedAt ? '重新开启项目' : '完成项目' }}
             </button>
@@ -676,6 +888,18 @@ function review() {
           </div>
         </details>
       </div>
+      <div v-if="receipt" class="project-pending" role="status">
+        <span
+          >「{{ receipt.title }}」{{
+            receipt.taskId ? '已在 To Doo 创建，项目关联待保存。' : '创建结果待核对。'
+          }}</span
+        >
+        <button v-if="!linked" :disabled="!todo || saving || dirty" @click="openPrompt('task')">
+          {{ receipt.taskId ? '继续关联' : '核对原请求' }}
+        </button>
+        <button v-if="receipt.taskId" @click="emit('task', receipt.taskId)">查看任务</button>
+      </div>
+      <p v-else-if="taskNotice" role="status">{{ taskNotice }}</p>
       <div v-if="changed" role="status" class="project-pending">
         {{ cached ? '本标签页有未提交的项目草稿。' : '草稿尚未提交，浏览器暂存不可用。' }}
         <button v-if="journalDirty" @click="changePane('日志', true)">继续日志</button>
@@ -952,6 +1176,15 @@ function review() {
         </section>
       </div>
     </template>
+    <ProjectOverview
+      v-if="portfolioVisited"
+      v-show="portfolioOpen"
+      :projects="data.projects"
+      :entries="entries"
+      :todo="todo"
+      @inspect="inspectProject"
+      @task="(id, occurrence) => emit('task', id, occurrence)"
+    />
   </div>
 </template>
 <style scoped>
@@ -959,6 +1192,10 @@ function review() {
   margin: 12px 0;
   flex-wrap: wrap;
   gap: 8px;
+}
+.project-view .picker-options,
+.project-view .project-summary-toggle {
+  display: none;
 }
 .project-view .project-management {
   margin: 0;
@@ -1037,11 +1274,77 @@ function review() {
   border-radius: 10px;
 }
 @media (max-width: 640px) {
+  .project-view {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .project-view .picker-options,
+  .project-view .project-summary-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .project-view .project-picker:not(.filtering) :is(input, select[aria-label='项目范围'], .hint) {
+    display: none;
+  }
+  .project-view .project-picker select[aria-label='项目'] {
+    flex: 1 1 76px;
+    min-width: 0;
+    order: -1;
+  }
+  .project-view .project-picker.filtering select[aria-label='项目'] {
+    flex-basis: 100%;
+  }
+  .project-view .project-summary:not(.expanded) :is(.project-status, .project-schedule) {
+    display: none;
+  }
+  .project-view .project-summary:not(.expanded) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 10px;
+    align-items: center;
+  }
+  .project-next > button,
+  .project-next p {
+    margin: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .project-view .project-summary-toggle {
+    font-size: 13px;
+    padding: 4px;
+  }
+  .project-view .project-actions.ui-toolbar {
+    gap: 5px;
+    margin-block: 8px 0;
+  }
+  .project-view .project-actions.ui-toolbar > :is(button, details:not([open])) {
+    font-size: 14px;
+    flex: 1 0 auto;
+    padding-inline: 6px;
+  }
+  .project-view .project-management > summary {
+    min-height: 30px;
+    line-height: 30px;
+  }
+  .project-view .project-tools:not(:has(details[open])) {
+    order: 5;
+  }
+  .project-view .project-nav {
+    padding-block: 4px;
+    margin-block: 5px;
+  }
   .project-nav button {
     min-height: 44px;
   }
   .project-view .project-picker {
     gap: 6px;
+  }
+  .project-view .project-picker button {
+    padding-inline: 7px;
+    font-size: 14px;
   }
   .project-view .project-picker input[type='search'] {
     flex: 1 1 100px;

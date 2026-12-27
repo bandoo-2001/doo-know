@@ -71,6 +71,8 @@ const reading = z.strictObject({
       z.strictObject({
         text: cell,
         comment: cell,
+        tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+        projectId: id.optional(),
         line: z.number().int().min(0),
         sourceVersion: z.string().min(1).max(128).optional(),
         start: z.int().nonnegative().optional(),
@@ -99,7 +101,17 @@ export type MiniTable = z.infer<typeof table>;
 export type MiniField = z.infer<typeof field>;
 export type MiniRow = z.infer<typeof row>;
 export type MiniView = z.infer<typeof view>;
-export type StudioSnapshot = { version: number; scope: string; data: Studio };
+/** Row arrays missing from a projected snapshot are placeholders, never an instruction to clear a table. */
+export type DeferredTables = Record<
+  string,
+  { count: number; bytes: number; labels?: Record<string, string> }
+>;
+export type StudioSnapshot = {
+  version: number;
+  scope: string;
+  data: Studio;
+  deferred?: DeferredTables;
+};
 export function emptyStudio(): Studio {
   return {
     databases: [],
@@ -119,6 +131,8 @@ export type AuditFile = {
   size: number;
   date: string;
   hash?: string;
+  index?: import('./office-audit.js').OfficeAudit;
+  skip?: string;
   refs: string[];
 };
 export type AuditReport = {

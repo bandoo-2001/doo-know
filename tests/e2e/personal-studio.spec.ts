@@ -14,8 +14,10 @@ test('personal workspace creates a database, persists rows and reports stale wri
   const area = await openStudio(page, 'Mini 数据库');
   await expect(area.getByText(/已同步/)).toBeVisible();
   const previous = await (await page.request.get('/api/studio')).json();
-  page.once('dialog', (d) => d.accept('测试资料'));
   await area.getByRole('button', { name: '新建数据库' }).click();
+  const naming = area.getByRole('dialog', {name:'数据库名称'});
+  await naming.getByLabel('名称', {exact:true}).fill('测试资料-' + crypto.randomUUID().slice(0,8));
+  await naming.getByRole('button', {name:'确定'}).click();
   await area.getByRole('button', { name: '录入记录' }).click();
   await area.getByLabel('名称', { exact: true }).fill('项目样例');
   await area.getByRole('button', { name: '保存记录' }).click();
@@ -44,9 +46,12 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await expect(area.getByText(/已同步/)).toBeVisible();
   await expect(area.getByText(/To Doo 暂不可用/)).toHaveCount(0);
   const tab = async (name: string) => area.getByRole('button', { name, exact: true }).click();
-  page.once('dialog', (d) => d.accept('工作台测试项目'));
   await tab('新建项目');
+  const naming = area.getByRole('dialog', {name:'新建项目'});
+  await naming.getByLabel('项目名称').fill('工作台测试项目-' + crypto.randomUUID().slice(0,8));
+  await naming.getByRole('button',{name:'创建项目'}).click();
   await expect(area.getByText(/已同步/)).toBeVisible();
+  await tab('写进展');
   await expect(area.getByText('工作日志', { exact: true })).toBeVisible();
   await switchStudio(page, '排期与统计');
   await expect(area.getByText('两周甘特图与工作量')).toBeVisible();
@@ -56,7 +61,7 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await expect(area.locator('.reading-view')).toBeVisible();
   const addSource = area.getByRole('button', { name: '添加资料', exact: true });
   if (await addSource.isVisible()) await addSource.click();
-  await area.getByPlaceholder('https://').fill('https://example.org/');
+  await area.getByPlaceholder('https://').fill('https://example.org/' + crypto.randomUUID());
   await tab('稍后阅读');
   await expect(area.getByText(/已同步/)).toBeVisible();
   await switchStudio(page, '离线笔记');
@@ -87,10 +92,12 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await expect(area.getByText('新建文档站')).toBeVisible();
   await switchStudio(page, '轻应用');
   await tab('报名模板');
-  await expect(area.getByText(/已同步/)).toBeVisible();
+  await expect(area.locator('.studio-head .status')).toHaveText('正在编辑');
+  await expect(area.getByText(/标准表单未公开.*尚未保存/)).toBeVisible();
   await expect(area.getByLabel('公开标准表单')).not.toBeChecked();
   await tab('保存应用与授权');
   await expect(area.getByText('应用已保存')).toBeVisible();
+  await expect(area.locator('.studio-head .status')).toHaveText('已同步');
   expect(errors).toEqual([]);
 });
 

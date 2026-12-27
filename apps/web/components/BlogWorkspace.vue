@@ -84,6 +84,7 @@ const form = computed(() => state.forms[state.selectedId]);
 const posts = computed(() => state.dashboard?.posts || []);
 const postSort = ref('default');
 const focusedPage = computed(() => props.section === 'design' || props.section === 'articles');
+const siteControls = ref(false);
 const extraFilters = computed(() =>
   [postSort.value !== 'default', !!categoryFilter.value, !!tagFilter.value].filter(Boolean).length,
 );
@@ -302,7 +303,9 @@ onMounted(() => {
 });
 </script>
 <template>
-  <section class="blog-workspace blog-admin" :class="{'blog-focused-page':focusedPage}" aria-labelledby="blog-title">
+  <section class="blog-workspace blog-admin" :class="{'blog-focused-page':focusedPage,
+    'blog-design-page':section === 'design' && hostedNavigation, 'blog-site-open':siteControls}"
+    :aria-labelledby="section === 'design' ? 'blog-design-title' : 'blog-title'">
     <header class="blog-header">
       <div class="blog-heading">
         <button
@@ -819,7 +822,12 @@ onMounted(() => {
           </div>
         </div>
       </div>
-      <BlogDesignStudio v-else-if="section === 'design'" :model="model" />
+      <BlogDesignStudio v-else-if="section === 'design'" :model="model">
+        <button v-if="hostedNavigation" class="blog-text-button blog-site-toggle" type="button"
+          :aria-expanded="siteControls" @click="siteControls = !siteControls">
+          {{ siteControls ? '收起站点' : '站点' }}
+        </button>
+      </BlogDesignStudio>
       <div v-else-if="section === 'taxonomy'" class="blog-taxonomy">
         <div class="blog-section-title blog-admin-page-heading">
           <div>

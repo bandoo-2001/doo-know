@@ -6,8 +6,11 @@ import type { ToolData } from '../../../../shared/personal-tools';
 import type { WorkspaceRoute } from '../../navigation';
 import Icon from '../../components/Icon.vue';
 import ToolBoard from './ToolBoard.vue';
-const props = defineProps<{ id: string }>();
-const emit = defineEmits<{ go: [route: WorkspaceRoute] }>();
+const props = defineProps<{ id: string; viewId?: string }>();
+const emit = defineEmits<{
+  go: [route: WorkspaceRoute];
+  'select-view': [viewId?: string, replace?: boolean];
+}>();
 const data = ref<ToolData>();
 const busy = ref(false),
   message = ref(''),
@@ -36,6 +39,7 @@ async function load() {
 async function copy() {
   const url = new URL(location.pathname, location.origin);
   url.search = new URLSearchParams({ view: 'apps', app: 'light-apps', run: props.id }).toString();
+  if (props.viewId) url.searchParams.set('toolView', props.viewId);
   try {
     await copyText(url.href);
     message.value = '已复制工具地址，仅登录当前知识库后可用。';
@@ -69,7 +73,13 @@ defineExpose({
       <button type="button" aria-label="复制工具地址" title="复制工具地址" @click="copy">
         <Icon name="link" :size="17" />
       </button>
-      <button type="button" aria-label="刷新工具" title="刷新工具" :disabled="busy" @click="load">
+      <button
+        type="button"
+        aria-label="刷新工具"
+        title="刷新工具"
+        :disabled="busy"
+        @click="(!board || board.requestLeave()) && load()"
+      >
         <Icon name="refresh" :size="16" />
       </button>
     </nav>
@@ -79,6 +89,8 @@ defineExpose({
       v-if="data && !busy"
       ref="board"
       :data="data"
+      :view-id="viewId"
+      @select-view="(view, replace) => emit('select-view', view, replace)"
       @refresh="load"
       @flow="(event) => emit('go', { app: 'light-apps', event })"
     />

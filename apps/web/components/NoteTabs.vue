@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, nextTick } from 'vue';
 import { PushpinFilled, PushpinOutlined } from '@ant-design/icons-vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
@@ -14,6 +14,49 @@ const emit = defineEmits<{ open: [id: string]; home: [] }>();
 type Tab = { id: string; pin: boolean };
 const limit = 24;
 const tabs = ref<Tab[]>([]);
+const closed = ref<string[]>([]);
+const finder = ref<HTMLDialogElement>();
+const query = ref('');
+const search = ref<HTMLInputElement>();
+const closedKey = () => props.scope + ':recently-closed';
+function keepClosed(ids: string[]) {
+  closed.value = ids.slice(0, 12);
+  try {
+    sessionStorage.setItem(closedKey(), JSON.stringify(closed.value));
+  } catch {}
+}
+function showFinder() {
+  query.value = '';
+  finder.value?.showModal();
+  nextTick(() => search.value?.focus());
+}
+function choose(id: string) {
+  if (!props.entries.some((e) => e.id === id && e.type === 'note')) return;
+  finder.value?.close();
+  // Let the normal workspace leave guard decide. Remove the closed item
+  // only after the parent actually switches the document.
+  if (id !== props.current) emit('open', id);
+}
+const closedNotes = computed(() => {
+  const ids = new Set(closed.value);
+  const lookup = new Map(
+    props.entries.filter((e) => e.type === 'note' && e.id && ids.has(e.id)).map((e) => [e.id!, e]),
+  );
+  const opened = new Set(tabs.value.map((t) => t.id));
+  return closed.value.flatMap((id) => {
+    const entry = lookup.get(id);
+    return entry && !opened.has(id) ? [{ id, name: entry.name, path: entry.path }] : [];
+  });
+});
+function locate(name: string) {
+  const term = query.value.trim().toLocaleLowerCase();
+  return !term || name.toLocaleLowerCase().includes(term);
+}
+const closedMatches = computed(() => closedNotes.value.filter((e) => locate(e.path)));
+function parent(path: string) {
+  return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '根目录';
+}
+
 const dragged = ref(''),
   over = ref('');
 const rail = ref<HTMLElement>(),
@@ -39,6 +82,20 @@ const labels = computed(() => {
     return { name, title: entry?.path || name, text: name.replace(/\.md$/i, '') || name };
   });
 });
+const openedMatches = computed(() =>
+  tabs.value.flatMap((tab, i) =>
+    locate(labels.value[i].title) ? [{ ...tab, ...labels.value[i] }] : [],
+  ),
+);
+const disambiguate = computed(() => {
+  const names = new Set<string>();
+  const doubles = new Set<string>();
+  for (const t of labels.value) {
+    if (names.has(t.name)) doubles.add(t.name);
+    names.add(t.name);
+  }
+  return doubles;
+});
 function persist() {
   try {
     const extra =
@@ -59,6 +116,16 @@ watch(
   () => props.scope,
   () => {
     endDrag();
+    finder.value?.close();
+    query.value = '';
+    try {
+      const ids = JSON.parse(sessionStorage.getItem(closedKey()) || '[]');
+      closed.value = Array.isArray(ids)
+        ? [...new Set<string>(ids.filter((id) => typeof id === 'string'))].slice(0, 12)
+        : [];
+    } catch {
+      closed.value = [];
+    }
     try {
       const old: unknown = JSON.parse(localStorage.getItem(props.scope) || '[]');
       const seen = new Set<string>();
@@ -87,11 +154,13 @@ watch(
 watch(
   [() => props.current, () => props.scope],
   () => {
+    if (closed.value.includes(props.current))
+      keepClosed(closed.value.filter((id) => id !== props.current));
     if (!props.current || tabs.value.some((t) => t.id === props.current)) return;
     while (tabs.value.length >= limit) {
       const index = tabs.value.findIndex((t) => !t.pin);
       if (index < 0) break;
-      tabs.value.splice(index, 1);
+      removeTab(index);
     }
     tabs.value.push({ id: props.current, pin: false });
     persist();
@@ -103,10 +172,14 @@ function togglePin(tab: Tab) {
   tab.pin = !tab.pin;
   persist();
 }
+function removeTab(index: number) {
+  const [removed] = tabs.value.splice(index, 1);
+  if (removed) keepClosed([removed.id, ...closed.value.filter((id) => id !== removed.id)]);
+}
 function close(index: number) {
   const item = tabs.value[index];
   if (!item || item.pin || (props.locked && props.current === item.id)) return;
-  tabs.value.splice(index, 1);
+  removeTab(index);
   persist();
   if (item.id === props.current) {
     const next = tabs.value[index] || tabs.value[index - 1];
@@ -198,7 +271,11 @@ function wheel(event: WheelEvent) {
 }
 </script>
 <template>
-  <nav v-if="tabs.length > 1 || tabs[0]?.pin" class="note-tabs" aria-label="笔记标签页">
+  <nav
+    v-if="tabs.length > 1 || tabs[0]?.pin || closedNotes.length"
+    class="note-tabs"
+    aria-label="笔记标签页"
+  >
     <div ref="rail" class="tab-rail" @scroll.passive="syncEdges" @wheel="wheel">
       <div ref="track" class="tab-track">
         <div
@@ -227,6 +304,9 @@ function wheel(event: WheelEvent) {
           >
             <Icon name="file" :size="15" />
             <span>{{ labels[i].text }}</span>
+            <small v-if="disambiguate.has(labels[i].name)" class="tab-origin">{{
+              parent(labels[i].title)
+            }}</small>
           </button>
           <button
             type="button"
@@ -268,9 +348,134 @@ function wheel(event: WheelEvent) {
         <Icon name="forward" :size="16" />
       </button>
     </div>
+    <button
+      type="button"
+      class="tab-action"
+      aria-label="查找与恢复标签"
+      title="查找与恢复标签"
+      @click="showFinder"
+    >
+      <Icon name="search" :size="16" />
+    </button>
   </nav>
+  <dialog class="tab-finder" ref="finder" aria-label="查找与恢复标签">
+    <div class="finder-bar">
+      <input
+        aria-label="搜索标签"
+        type="search"
+        ref="search"
+        placeholder="按笔记名或目录搜索"
+        v-model="query"
+        @keydown.enter.prevent="
+          !$event.isComposing && choose(openedMatches[0]?.id || closedMatches[0]?.id || '')
+        "
+      />
+      <button type="button" @click="finder?.close()">关闭</button>
+    </div>
+    <section v-if="openedMatches.length">
+      <h3>已打开 · {{ openedMatches.length }}</h3>
+      <button
+        type="button"
+        v-for="t in openedMatches"
+        :key="t.id"
+        :aria-current="t.id === current ? 'page' : undefined"
+        @click="choose(t.id)"
+      >
+        <span>{{ t.name }} {{ t.pin ? ' · 已固定' : '' }}</span>
+        <small>{{ parent(t.title) }}</small>
+      </button>
+    </section>
+    <section v-if="closedMatches.length">
+      <h3>最近关闭</h3>
+      <button
+        type="button"
+        v-for="t in closedMatches"
+        :key="t.id"
+        :aria-label="'恢复标签 ' + t.name + ' · ' + parent(t.path)"
+        @click="choose(t.id)"
+      >
+        <span>恢复 · {{ t.name }}</span
+        ><small>{{ parent(t.path) }}</small>
+      </button>
+    </section>
+    <p v-if="!openedMatches.length && !closedMatches.length">未找到匹配的标签</p>
+  </dialog>
 </template>
 <style scoped>
+.tab-origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--muted);
+  max-width: 42%;
+  direction: rtl;
+}
+.tab-finder {
+  padding: 0 14px 14px;
+  margin: auto;
+  width: min(480px, calc(100vw - 28px));
+  max-height: min(72dvh, 640px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-panel-radius);
+}
+.tab-finder::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+.finder-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 14px 0;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  background: var(--panel);
+}
+.finder-bar input {
+  font-size: 16px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--ui-field-line);
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.tab-finder h3 {
+  font-size: 13px;
+  margin: 10px;
+  color: var(--muted);
+}
+.tab-finder button {
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  min-height: 42px;
+  cursor: pointer;
+}
+.tab-finder section button {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.tab-finder section small {
+  color: var(--muted);
+}
+.tab-finder section button:is(:hover, [aria-current]) {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
 .note-tabs,
 .tab-track,
 .note-tab,

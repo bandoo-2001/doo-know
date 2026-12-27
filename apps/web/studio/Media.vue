@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import type { MediaSource } from './media-source';
-import { libraryMime, attributedText } from './media-kinds';
+import {
+  libraryMime,
+  attributedText,
+  mediaVersion,
+  playbackTime,
+  playbackStamps,
+  restoredPlayback,
+  type PlaybackMark,
+} from './media-kinds';
 import { sha256Hex } from '../../../shared/sha256';
 import { api, ApiError } from '../api';
 import { uuid } from './mini';
@@ -97,7 +105,59 @@ const transcript = ref('');
 const folders = computed(() => [
   ...new Set(props.entries.map((e) => e.path.split('/').slice(0, -1).join('/')).filter(Boolean)),
 ]);
+const playback = ref<PlaybackMark>(),
+  playbackMessage = ref('');
+let playbackKey = '';
+const marks = computed(() =>
+  Array.from(new Set([...(playback.value?.stamps || []), ...playbackStamps(text.value)])).sort(
+    (a, b) => a - b,
+  ),
+);
+function storePosition(force = false) {
+  const video = player.value,
+    mark = playback.value;
+  if (!mark || !video || !playbackKey || !video.readyState || video.currentSrc !== url.value)
+    return;
+  const time = video.ended ? 0 : Math.floor(video.currentTime);
+  if (!Number.isFinite(time) || (!force && Math.abs(time - mark.seconds) < 4)) return;
+  mark.seconds = time;
+  try {
+    localStorage.setItem(playbackKey, JSON.stringify(mark));
+  } catch {
+    playbackMessage.value = '浏览器无法保留播放进度，此次仍可播放。';
+  }
+}
+function beforeHide() {
+  storePosition(true);
+}
+function seek(seconds: number) {
+  const video = player.value;
+  if (
+    !video ||
+    !video.readyState ||
+    !Number.isFinite(seconds) ||
+    seconds < 0 ||
+    seconds >= video.duration
+  ) {
+    playbackMessage.value = '当前时间点不可用，请核对文件或重新定位。';
+    return;
+  }
+  try {
+    video.currentTime = seconds;
+    playbackMessage.value = '已定位到 ' + playbackTime(seconds);
+  } catch {
+    playbackMessage.value = '此文件暂时无法跳转，请手动定位。';
+  }
+}
+function resumePlayback() {
+  if (playback.value?.seconds) seek(playback.value.seconds);
+}
 function clear() {
+  beforeHide();
+  if (typeof window !== 'undefined') window.removeEventListener('pagehide', beforeHide);
+  playback.value = undefined;
+  playbackKey = '';
+  playbackMessage.value = '';
   selectedMedia.value = undefined;
   origin.value = undefined;
   transcript.value = '';
@@ -114,8 +174,7 @@ onBeforeUnmount(() => {
   clear();
 });
 function stamp() {
-  text.value +=
-    '\n- [' + new Date((player.value?.currentTime || 0) * 1000).toISOString().slice(11, 19) + '] ';
+  text.value += '\n- [' + playbackTime(player.value?.currentTime || 0) + '] ';
 }
 function annotate() {
   const selection = window.getSelection();
@@ -236,6 +295,27 @@ async function processFile(file: File, source?: MediaSource) {
   } else {
     selectedMedia.value = file;
     url.value = URL.createObjectURL(file);
+    const current = () => active && selectedMedia.value === file;
+    try {
+      const identity = source?.path
+        ? ['path', source.path]
+        : source?.assetId
+          ? ['asset', source.assetId]
+          : ['device', file.name];
+      const key =
+        'dooknow.media.v1:' + props.scope + ':' + (await sha256Hex(JSON.stringify(identity)));
+      const version = await mediaVersion(file, current);
+      if (!version || !current()) return;
+      const { mark, replaced } = restoredPlayback(localStorage.getItem(key), version);
+      playbackKey = key;
+      playback.value = mark;
+      window.addEventListener('pagehide', beforeHide);
+      if (replaced) playbackMessage.value = '文件版本已变化，未套用旧进度和时间点，请重新定位。';
+      else if (player.value?.readyState && player.value.paused && player.value.currentTime === 0)
+        resumePlayback();
+    } catch {
+      if (current()) playbackMessage.value = '暂时无法恢复播放记录，仍可使用当前文件。';
+    }
   }
 }
 async function loadLibrary(source: MediaSource) {
@@ -327,6 +407,11 @@ async function save() {
         request.folderPath === folder.value &&
         request.fileName === title.value.trim() + '-摘录.md';
       if (same && n.content === request.content) {
+        if (playback.value) {
+          playback.value.stamps = marks.value.slice(-128);
+          playback.value.noteId = n.id;
+          storePosition(true);
+        }
         text.value = '';
         message.value = '摘录已保存';
         openId = n.id;
@@ -443,7 +528,7 @@ function bookmark() {
       选图后自动识别。核对并修改文字后，可选择目录保存为笔记。
     </p>
     <p class="hint" v-else-if="!mediaName">
-      音视频转录需另行确认。识别或摘录的文字存为笔记后可全文搜索。
+      再次打开同一文件可续播。设备文件需重新选择，转录需另行确认。
     </p>
     <p v-else class="media-current">当前文件 · {{ mediaName }}</p>
     <p v-if="origin">
@@ -474,9 +559,41 @@ function bookmark() {
       <article class="epub-body">{{ chapters[chapter].text }}</article></template
     >
     <template v-if="url"
-      ><video ref="player" :src="url" controls playsinline>
+      ><video
+        ref="player"
+        :key="url"
+        :src="url"
+        controls
+        playsinline
+        preload="metadata"
+        @loadedmetadata="resumePlayback"
+        @timeupdate="storePosition()"
+        @pause="storePosition(true)"
+        @seeked="storePosition(true)"
+        @ended="storePosition(true)"
+      >
         <track v-if="subtitle" :src="subtitle" kind="subtitles" default label="字幕" />
       </video>
+      <p v-if="playbackMessage" role="status">{{ playbackMessage }}</p>
+      <div class="line playback-points" v-if="marks.length || playback?.seconds">
+        <button type="button" @click="seek(0)">从头播放</button>
+        <button
+          type="button"
+          v-for="n in marks"
+          :key="n"
+          :aria-label="'跳到摘录 ' + playbackTime(n)"
+          @click="seek(n)"
+        >
+          {{ playbackTime(n) }}
+        </button>
+        <button
+          type="button"
+          v-if="playback?.noteId && entries.some((e) => e.id === playback?.noteId)"
+          @click="emit('open', playback.noteId)"
+        >
+          打开上次摘录
+        </button>
+      </div>
       <div class="line">
         <label>加载 VTT 字幕<input type="file" accept=".vtt" @change="caption" /></label
         ><button @click="stamp">插入时间点</button
@@ -530,6 +647,15 @@ function bookmark() {
   </section>
 </template>
 <style scoped>
+.playback-points {
+  max-height: min(25dvh, 175px);
+  overflow: auto;
+}
+.playback-points button {
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
 .library-picker {
   display: grid;
   grid-template-columns: minmax(110px, 1fr) minmax(160px, 1.5fr) auto;

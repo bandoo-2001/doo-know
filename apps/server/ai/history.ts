@@ -82,25 +82,72 @@ const archive = z
 const location = 'apps/assistant/conversations';
 const archivePath = (id: string) => location + '/' + z.uuid().parse(id) + '/conversation.json';
 const maxArchive = 16 * 1024 * 1024;
-export function aiHistory(db: AppDatabase, root: () => string) {
+function libraryKey(owner: string, binding: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([owner, binding]))
+    .digest('hex');
+}
+export function aiHistory(db: AppDatabase, root: () => string, binding?: () => string) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS ai_threads(owner TEXT,id TEXT,title TEXT,updated TEXT,count INTEGER,PRIMARY KEY(owner,id));' +
       'CREATE INDEX IF NOT EXISTS ai_threads_updated ON ai_threads(owner,updated DESC,id);' +
       'CREATE TABLE IF NOT EXISTS ai_turns(owner TEXT,thread TEXT,seq INTEGER,context TEXT,data TEXT,PRIMARY KEY(owner,thread,seq));',
   );
+  // Do not infer ownership from thread titles, schedule names or note paths.
+  // Existing source-free conversations can be attributed only on a first binding.
+  db.transaction(() => {
+    if (
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='ai_thread_libraries' AND type='table'")
+        .get()
+    )
+      return;
+    db.exec(`CREATE TABLE ai_thread_libraries(
+      owner TEXT NOT NULL,thread TEXT NOT NULL,scope TEXT NOT NULL,
+      PRIMARY KEY(owner,thread),
+      FOREIGN KEY(owner,thread) REFERENCES ai_threads(owner,id) ON DELETE CASCADE
+    )`);
+    const initial = db
+      .prepare('SELECT knowledge_root FROM platform_settings WHERE id=1 AND binding_version=1')
+      .pluck()
+      .get();
+    if (typeof initial !== 'string') return;
+    const fill = db.prepare(
+      'INSERT INTO ai_thread_libraries SELECT owner,id,? FROM ai_threads WHERE owner=?',
+    );
+    for (const { owner } of db.prepare('SELECT DISTINCT owner FROM ai_threads').all() as {
+      owner: string;
+    }[])
+      fill.run(libraryKey(owner, JSON.stringify([initial, 1])), owner);
+  }).immediate();
+  const currentScope = (owner: string) => libraryKey(owner, binding?.() ?? root());
+  function bindThread(owner: string, thread: string) {
+    db.prepare('INSERT INTO ai_thread_libraries(owner,thread,scope) VALUES(?,?,?)').run(
+      owner,
+      thread,
+      currentScope(owner),
+    );
+  }
   const info = (owner: string, id: string) => {
     const thread = db
-      .prepare('SELECT id,title,updated,count FROM ai_threads WHERE owner=? AND id=?')
-      .get(owner, id) as AiThread | undefined;
+      .prepare(
+        `SELECT t.id,t.title,t.updated,t.count FROM ai_threads t
+        LEFT JOIN ai_thread_libraries l ON t.owner=l.owner AND t.id=l.thread
+        WHERE t.owner=? AND t.id=? AND (l.scope IS NULL OR l.scope=?)`,
+      )
+      .get(owner, id, currentScope(owner)) as AiThread | undefined;
     if (!thread) fail(404, 'AI_THREAD', '会话不存在，请新建会话');
     return thread;
   };
   function list(owner: string, offset: number) {
     return db
       .prepare(
-        'SELECT id,title,updated,count FROM ai_threads WHERE owner=? ORDER BY updated DESC,id LIMIT 31 OFFSET ?',
+        `SELECT t.id,t.title,t.updated,t.count FROM ai_threads t
+         LEFT JOIN ai_thread_libraries l ON t.owner=l.owner AND t.id=l.thread
+         WHERE t.owner=? AND (l.scope IS NULL OR l.scope=?)
+         ORDER BY t.updated DESC,t.id LIMIT 31 OFFSET ?`,
       )
-      .all(owner, offset) as AiThread[];
+      .all(owner, currentScope(owner), offset) as AiThread[];
   }
   function page(owner: string, id: string, before: number) {
     const thread = info(owner, id);
@@ -139,13 +186,22 @@ export function aiHistory(db: AppDatabase, root: () => string) {
   ) {
     const id = target ?? randomUUID();
     db.transaction(() => {
-      if (!target)
+      if (!target) {
         db.prepare('INSERT INTO ai_threads VALUES(?,?,?,?,0)').run(
           owner,
           id,
           message.question.slice(0, 80),
           message.created,
         );
+        bindThread(owner, id);
+      } else {
+        const saved = db
+          .prepare('SELECT scope FROM ai_thread_libraries WHERE owner=? AND thread=?')
+          .pluck()
+          .get(owner, id);
+        if (saved && saved !== currentScope(owner))
+          fail(409, 'AI_CHANGED', '会话所属的知识库已切换，请开始新对话');
+      }
       if (
         !db
           .prepare(
@@ -168,6 +224,7 @@ export function aiHistory(db: AppDatabase, root: () => string) {
   function remove(owner: string, id: string) {
     db.transaction(() => {
       info(owner, id);
+      db.prepare('DELETE FROM ai_thread_libraries WHERE owner=? AND thread=?').run(owner, id);
       db.prepare('DELETE FROM ai_turns WHERE owner=? AND thread=?').run(owner, id);
       db.prepare('DELETE FROM ai_threads WHERE owner=? AND id=?').run(owner, id);
     }).immediate();
@@ -260,6 +317,7 @@ export function aiHistory(db: AppDatabase, root: () => string) {
           new Date().toISOString(),
           doc.turns.length,
         );
+        bindThread(owner, thread);
         const insert = db.prepare('INSERT INTO ai_turns VALUES(?,?,?,?,?)');
         for (const [i, item] of doc.turns.entries())
           insert.run(owner, thread, i + 1, '', JSON.stringify({ ...item, id: randomUUID() }));

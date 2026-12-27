@@ -7,7 +7,7 @@ import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks.js';
 
 const query = z.union([
   z.object({ noteId: toDooId, offset: z.number().int().min(0).default(0) }).strict(),
-  z.object({ q: z.string().trim().min(1).max(256) }).strict(),
+  z.object({ q: z.string().trim().min(1).max(256), offset: z.int().min(0).default(0) }).strict(),
   z
     .object({
       from: toDooDate,
@@ -71,7 +71,7 @@ export function registerNoteTasks(
        count(*) OVER () total,sum(status='done') OVER () done FROM ranked WHERE rn=1
      ORDER BY ${relevance} status='done',updated DESC,occurrence LIMIT @limit OFFSET @offset`,
         )
-        .all({ ...input, limit, offset: note ? input.offset : 0 }) as (NoteTask & {
+        .all({ ...input, limit, offset: period ? 0 : input.offset }) as (NoteTask & {
         total: number;
         done: number;
       })[];

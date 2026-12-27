@@ -17,6 +17,7 @@ export type ToDooReminderCard = {
 };
 export type ToDooReminderFeed = {
   reminders: ToDooReminderCard[];
+  nextOffset?: number;
   missedCount: number;
   timeZone: string;
 };

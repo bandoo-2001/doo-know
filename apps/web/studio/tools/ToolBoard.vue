@@ -15,10 +15,22 @@ import {
   type Point,
 } from './statistics';
 import ToolChart from './ToolChart.vue';
+import ToolNamedViews from './ToolNamedViews.vue';
+import type { ToolViewConfig } from '../../../../shared/tool-presentation';
+import { reconcileRecord, type CellDispute } from './record-merge';
+import BatchRecords from '../BatchRecords.vue';
+import BatchUndo from '../BatchUndo.vue';
+import { fillRows, type BatchFill } from '../../../../shared/mini-batch';
 import './tool-board.css';
 
-const props = defineProps<{ data: ToolData; preview?: boolean }>();
-const emit = defineEmits<{ refresh: []; flow: [id: string] }>();
+const props = defineProps<{ data: ToolData; preview?: boolean; viewId?: string }>();
+const emit = defineEmits<{
+  refresh: [];
+  flow: [id: string];
+  'select-view': [viewId?: string, replace?: boolean];
+}>();
+const namedViews = ref<InstanceType<typeof ToolNamedViews>>();
+const relative = ref<ToolViewConfig['relative']>('指定日期');
 const profile = computed(() => props.data.profile);
 const fields = computed(() => props.data.fields);
 const primary = computed(
@@ -69,6 +81,10 @@ if (preferenceKey) {
         if (typeof state.start === 'string' && validDate(state.start)) start.value = state.start;
         if (typeof state.end === 'string' && validDate(state.end)) end.value = state.end;
         compare.value = state.compare === true;
+        if (state.relative === '本月' || state.relative === '上月') {
+          relative.value = state.relative;
+          [start.value, end.value] = monthRange(relative.value === '本月' ? 0 : -1);
+        }
       }
       if (Number.isSafeInteger(state.page) && state.page > 0) page.value = state.page;
       const item = state.drill;
@@ -90,6 +106,7 @@ const previous = computed(() =>
   compare.value ? previousRange(start.value, end.value) : undefined,
 );
 function useMonth(offset: number) {
+  relative.value = offset === 0 ? '本月' : '上月';
   [start.value, end.value] = monthRange(offset);
   compare.value = true;
 }
@@ -154,7 +171,7 @@ watch(
 );
 watch(pages, (n) => (page.value = Math.min(page.value, n)), { immediate: true });
 watch(
-  [query, selected, dateKey, start, end, sort, desc, layout, pane, page, compare, drill],
+  [query, selected, dateKey, start, end, sort, desc, layout, pane, page, compare, drill, relative],
   () => {
     if (!preferenceKey) return;
     try {
@@ -172,6 +189,7 @@ watch(
           pane: pane.value,
           page: page.value,
           compare: compare.value,
+          relative: relative.value,
           drill: drill.value && { ...drill.value, title: detail.value?.title },
         }),
       );
@@ -182,6 +200,7 @@ watch(
   { deep: true },
 );
 function reset() {
+  relative.value = '指定日期';
   query.value = '';
   selected.value = {};
   start.value = '';
@@ -198,6 +217,35 @@ function clearPreferences() {
   pane.value = 'records';
   layout.value = profile.value.layout;
   filtersOpen.value = false;
+}
+const currentView = computed<ToolViewConfig>(() => ({
+  query: query.value,
+  filters: Object.fromEntries(Object.entries(selected.value).filter(([, v]) => !!v)),
+  date: dateKey.value,
+  start: start.value,
+  end: end.value,
+  relative: relative.value,
+  compare: compare.value,
+  sort: sort.value,
+  desc: desc.value,
+  layout: layout.value,
+  pane: pane.value,
+}));
+function applyView(config?: ToolViewConfig) {
+  clearPreferences();
+  if (!config) return;
+  query.value = config.query;
+  selected.value = { ...config.filters };
+  dateKey.value = config.date || dates.value[0]?.id || '';
+  if (config.relative === '指定日期') {
+    start.value = config.start;
+    end.value = config.end;
+  } else useMonth(config.relative === '本月' ? 0 : -1);
+  compare.value = config.compare;
+  sort.value = config.sort;
+  desc.value = config.desc;
+  layout.value = config.layout;
+  pane.value = config.pane;
 }
 const metrics = computed(() =>
   profile.value.metrics.map((m) => {
@@ -217,6 +265,74 @@ const busy = ref(false),
   status = ref(''),
   stale = ref(false);
 const blockedEvent = ref('');
+const batchOpen = ref(false);
+async function applyBatch(change: BatchFill) {
+  if (busy.value || props.preview || !batchOpen.value) throw Error('请重新核对操作范围。');
+  const data = props.data;
+  const result = fillRows(data.rows, data.fields, change, true);
+  busy.value = true;
+  try {
+    const response = await api<{ studioVersion: number; count: number }>(
+      '/api/studio/tools/' + encodeURIComponent(data.id) + '/batch',
+      'POST',
+      {
+        scope: data.scope,
+        version: data.version,
+        studioVersion: data.studioVersion,
+        ...change,
+      },
+    );
+    data.rows = result.rows;
+    data.studioVersion = response.studioVersion;
+    status.value = '已批量修改 ' + response.count + ' 条记录';
+  } finally {
+    busy.value = false;
+  }
+}
+const disputes = ref<CellDispute[]>([]);
+const mergeNotice = ref('');
+const comparison = ref<HTMLElement>();
+function decide(item: CellDispute, value: string) {
+  cells.value[item.id] = value;
+  disputes.value = disputes.value.filter((d) => d.id !== item.id);
+  if (!disputes.value.length) mergeNotice.value = '已完成逐项选择。请核对下方字段，确认后再保存。';
+}
+async function compareLatest() {
+  const action = mode.value;
+  if ((action !== 'create' && action !== 'update') || busy.value || !stale.value) return;
+  busy.value = true;
+  mergeNotice.value = '';
+  try {
+    const fresh = await api<ToolData>('/api/studio/tools/' + encodeURIComponent(props.data.id));
+    const result = reconcileRecord(
+      props.data,
+      fresh,
+      action,
+      recordId.value,
+      JSON.parse(initial.value),
+      cells.value,
+    );
+    if (fresh.studioVersion === props.data.studioVersion)
+      throw Error('当前版本未变化，请先核对错误原因。本页未重新提交。');
+    Object.assign(props.data, fresh);
+    cells.value = result.merged;
+    initial.value = JSON.stringify(result.baseline);
+    disputes.value = result.disputes;
+    mergeNotice.value = [
+      '已读取最新记录。本页输入已保留，未提交。',
+      result.pulled.length ? '已同步服务器修改的字段「' + result.pulled.join('、') + '」。' : '',
+      result.disputes.length ? '请逐项选择保留内容。' : '请核对后再保存。',
+    ].join('');
+    stale.value = false;
+    error.value = '';
+    await nextTick();
+    comparison.value?.scrollIntoView({ block: 'nearest' });
+  } catch (e) {
+    error.value = (e as Error).message + ' 原输入仍保留在表单内。';
+  } finally {
+    busy.value = false;
+  }
+}
 function openBlockingFlow() {
   const id = blockedEvent.value;
   if (!id) return;
@@ -233,9 +349,15 @@ const heading = computed(
     ],
 );
 function requestLeave() {
-  return !busy.value && (!changed.value || confirm('放弃这条记录中尚未保存的修改？'));
+  if (namedViews.value && !namedViews.value.requestLeave()) return false;
+  return (
+    !busy.value && (!(batchOpen.value || changed.value) || confirm('放弃尚未保存的记录修改？'))
+  );
 }
-defineExpose({ requestLeave, hasUnsavedChanges: () => busy.value || changed.value });
+defineExpose({
+  requestLeave,
+  hasUnsavedChanges: () => busy.value || batchOpen.value || changed.value || !!namedViews.value?.hasUnsavedChanges(),
+});
 function close() {
   if (!requestLeave()) return;
   dialog.value?.close();
@@ -246,6 +368,8 @@ function close() {
 }
 async function show(next: Mode, row?: MiniRow) {
   if (busy.value) return;
+  disputes.value = [];
+  mergeNotice.value = '';
   error.value = '';
   status.value = '';
   stale.value = false;
@@ -278,7 +402,8 @@ function display(row: MiniRow, f: MiniField) {
   return f.kind === '进度' ? v + '%' : f.kind === '评分' ? v + ' / 5' : v;
 }
 async function save() {
-  if (!mode.value || mode.value === 'view' || busy.value || stale.value) return;
+  if (!mode.value || mode.value === 'view' || busy.value || stale.value || disputes.value.length)
+    return;
   error.value = '';
   const id = recordId.value;
   const change: RecordChange =
@@ -331,6 +456,7 @@ async function save() {
     mode.value = undefined;
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
+    mergeNotice.value = '';
     stale.value = e instanceof ApiError && [404, 409].includes(e.status);
     if (e instanceof ApiError && typeof e.data.flowEvent === 'string')
       blockedEvent.value = e.data.flowEvent;
@@ -352,6 +478,9 @@ function reload() {
     :class="{ 'demo-board': preview }"
     :data-pane="pane"
   >
+    <div v-if="preview" class="tool-trial-label">
+      <strong>试用</strong><span>示例记录 · 不会写入知识库</span>
+    </div>
     <header class="tool-identity">
       <div class="tool-mark"><Icon :name="profile.icon" :size="25" /></div>
       <div class="tool-name">
@@ -362,6 +491,16 @@ function reload() {
         <Icon name="plus" :size="17" />新增记录
       </button>
     </header>
+    <ToolNamedViews
+      v-if="!preview"
+      ref="namedViews"
+      :view-id="viewId"
+      :data="data"
+      :current="currentView"
+      :disabled="busy || !!mode || batchOpen"
+      @apply="applyView"
+      @select="(view, replace) => emit('select-view', view, replace)"
+    />
     <section class="tool-controls" aria-label="查询与筛选">
       <div class="tool-panes" role="group" aria-label="工具页面">
         <button type="button" :aria-pressed="pane === 'records'" @click="pane = 'records'">
@@ -411,8 +550,8 @@ function reload() {
               <option v-for="f in dates" :key="f.id" :value="f.id">{{ f.name }}</option>
             </select></label
           >
-          <label>开始日期<input v-model="start" type="date" :max="end || undefined" /></label>
-          <label>结束日期<input v-model="end" type="date" :min="start || undefined" /></label>
+          <label>开始日期<input v-model="start" @input="relative = '指定日期'" type="date" :max="end || undefined" /></label>
+          <label>结束日期<input v-model="end" @input="relative = '指定日期'" type="date" :min="start || undefined" /></label>
           <div class="period-tools">
             <button type="button" @click="useMonth(0)">本月</button>
             <button type="button" @click="useMonth(-1)">上月</button>
@@ -486,6 +625,20 @@ function reload() {
       />
     </div>
     <section class="tool-records" aria-label="记录管理" ref="listHost" tabindex="-1">
+      <div v-if="!preview && listRows.length" class="record-batch-button">
+        <button type="button" :disabled="busy" @click="batchOpen = true">批量编辑与查重</button>
+      </div>
+      <BatchUndo
+        v-if="!preview"
+        :scope="data.scope"
+        :table="data.table"
+        :revision="data.studioVersion"
+        :fields="fields"
+        :tool="{ id: data.id, version: data.version }"
+        :disabled="!!(busy || mode || batchOpen || namedViews?.hasUnsavedChanges())"
+        @pending="busy = $event"
+        @refresh="emit('refresh')"
+      />
       <div class="tool-drill" v-if="drill && detail" role="status">
         <span>{{ detail.title }} · {{ drill.label }} · {{ listRows.length }} 条</span>
         <button type="button" @click="drill = undefined">退出明细</button>
@@ -577,6 +730,16 @@ function reload() {
         {{ pages }}<button type="button" :disabled="page === pages" @click="page++">下一页</button>
       </div>
     </section>
+    <BatchRecords
+      v-if="batchOpen && !preview"
+      tool
+      :rows="listRows"
+      :page-ids="visible.map(row=>row.id)"
+      :fields="fields"
+      :references="data.references ?? {}"
+      :submit="applyBatch"
+      @close="batchOpen = false"
+    />
     <dialog
       v-if="mode"
       class="tool-dialog"
@@ -593,6 +756,7 @@ function reload() {
           </button>
         </header>
         <div class="tool-dialog-body">
+          <p v-if="preview" class="tool-trial-label">试用 · 修改只在当前预览中生效</p>
           <p v-if="mode === 'delete'">
             确认删除「{{ cells[primary.id] || '未填写标题' }}」？{{
               preview ? '只影响当前示例。' : '这会同时移除 Mini 数据库中的对应记录。'
@@ -604,42 +768,64 @@ function reload() {
               <dd>{{ cells[f.id] || '—' }}</dd></template
             >
           </dl>
-          <div v-else class="tool-entry">
-            <label v-for="f in fields" :key="f.id" :class="{ long: f.kind === '文本' }">
-              <span>{{ f.name }}<i v-if="f.required" aria-hidden="true"> *</i></span>
-              <select
-                v-if="f.kind === '枚举'"
-                v-model="cells[f.id]"
-                :required="f.required"
-                :aria-label="f.name"
-              >
-                <option value="">请选择</option>
-                <option v-for="value in enumValues(f)" :key="value">{{ value }}</option>
-              </select>
-              <textarea
-                v-else-if="f.kind === '文本' && f !== primary"
-                v-model="cells[f.id]"
-                :aria-label="f.name"
-                :required="f.required"
-                :maxlength="mode === 'create' ? 4096 : 16384"
-                rows="2"
-              ></textarea>
-              <input
-                v-else
-                :type="inputType(f)"
-                :value="cells[f.id]"
-                @input="cells[f.id] = valueOf($event)"
-                :aria-label="f.name"
-                :required="f.required"
-                :min="f.kind === '评分' ? 1 : f.kind === '进度' ? 0 : undefined"
-                :max="f.kind === '评分' ? 5 : f.kind === '进度' ? 100 : undefined"
-                :step="f.kind === '评分' ? 1 : 'any'"
-                :maxlength="mode === 'create' ? 4096 : 16384"
-                :placeholder="
-                  f.kind === '评分' ? '1 至 5' : f.kind === '进度' ? '0 至 100' : undefined
-                "
-              />
-            </label>
+          <div v-else>
+            <div v-if="mergeNotice" class="tool-comparison" ref="comparison">
+              <p role="status">{{ mergeNotice }}</p>
+              <div v-for="item in disputes" class="tool-diff" :key="item.id">
+                <strong>{{ item.name }}</strong>
+                <details>
+                  <summary>原始值</summary>
+                  <p>{{ item.base || '（空）' }}</p>
+                </details>
+                <div class="tool-sides">
+                  <div>
+                    <p>{{ item.mine || '（空）' }}</p>
+                    <button type="button" @click="decide(item, item.mine)">保留本页</button>
+                  </div>
+                  <div>
+                    <p>{{ item.server || '（空）' }}</p>
+                    <button type="button" @click="decide(item, item.server)">采用服务器</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <fieldset class="tool-entry" :disabled="busy || !!disputes.length">
+              <label v-for="f in fields" :key="f.id" :class="{ long: f.kind === '文本' }">
+                <span>{{ f.name }}<i v-if="f.required" aria-hidden="true"> *</i></span>
+                <select
+                  v-if="f.kind === '枚举'"
+                  v-model="cells[f.id]"
+                  :required="f.required"
+                  :aria-label="f.name"
+                >
+                  <option value="">请选择</option>
+                  <option v-for="value in enumValues(f)" :key="value">{{ value }}</option>
+                </select>
+                <textarea
+                  v-else-if="f.kind === '文本' && f !== primary"
+                  v-model="cells[f.id]"
+                  :aria-label="f.name"
+                  :required="f.required"
+                  :maxlength="mode === 'create' ? 4096 : 16384"
+                  rows="2"
+                ></textarea>
+                <input
+                  v-else
+                  :type="inputType(f)"
+                  :value="cells[f.id]"
+                  @input="cells[f.id] = valueOf($event)"
+                  :aria-label="f.name"
+                  :required="f.required"
+                  :min="f.kind === '评分' ? 1 : f.kind === '进度' ? 0 : undefined"
+                  :max="f.kind === '评分' ? 5 : f.kind === '进度' ? 100 : undefined"
+                  :step="f.kind === '评分' ? 1 : 'any'"
+                  :maxlength="mode === 'create' ? 4096 : 16384"
+                  :placeholder="
+                    f.kind === '评分' ? '1 至 5' : f.kind === '进度' ? '0 至 100' : undefined
+                  "
+                />
+              </label>
+            </fieldset>
           </div>
           <p role="alert" v-if="error">{{ error }}</p>
         </div>
@@ -650,7 +836,18 @@ function reload() {
           <button type="button" class="tool-primary" v-if="blockedEvent" @click="openBlockingFlow">
             查看对应流程
           </button>
-          <button type="button" v-else-if="stale" @click="reload">重新载入</button>
+          <template v-else-if="stale">
+            <button
+              v-if="editing"
+              type="button"
+              :disabled="busy"
+              class="tool-primary"
+              @click="compareLatest"
+            >
+              {{ busy ? '正在读取…' : '核对最新记录' }}
+            </button>
+            <button type="button" :disabled="busy" @click="reload">重新载入</button>
+          </template>
           <button
             type="button"
             class="tool-primary"
@@ -663,7 +860,7 @@ function reload() {
             v-else
             :class="mode === 'delete' ? 'tool-danger' : 'tool-primary'"
             type="submit"
-            :disabled="busy"
+            :disabled="busy || !!disputes.length"
           >
             {{ busy ? '正在保存…' : mode === 'delete' ? '确认删除' : '保存记录' }}
           </button>

@@ -282,7 +282,7 @@
 }
 @media (max-height: 460px) {
   .to-doo-workspace.todo-page-calendar .todo-content {
-    min-height: 320px;
+    min-height: 0;
   }
 }
 
@@ -510,38 +510,38 @@
 /* A short landscape screen must leave space for actual appointments below the
    sticky day labels. Each day button also opens all-day items and deadlines. */
 @media (max-height:460px) {
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-page {
     padding-block: 4px;
     padding-inline: var(--todo-space-8);
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page-heading {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-page-heading {
     min-height: 36px;
     gap: 4px;
     margin-bottom: 4px;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-page-heading h1 {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-page-heading h1 {
     font-size: var(--todo-section-size);
     line-height: 1.35;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-content {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-content {
     min-height: 0;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-toolbar {
     gap: 4px; margin-bottom: 4px;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar > .todo-actions {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-toolbar > .todo-actions {
     flex-basis: auto; flex-wrap: nowrap; gap: 3px; margin: 0;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar h2 {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-toolbar h2 {
     font-size: var(--todo-caption-size);
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-toolbar .ant-btn {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-toolbar .ant-btn {
     min-width: 32px;
     min-height: 34px;
     padding-inline: 6px;
   }
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-long-label {display:none}
-  .to-doo-workspace.todo-page-calendar:has(.todo-week) .todo-calendar-habits {
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-long-label {display:none}
+  .to-doo-workspace:is(.todo-page-calendar, .todo-page-timeline) .todo-calendar-habits {
     max-height: 36px;
     margin-top:4px;
     padding:2px 6px;
@@ -550,4 +550,117 @@
 @container (max-width: 700px) {
   .to-doo-workspace .is-compact-week .todo-week-event-label {padding: 3px 4px 3px 8px}
   .to-doo-workspace .is-compact-week .todo-week-event small {font-size:11px;overflow-wrap:anywhere}
+}
+
+/* Keep the same board columns and drag targets when switching between desktop
+   and a one-column touch viewport. Only the current column determines height. */
+.to-doo-workspace .todo-board.is-single {
+  display: grid;
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 100%;
+  align-items: start;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+}
+.to-doo-workspace .todo-board.is-single .todo-board-column {
+  scroll-snap-align: start;
+  min-height: 0;
+  align-self: start;
+  padding: var(--todo-space-8);
+}
+.to-doo-workspace .todo-board.is-single .todo-board-column:not(.board-current) {
+  max-height: max(140px, 40dvh);
+  overflow: hidden;
+}
+.to-doo-workspace .todo-board.is-single .todo-board-column.board-empty {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.todo-board.is-single .board-empty .todo-board-column-heading {
+  flex: 1;
+  margin-bottom: 0;
+}
+.to-doo-workspace .todo-board.is-single .board-empty > .todo-link:last-child {
+  margin-top: 0;
+  min-height: var(--ui-control);
+}
+.to-doo-workspace .todo-board-jumps .ant-btn[aria-current='true'] {
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+  box-shadow: inset 0 -2px 0 var(--todo-accent);
+}
+@container (max-width: 650px) {
+  .to-doo-workspace .todo-board-jumps {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: thin;
+  }
+  .to-doo-workspace .todo-board-jumps .ant-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    max-width: min(240px, 85%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .to-doo-workspace .todo-page-matrix .todo-quadrants.is-compact.matrix-empty {
+    flex: none;
+    min-height: 0;
+    grid-template-rows: auto;
+  }
+  .to-doo-workspace .todo-page-matrix .is-compact.matrix-empty .todo-quadrant-items {
+    flex: none;
+  }
+  .to-doo-workspace .todo-page-matrix .is-compact.matrix-empty .todo-empty {
+    min-height: 0;
+    padding: 10px 12px;
+  }
+  .to-doo-workspace.todo-page-calendar .todo-calendar-toolbar,
+  .to-doo-workspace.todo-page-timeline .todo-calendar-toolbar {
+    gap: 4px;
+    margin-bottom: 5px;
+  }
+  .to-doo-workspace .todo-calendar-toolbar > .todo-actions:first-child {
+    gap: 2px;
+    margin: 0;
+  }
+  .to-doo-workspace.todo-page-calendar .todo-calendar-toolbar h2 {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .to-doo-workspace .todo-calendar-toolbar .ant-segmented-item-label {padding-inline: 6px}
+  .to-doo-workspace.todo-page-timeline .todo-calendar-tools .todo-calendar-long-label {display:none}
+  .to-doo-workspace.todo-page-timeline .todo-timeline-toolbar {
+    margin-bottom: 6px;
+    gap: 5px;
+  }
+}
+@container (min-width: 620px) and (max-width: 1130px) {
+  .to-doo-workspace .todo-board:not(.is-single) {
+    grid-auto-columns: minmax(min(100%, 264px), 1fr);
+  }
+}
+@media (max-height:460px) {
+  .to-doo-workspace:is(.todo-page-calendar,.todo-page-timeline) .todo-page-heading > .todo-actions,
+  .to-doo-workspace:is(.todo-page-calendar,.todo-page-timeline) .todo-page-heading .ant-btn {
+    min-height: 34px;
+    height: auto;
+  }
+  .to-doo-workspace:is(.todo-page-calendar,.todo-page-timeline) .todo-calendar-toolbar {
+    justify-content: space-between;
+  }
+  .to-doo-workspace.todo-page-calendar .todo-calendar-toolbar .todo-calendar-tools {
+    flex-basis: auto;
+  }
+  .to-doo-workspace .todo-calendar-toolbar .ant-segmented-item-label {
+    min-height: 32px;
+    line-height: 32px;
+    padding-inline: 6px;
+  }
+  .to-doo-workspace .todo-board.is-single .todo-board-column:not(.board-current) {max-height:88px}
 }

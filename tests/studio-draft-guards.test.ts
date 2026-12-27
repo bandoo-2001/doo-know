@@ -28,6 +28,8 @@ function mount(name: 'Media' | 'LibraryReview', props: Record<string, string> = 
   new Function('require', 'module', 'exports', scripts.get(name)!)(
     (id: string) => {
       if (id === 'vue') return Vue;
+      if (id === '../components/PageState.vue' || id === './OfficeAuditDetails.vue')
+        return { default: {} };
       if (id === './media-kinds') return mediaKinds;
       if (id === './publication-catalog') return publications;
       if (id === '../api') return { api, ApiError };

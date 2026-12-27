@@ -7,6 +7,7 @@ import {
   modelOptions,
   type AiJob,
   type AiThread,
+  type AiHistoryHit,
   type AiInput,
   type AiPreview,
   type AiScope,
@@ -19,6 +20,7 @@ import {
 } from '../../../../shared/ai-contracts';
 import type { TreeEntry } from '../../../../shared/contracts';
 import AiSources from './AiSources.vue';
+import AiHistoryFinder from './AiHistoryFinder.vue';
 import { api } from '../../api';
 import { aiPrompts, answerStream, type CapturedText } from '../../ai';
 import {
@@ -76,6 +78,7 @@ const {
   conversation,
   turns,
   before,
+  gap,
   preview,
   chosen,
   captures,
@@ -400,7 +403,10 @@ async function send() {
     await scroll();
   }
 }
+const searchReturn = ref<{ scroll: number; seq: number; turnId: string }>();
 function newChat() {
+  searchReturn.value = undefined;
+  gap.value = undefined;
   if (temporary.value && conversation.value)
     void api('/api/ai/conversations/' + conversation.value + '?temporary=1', 'DELETE').catch(
       () => {},
@@ -423,9 +429,33 @@ function newChat() {
   view.value = 'messages';
   choose('ask');
 }
-function list(target: LibraryView, append = false) {
+const finder = ref<InstanceType<typeof AiHistoryFinder>>();
+const historyActive = ref(false),
+  initialPlan = ref('');
+async function returnToSearch() {
+  const prior = searchReturn.value;
+  if (!prior || busy.value) return;
+  view.value = 'history';
+  await nextTick();
+  if (body.value) body.value.scrollTop = prior.scroll;
+}
+function list(target: LibraryView, append = false, schedule = '') {
+  if (
+    view.value === 'messages' &&
+    target === 'history' &&
+    !append &&
+    !schedule &&
+    searchReturn.value
+  ) {
+    void returnToSearch();
+    return;
+  }
+  if (view.value === 'history' && target === 'history' && historyActive.value && !append) {
+    void finder.value?.refresh();
+    return;
+  }
   void run(async () => {
-    if (target==='scheduled') await loadScheduled(append);
+    if (target === 'scheduled') await loadScheduled(append);
     else {
       const offset = append ? threads.value.length : 0;
       const result = await api<AiThread[]>(
@@ -434,27 +464,94 @@ function list(target: LibraryView, append = false) {
       threads.value = [...(append ? threads.value : []), ...result.slice(0, 30)];
       more.value = result.length > 30;
     }
+    searchReturn.value = undefined;
+    if (target === 'history' && !append) {
+      historyActive.value = false;
+      initialPlan.value = schedule;
+    }
     view.value = target;
     if (!append && body.value) body.value.scrollTop = 0;
   });
 }
-async function openThread(id: string, older = false) {
-  const result = await api<{ turns: AiTurn[]; before?: number }>(
-    '/api/ai/conversations/' + id + (older ? '?before=' + before.value : ''),
+type TurnPage = { turns: AiTurn[]; before?: number };
+const getPage = (id: string, until?: number) =>
+  api<TurnPage>(
+    '/api/ai/conversations/' + encodeURIComponent(id) + (until ? '?before=' + until : ''),
   );
-  before.value = result.before;
-  const height = body.value?.scrollHeight ?? 0;
+async function revealHit() {
+  await nextTick();
+  const host = body.value,
+    el = host?.querySelector<HTMLElement>('[data-history-hit]');
+  if (host && el)
+    host.scrollTop += el.getBoundingClientRect().top - host.getBoundingClientRect().top - 12;
+}
+function locateHit(hit: AiHistoryHit) {
+  if (busy.value || (hasUnsavedChanges() && !confirm('放弃当前未提交的内容并定位历史回答？')))
+    return;
+  void run(() => openThread(hit.threadId, false, hit));
+}
+async function loadGap() {
+  const missing = gap.value,
+    thread = conversation.value;
+  if (!missing || !thread) return;
+  const page = await getPage(thread, missing.before);
+  const start = page.before ?? 1;
+  const at = turns.value.findIndex((turn) => turn.id === missing.boundaryId);
+  if (
+    at < 0 ||
+    gap.value !== missing ||
+    conversation.value !== thread ||
+    start + page.turns.length !== missing.before
+  )
+    throw Error('会话内容已变化，请重新打开。');
+  const incoming = page.turns.slice(Math.max(0, missing.start - start));
+  if (!incoming.length) throw Error('没有更多可用内容，请重新打开会话。');
+  turns.value.splice(at, 0, ...incoming);
+  gap.value =
+    start > missing.start ? { ...missing, before: start, boundaryId: incoming[0].id } : undefined;
+}
+async function openThread(id: string, older = false, hit?: AiHistoryHit) {
+  const ticket = generation;
+  const result = await getPage(id, older ? before.value : undefined);
+  if (ticket !== generation) return;
   if (older) {
+    const height = body.value?.scrollHeight ?? 0;
+    before.value = result.before;
     turns.value = [...result.turns, ...turns.value];
     await nextTick();
     if (body.value) body.value.scrollTop += body.value.scrollHeight - height;
     return;
   }
+  const latestStart = result.before ?? 1;
+  let previous = result.before;
+  let context: AiTurn[] = [];
+  let missing: typeof gap.value;
+  if (hit) {
+    // IDs and sequence must both agree. A missing turn never falls back to another answer.
+    const page = hit.seq < latestStart ? await getPage(id, hit.seq + 11) : result;
+    if (ticket !== generation) return;
+    const start = page.before ?? 1;
+    if (page.turns[hit.seq - start]?.id !== hit.turnId)
+      throw Error('这条回答已变化，请刷新检索结果。');
+    if (hit.seq < latestStart) {
+      previous = page.before;
+      context = page.turns.slice(0, latestStart - start);
+      if (start + context.length < latestStart && result.turns.length)
+        missing = {
+          start: start + context.length,
+          before: latestStart,
+          boundaryId: result.turns[0].id,
+        };
+    }
+  }
+  const returnTop = body.value?.scrollTop ?? 0;
   newChat();
-  before.value = result.before;
+  if (hit) searchReturn.value = { scroll: returnTop, seq: hit.seq, turnId: hit.turnId };
+  before.value = previous;
+  gap.value = missing;
   temporary.value = false;
   conversation.value = id;
-  turns.value = result.turns;
+  turns.value = [...context, ...result.turns];
   const tail = result.turns.at(-1);
   if (tail?.project) {
     project.value = { ...tail.project };
@@ -470,7 +567,8 @@ async function openThread(id: string, older = false) {
     includeMemory.value = false;
     includeHistory.value = false;
   }
-  await scroll();
+  if (hit) await revealHit();
+  else await scroll();
 }
 function remove(id: string) {
   void run(async () => {
@@ -655,9 +753,13 @@ defineExpose({
         <Icon name="close" />
       </button>
     </header>
+    <div class="ai-search-return ai-line" v-if="view==='messages' && searchReturn && !preview">
+      <button class="ai-link" :disabled="busy" @click="returnToSearch">返回检索结果</button>
+      <button class="ai-link" @click="revealHit">第 {{searchReturn.seq}} 轮 · 回到命中</button>
+    </div>
     <div ref="body" class="ai-scroll">
-      <template v-if="view !== 'messages'">
-        <div class="ai-line">
+      <div v-if="view!=='messages' || searchReturn" v-show="view!=='messages'">
+        <div v-if="view !== 'messages'" class="ai-line">
           <strong>{{
             { history: '会话历史', archives: '库内归档', scheduled: '定时任务结果' }[view]
           }}</strong>
@@ -697,6 +799,7 @@ defineExpose({
               <small
                 >{{ s.folder || '整个知识库' }}{{ s.includeTasks ? ' · 含 To Doo' : '' }}</small
               >
+              <button type="button" class="ai-link" :disabled="busy" @click="list('history', false, s.id)">检索此计划的回答</button>
               <small
                 v-for="run in config.runs.filter((r) => r.id === s.id).slice(0, 1)"
                 :key="run.day"
@@ -727,6 +830,17 @@ defineExpose({
           </article>
         </template>
         <template v-else>
+        <AiHistoryFinder
+          v-if="view === 'history' || (view==='messages' && !!searchReturn)"
+          ref="finder"
+          :entries="entries"
+          :config="config"
+          :initial-plan="initialPlan"
+          :busy="busy"
+          @filtering="historyActive = $event"
+          @locate="locateHit"
+        />
+        <template v-if="view==='archives' || (view === 'history' && !historyActive)">
         <p v-if="!threads.length" class="ai-meta">
           {{ more ? '已加载的会话中暂无匹配结果' : '暂无记录' }}
         </p>
@@ -757,10 +871,11 @@ defineExpose({
           </div>
         </div>
         </template>
-        <button v-if="more" class="ai-link" :disabled="busy" @click="list(view, true)">
+        </template>
+        <button v-if="view!=='messages' && more && (view !== 'history' || !historyActive)" class="ai-link" :disabled="busy" @click="list(view, true)">
           加载更多
         </button>
-      </template>
+      </div>
       <template v-if="view === 'messages' && preview">
         <div class="ai-line">
           <strong>核对发送内容</strong
@@ -858,8 +973,12 @@ defineExpose({
           加载更早的消息
         </button>
         <template v-for="(turn, i) in turns" :key="turn.id">
+          <button class="ai-link ai-history-gap" v-if="gap && turn.id===gap.boundaryId" :disabled="busy" @click="run(loadGap)">
+            加载中间的消息 · 还差 {{gap.before-gap.start}} 轮
+          </button>
           <AiAnswer
             ref="answers"
+            :data-history-hit="searchReturn?.turnId===turn.id ? 'true' : undefined"
             :data-review="turn.proposals?.length || turn.tasks.length ? '' : undefined"
             :turn="turn"
             :capture="captures[turn.id]"

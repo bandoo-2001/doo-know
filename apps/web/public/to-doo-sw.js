@@ -3,6 +3,10 @@ const shell = self.__DOOKNOW_SHELL__;
 const prefix = 'dooknow-shell-';
 const cacheName = shell && prefix + shell.version;
 const files = new Map(shell?.entries);
+if (shell) self.addEventListener('message', (event) => {
+  if (event.data?.type === 'dooknow-shell-version')
+    event.ports?.[0]?.postMessage(shell.version);
+});
 let pending;
 
 async function prepareShell() {

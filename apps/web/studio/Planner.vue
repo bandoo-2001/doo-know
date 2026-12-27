@@ -25,7 +25,9 @@ import {
 } from './planning';
 import { api, ApiError } from '../api';
 import { uuid } from './mini';
-import {completeTaskPages,missingTaskPages} from './task-pages';
+import { completeTaskPages, missingTaskPages } from './task-pages';
+import PlanHistory from './PlanHistory.vue';
+import { pageMemory } from './page-memory';
 
 const props = defineProps<{
   todo: ToDooSnapshot;
@@ -37,7 +39,12 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ task: [id: string]; refresh: [] }>();
 const data = shallowRef(props.todo);
-const initialDay = props.initialDate && validDay(props.initialDate) ? props.initialDate : props.today;
+const initialDay =
+  props.initialDate && validDay(props.initialDate) ? props.initialDate : props.today;
+const planningScopes = { matched: '当前匹配', checked: '已勾选', group: '整个清单' };
+const planScope = ref<keyof typeof planningScopes>('matched');
+const checked = ref<string[]>([]);
+const previewLabel = ref('');
 const date = ref(initialDay),
   selected = ref(''),
   dragged = ref(''),
@@ -58,6 +65,24 @@ const date = ref(initialDay),
   candidateLimit = ref(30);
 const prefs = computed(() => (props.scope ? 'dooknow.planner.v1:' + props.scope : undefined));
 const zone = computed(() => data.value.settings.timeZone);
+const historyOpen = ref(false);
+const historyChanged = ref(false);
+const undoBusy = ref(false);
+const undoUncertain = ref(false);
+const lastBatch = pageMemory(props.scope, 'last-plan', props.todo.datasetId);
+const written = ref(Number(lastBatch.read()) || 0);
+lastBatch.write();
+function toggleHistory() {
+  if (busy.value || undoBusy.value || uncertain.value) return;
+  if (undoUncertain.value && !confirm('撤销结果尚未核对。先刷新日历，随后返回批次核对结果？'))
+    return;
+  if (historyOpen.value && (historyChanged.value || undoUncertain.value)) {
+    emit('refresh');
+    return;
+  }
+  historyOpen.value = !historyOpen.value;
+  written.value = 0;
+}
 let disposed = false;
 let receivedAt = Date.now();
 function serverNow() {
@@ -75,17 +100,30 @@ watch(
     uncertain.value = false;
     resetPreview();
     selected.value = '';
-    if (group.value.startsWith('list:') && group.value !== 'list:inbox' && !current.lists.some(l => group.value==='list:'+l.id) && !current.collectionPages?.list?.truncated) group.value = '';
+    checked.value = [];
+    planScope.value = 'matched';
+    if (
+      group.value.startsWith('list:') &&
+      group.value !== 'list:inbox' &&
+      !current.lists.some((l) => group.value === 'list:' + l.id) &&
+      !current.collectionPages?.list?.truncated
+    )
+      group.value = '';
     changes.value = undefined;
   },
 );
 function requestLeave() {
-  if (busy.value) return false;
+  if (busy.value || undoBusy.value) return false;
+  if (undoUncertain.value)
+    return confirm('排期撤销结果尚未确认。下次打开排期批次可继续核对，仍然离开吗？');
   return (
     !uncertain.value || confirm('上次排期结果尚未核对。离开后请刷新日历查看结果，确认后再安排。')
   );
 }
-defineExpose({ requestLeave, hasUnsavedChanges: () => busy.value || uncertain.value });
+defineExpose({
+  requestLeave,
+  hasUnsavedChanges: () => busy.value || uncertain.value || undoBusy.value || undoUncertain.value,
+});
 watch(
   prefs,
   (key) => {
@@ -127,11 +165,17 @@ watch([date, from, until, allowLate, group], () => {
   rowLimit.value = 50;
 });
 watch([query, group], () => {
+  resetPreview();
   candidateLimit.value = 30;
   rowLimit.value = 50;
   selected.value = '';
   dragged.value = '';
 });
+watch(group, () => {
+  checked.value = [];
+  planScope.value = 'matched';
+});
+watch([planScope, checked], () => resetPreview(), { deep: true });
 const pagingKinds: (keyof typeof TO_DOO_COLLECTIONS)[] = [
   'task',
   'occurrence',
@@ -143,18 +187,23 @@ const pagingKinds: (keyof typeof TO_DOO_COLLECTIONS)[] = [
   'list',
 ];
 const incomplete = computed(
-  () => missingTaskPages(data.value,pagingKinds).length > 0 || (!data.value.collectionPages && data.value.page.truncated),
+  () =>
+    missingTaskPages(data.value, pagingKinds).length > 0 ||
+    (!data.value.collectionPages && data.value.page.truncated),
 );
 async function loadRemaining() {
   if (busy.value || uncertain.value) return;
   busy.value = true;
   resetPreview();
-  const current=data.value;
-  const isCurrent=()=>!disposed && data.value===current;
+  const current = data.value;
+  const isCurrent = () => !disposed && data.value === current;
   try {
-    const next=await completeTaskPages(current,url=>api<ToDooSnapshot>(url),{
-      kinds:pagingKinds,isCurrent,
-      progress:(loaded,total)=>{message.value='正在补全统计所需记录 '+loaded+' / '+total},
+    const next = await completeTaskPages(current, (url) => api<ToDooSnapshot>(url), {
+      kinds: pagingKinds,
+      isCurrent,
+      progress: (loaded, total) => {
+        message.value = '正在补全统计所需记录 ' + loaded + ' / ' + total;
+      },
     });
     if (isCurrent()) {
       data.value = next;
@@ -162,7 +211,7 @@ async function loadRemaining() {
     }
   } catch (e) {
     if (isCurrent()) {
-      message.value='';
+      message.value = '';
       error.value = (e as Error).message;
     }
   } finally {
@@ -194,6 +243,35 @@ const filtered = computed(() =>
   visible.value.filter((p) => p.title.toLowerCase().includes(query.value.trim().toLowerCase())),
 );
 const candidates = computed(() => filtered.value.filter((p) => p.ready));
+const groupCandidates = computed(() => visible.value.filter((p) => p.ready));
+const selection = computed(() => {
+  const ids = new Set(checked.value);
+  return groupCandidates.value.filter((p) => ids.has(p.o.id));
+});
+const selectionHidden = computed(() => {
+  const matches = new Set(candidates.value.map((p) => p.o.id));
+  return selection.value.filter((p) => !matches.has(p.o.id));
+});
+const forPreview = computed(() =>
+  planScope.value === 'checked'
+    ? selection.value
+    : planScope.value === 'group'
+      ? groupCandidates.value
+      : candidates.value,
+);
+function keepVisible() {
+  const hidden = new Set(selectionHidden.value.map((p) => p.o.id));
+  checked.value = checked.value.filter((id) => !hidden.has(id));
+}
+const linkedChanges = computed(() => {
+  const arranged = new Set(preview.value?.changes.map((c) => c.occurrenceId));
+  return (preview.value?.changes || []).flatMap((c) => {
+    const row = byId.value.get(c.occurrenceId);
+    return (row?.predecessors || [])
+      .filter((p) => p.occurrenceId && arranged.has(p.occurrenceId))
+      .map((p) => p.title + ' → ' + row?.title);
+  });
+});
 const summary = computed(() => workload(visible.value));
 const projects = computed(() => projectWorkload(periods.value, props.projects || []));
 // Browsing the chart should not change the date of an unconfirmed plan.
@@ -309,12 +387,19 @@ function details(c: ToDooScheduleChange) {
 async function prepare(start: number, id?: string) {
   if (!canPlan.value) return;
   resetPreview();
-  const result = schedule(data.value, {
+  const snapshot = data.value;
+  const ids = new Set(id ? [id] : forPreview.value.map((p) => p.o.id));
+  if (!ids.size || (id && !candidates.value.some((p) => p.o.id === id))) return;
+  previewLabel.value = id
+    ? '手动安排 · 1 项'
+    : planningScopes[planScope.value] + ' · ' + ids.size + ' 项';
+  const result = schedule(snapshot, {
     day: date.value,
     from: start,
     until: parseTime(until.value),
     only: id,
     taskIds: scopeTasks.value,
+    occurrenceIds: ids,
     includeFollowers: !id,
     allowLate: allowLate.value,
     now: serverNow(),
@@ -327,12 +412,15 @@ async function prepare(start: number, id?: string) {
   busy.value = true;
   try {
     const response = await api<{ preview: ToDooPlan }>('/api/studio/planning/preview', 'POST', {
+      scope: props.scope,
       requestId: uuid(),
       datasetId: data.value.datasetId,
       version: data.value.version,
       changes: result.changes,
     });
-    if (disposed) return;
+    if (disposed || data.value !== snapshot) return;
+    if (response.preview.changes.some((c) => !ids.has(c.occurrenceId)))
+      throw Error('预览包含范围外的任务，请重新核对。');
     preview.value = response.preview;
     applyId.value = uuid();
   } catch (e) {
@@ -349,15 +437,18 @@ function reviewUnknown() {
 }
 async function apply() {
   if (!preview.value || busy.value || preview.value.conflicts.length) return;
+  const accepted = preview.value;
   busy.value = true;
   error.value = '';
   try {
     await api('/api/studio/planning/apply', 'POST', {
+      scope: props.scope,
       requestId: applyId.value,
       datasetId: data.value.datasetId,
       version: data.value.version,
-      plan: preview.value,
+      plan: accepted,
     });
+    lastBatch.write(String(accepted.changes.length));
     uncertain.value = false;
     preview.value = undefined;
     if (!disposed) {
@@ -466,7 +557,34 @@ async function sync(item?: Change) {
 }
 </script>
 <template>
-  <section class="studio-planning">
+  <div class="ui-toolbar batch-navigation">
+    <span v-if="written" role="status"
+      >已写入 {{ written }} 项安排，可在排期批次中核对或撤销。</span
+    >
+    <button
+      type="button"
+      :disabled="busy || undoBusy || uncertain"
+      :aria-expanded="historyOpen"
+      @click="toggleHistory"
+    >
+      {{ historyOpen ? '返回排期' : '排期批次' }}
+    </button>
+  </div>
+  <PlanHistory
+    v-if="historyOpen"
+    :dataset-id="data.datasetId"
+    :scope="scope"
+    :zone="zone"
+    @task="(id) => emit('task', id)"
+    @changed="historyChanged = true"
+    @progress="
+      (writing, pending) => {
+        undoBusy = writing;
+        undoUncertain = pending;
+      }
+    "
+  />
+  <section class="studio-planning" v-show="!historyOpen">
     <div class="plan-setup">
       <section class="ui-panel">
         <div class="ui-section-heading">
@@ -530,6 +648,24 @@ async function sync(item?: Change) {
             placeholder="筛选显示的任务"
             :disabled="busy || uncertain"
           />
+          <div class="plan-target" role="group" aria-label="智能排期范围">
+            <button
+              v-for="(label, key) in planningScopes"
+              :key="key"
+              :aria-pressed="planScope === key"
+              :disabled="busy || uncertain"
+              @click="planScope = key"
+            >
+              {{ label }}
+              <span>{{
+                key === 'matched'
+                  ? candidates.length
+                  : key === 'checked'
+                    ? selection.length
+                    : groupCandidates.length
+              }}</span>
+            </button>
+          </div>
           <label
             ><input
               type="checkbox"
@@ -537,11 +673,32 @@ async function sync(item?: Change) {
               :disabled="busy || uncertain"
             />允许排在截止后</label
           >
-          <button class="accent" :disabled="!canPlan" @click="prepare(parseTime(from))">
+          <button
+            class="accent"
+            :disabled="!canPlan || !forPreview.length"
+            @click="prepare(parseTime(from))"
+          >
             预览智能排期
           </button>
         </div>
-        <p class="hint">按所选项目或清单排期，保留已有时间块。搜索只改变显示内容。</p>
+        <p class="hint" role="status">
+          本次排期 · {{ planningScopes[planScope] }} {{ forPreview.length }} 项。
+          {{
+            planScope === 'group'
+              ? '包含搜索未匹配的任务。'
+              : planScope === 'checked'
+                ? '在下方勾选任务。'
+                : '按搜索结果排期。'
+          }}
+          未排入的前置任务不会自动加入。
+        </p>
+        <details v-if="planScope === 'checked' && selectionHidden.length">
+          <summary>含 {{ selectionHidden.length }} 项当前未显示的勾选任务</summary>
+          <p v-for="item in selectionHidden" :key="item.o.id">
+            {{ item.title }} {{ item.cycleDate }}
+          </p>
+          <button :disabled="busy || uncertain" @click="keepVisible">只保留当前匹配项</button>
+        </details>
       </section>
     </div>
     <p v-if="incomplete" role="status">
@@ -555,33 +712,43 @@ async function sync(item?: Change) {
     <section class="ui-panel plan-manual">
       <div class="ui-section-heading">
         <h3>待排期 · {{ candidates.length }}</h3>
-        <span v-if="selected" class="hint">已选 {{ byId.get(selected)?.title }}</span>
+        <span v-if="selected" class="hint">手动安排 · {{ byId.get(selected)?.title }}</span>
       </div>
       <div v-if="candidates.length" class="ui-toolbar plan-candidates">
-        <button
-          v-for="p in candidates.slice(0, candidateLimit)"
-          :key="p.o.id"
-          :draggable="canPlan"
-          :disabled="!canPlan"
-          @dragstart="beginDrag($event, p.o.id)"
-          @dragend="dragged = ''"
-          :aria-pressed="selected === p.o.id"
-          @click="selectTask(p.o.id)"
-        >
-          {{ p.title }} ·
-          {{
-            p.estimate || p.editableBlock?.durationMinutes || data.settings.defaultDurationMinutes
-          }}
-          分钟
-          <small v-if="p.cycleDate">{{ p.cycleDate }}</small>
-          <small v-if="reason(p)">{{ reason(p) }}</small>
-        </button>
+        <div class="plan-candidate" v-for="p in candidates.slice(0, candidateLimit)" :key="p.o.id">
+          <label>
+            <input
+              type="checkbox"
+              v-model="checked"
+              :value="p.o.id"
+              :disabled="busy || uncertain"
+              :aria-label="'勾选 ' + p.title + (p.cycleDate ? ' ' + p.cycleDate : '')"
+              @change="planScope = 'checked'"
+            />
+          </label>
+          <button
+            :draggable="canPlan"
+            :disabled="!canPlan"
+            @dragstart="beginDrag($event, p.o.id)"
+            @dragend="dragged = ''"
+            :aria-pressed="selected === p.o.id"
+            @click="selectTask(p.o.id)"
+          >
+            {{ p.title }} ·
+            {{
+              p.estimate || p.editableBlock?.durationMinutes || data.settings.defaultDurationMinutes
+            }}
+            分钟
+            <small v-if="p.cycleDate">{{ p.cycleDate }}</small>
+            <small v-if="reason(p)">{{ reason(p) }}</small>
+          </button>
+        </div>
         <button v-if="candidateLimit < candidates.length" @click="candidateLimit += 30">
           查看更多任务
         </button>
       </div>
       <p v-if="candidates.length" class="hint">
-        拖动任务到时段，或先选任务再点时间。冲突时按 15 分钟顺延，核对后写入。
+        勾选后可批量预览。点任务名再选时间，或拖到时段，仅安排这一项。冲突时按 15 分钟顺延。
       </p>
       <p v-else class="hint">当前范围暂无待排期任务。</p>
       <div v-if="candidates.length" class="plan-slots" role="group" aria-label="选择起始时间">
@@ -606,6 +773,11 @@ async function sync(item?: Change) {
     </section>
     <section v-if="preview" class="tile plan-preview">
       <h3>待确认安排 · {{ preview.changes.length }} 项</h3>
+      <p class="hint">排期范围 · {{ previewLabel }}</p>
+      <div v-if="linkedChanges.length" class="plan-links">
+        <strong>按前置关系联动安排</strong>
+        <p v-for="(link, i) in linkedChanges" :key="i">{{ link }}</p>
+      </div>
       <p v-for="change in preview.changes" :key="change.occurrenceId">
         {{ change.start.date }} {{ change.start.time }} · {{ details(change).title }} ·
         {{ change.durationMinutes }} 分钟，至 {{ details(change).end }}
@@ -892,6 +1064,15 @@ async function sync(item?: Change) {
   </section>
 </template>
 <style scoped>
+.batch-navigation {
+  margin-bottom: var(--ui-gap);
+  justify-content: flex-end;
+  color: var(--ui-success-text);
+  font-size: 14px;
+}
+.batch-navigation span {
+  flex: 1 1 210px;
+}
 .studio-planning {
   container: planning / inline-size;
   min-width: 0;
@@ -944,6 +1125,38 @@ async function sync(item?: Change) {
 }
 .plan-choices .accent {
   justify-self: end;
+}
+.plan-target {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.plan-target button {
+  font-size: 14px;
+  padding-inline: 3px;
+}
+.plan-target span {
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+}
+.plan-candidate {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.plan-candidate label {
+  display: grid;
+  place-items: center;
+  min-height: var(--ui-control);
+  min-width: 36px;
+  cursor: pointer;
+}
+.plan-links {
+  border-left: 3px solid var(--blue);
+  background: var(--blue-soft);
+  padding: var(--ui-gap);
 }
 .studio-planning .plan-choices input,
 .studio-planning .plan-choices select {

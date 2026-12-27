@@ -25,6 +25,8 @@ export function createAssistantSession(scope: AiScope, folder: string) {
     conversation: ref<string>(),
     turns: ref<AiTurn[]>([]),
     before: ref<number>(),
+    // A search jump may leave a gap between the target and the newest page.
+    gap: ref<{ start:number; before:number; boundaryId:string }>(),
     preview: ref<AiPreview>(),
     chosen: ref<number[]>([]),
     captures: shallowRef<Record<string, CapturedText>>({}),

@@ -1,5 +1,5 @@
 import { formulaCall } from './mini-fields.js';
-import type { Studio } from './studio.js';
+import type { DeferredTables, Studio } from './studio.js';
 
 export type StudioDependencies = {
   scope: string;
@@ -14,14 +14,15 @@ export type StudioDependencies = {
   pendingRows: string[];
 };
 type Removal = { database?: string; table?: string; field?: string; row?: string };
-export const studioLimit = 1_800_000;
-export function studioUsage(data: Studio) {
+export const studioLimit = 8_000_000;
+export function studioUsage(data: Studio, deferred?: DeferredTables) {
   const bytes = (x: unknown) => new TextEncoder().encode(JSON.stringify(x)).byteLength;
+  const omitted = deferred ? Object.values(deferred).reduce((n, item) => n + item.bytes, 0) : 0;
   const sections = (Object.keys(data) as (keyof Studio)[]).map((key) => ({
     key,
-    bytes: bytes(data[key]),
+    bytes: bytes(data[key]) + (key === 'databases' ? omitted : 0),
   }));
-  const total = bytes(data);
+  const total = bytes(data) + omitted;
   return {
     total,
     sections,

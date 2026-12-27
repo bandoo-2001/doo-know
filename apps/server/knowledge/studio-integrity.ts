@@ -72,15 +72,31 @@ export function studioCatalog(db: AppDatabase, scope: string): StudioCatalog {
       }
     }
   }
-  for (const tool of studioDependencies(db, scope).tools) {
-    if (data.databases.some((d) => d.tables.some((t) => t.id === tool.table)))
+  const tools = studioDependencies(db, scope).tools;
+  const viewTitles = db.prepare(`
+    SELECT t.app,t.target,json_extract(v.value,'$.id') id,json_extract(v.value,'$.name') name
+    FROM light_tool_views t, json_each(t.payload,'$.items') v
+    WHERE t.scope=?
+  `).all(scope) as { app: string; target: string; id: string; name: string }[];
+  for (const tool of tools) {
+    if (!data.databases.some((d) => d.tables.some((t) => t.id === tool.table))) continue;
+    items.push({
+      id: 'tool:' + tool.id,
+      title: tool.title,
+      kind: '个人工具',
+      detail: '轻应用',
+      destination: { app: 'light-apps', run: tool.id },
+    });
+    for (const view of viewTitles) {
+      if (view.app !== tool.id || view.target !== tool.table) continue;
       items.push({
-        id: 'tool:' + tool.id,
-        title: tool.title,
-        kind: '个人工具',
-        detail: '轻应用',
-        destination: { app: 'light-apps', run: tool.id },
+        id: 'tool-view:' + tool.id + ':' + view.id,
+        title: view.name,
+        kind: '工具视图',
+        detail: tool.title,
+        destination: { app: 'light-apps', run: tool.id, toolView: view.id },
       });
+    }
   }
   return { scope, items };
 }

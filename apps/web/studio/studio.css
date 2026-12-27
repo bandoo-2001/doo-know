@@ -514,5 +514,17 @@
   box-shadow:0 4px 20px #061B4014; font-size:14px;
 }
 .studio-recovery .ui-toolbar { margin-top:8px; color:var(--text) }
-.studio-recovery .conflict-records { max-height:22dvh; overflow:auto; color:var(--text) }
+.studio-recovery .conflict-records { color:var(--text) }
 .studio-recovery article {padding:7px 0;border-bottom:1px solid var(--border)}
+
+.studio .studio-data-time {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  margin-block: -2px 6px;
+  font-size: var(--ui-caption);
+  color: var(--muted);
+}
+.studio .studio-data-time:empty { display: none; }
+.studio-data-time button { flex: none; }

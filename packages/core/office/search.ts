@@ -1,4 +1,5 @@
 import { setImmediate as yieldTurn } from 'node:timers/promises';
+import type { OfficeAudit, PdfCoverage } from '../../../shared/office-audit.js';
 import type { AppConfig } from '../../../shared/contracts.js';
 import type { AppDatabase } from '../db.js';
 import { HttpError } from '../errors.js';
@@ -27,6 +28,9 @@ type Source = {
   status: 'pending' | 'ready' | 'failed' | 'missing';
   extractor_version: number;
   extractor_profile: string;
+  pdf_pages: string | null;
+  ocr_status: 'complete' | 'unavailable' | 'incomplete';
+  truncated: number;
 };
 type Original = ReturnType<typeof readOfficeDocument>;
 type Segment = { heading: string; text: string };
@@ -49,7 +53,7 @@ type Candidate = {
 function splitSegments(parts: Segment[]) {
   const segments: Segment[] = [];
   let remaining = documentTextBytes;
-  for (const { heading, text } of parts) {
+  for (const [part, { heading, text }] of parts.entries()) {
     const location =
       boundedText(heading.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim(), 256) || '正文';
     const input = Buffer.from(
@@ -59,10 +63,11 @@ function splitSegments(parts: Segment[]) {
         .normalize('NFC'),
     );
     for (let start = 0; start < input.length; ) {
-      if (!remaining || segments.length === documentSegments) return { segments, truncated: true };
+      if (!remaining || segments.length === documentSegments)
+        return { segments, truncated: true, cutAt: part };
       let end = Math.min(start + segmentBytes, start + remaining, input.length);
       while (end < input.length && end > start && (input[end] & 0xc0) === 0x80) end--;
-      if (end === start) return { segments, truncated: true };
+      if (end === start) return { segments, truncated: true, cutAt: part };
       const lineEnd = input.subarray(start, end).lastIndexOf(10);
       if (end < input.length && lineEnd >= Math.floor(segmentBytes * 0.8))
         end = start + lineEnd + 1;
@@ -103,7 +108,7 @@ export function officeSearchIndex(
       hash TEXT, title TEXT, file_type TEXT,
       status TEXT NOT NULL CHECK(status IN ('pending','ready','failed','missing')),
       extractor_version INTEGER NOT NULL, truncated INTEGER NOT NULL DEFAULT 0,
-      extractor_profile TEXT NOT NULL DEFAULT '', ocr_status TEXT NOT NULL DEFAULT 'complete',
+      extractor_profile TEXT NOT NULL DEFAULT '', ocr_status TEXT NOT NULL DEFAULT 'complete', pdf_pages TEXT,
       PRIMARY KEY(root, document_id)
     );
     CREATE INDEX IF NOT EXISTS onlyoffice_search_status ON onlyoffice_search_sources(root,status);
@@ -137,6 +142,8 @@ export function officeSearchIndex(
       db.exec(
         "ALTER TABLE onlyoffice_search_sources ADD COLUMN extractor_profile TEXT NOT NULL DEFAULT ''",
       );
+    if (!columns.has('pdf_pages'))
+      db.exec('ALTER TABLE onlyoffice_search_sources ADD COLUMN pdf_pages TEXT');
     if (!columns.has('ocr_status'))
       db.exec(
         "ALTER TABLE onlyoffice_search_sources ADD COLUMN ocr_status TEXT NOT NULL DEFAULT 'complete'",
@@ -158,13 +165,14 @@ export function officeSearchIndex(
     VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(root,document_id) DO UPDATE SET
     revision=excluded.revision,hash=excluded.hash,title=excluded.title,file_type=excluded.file_type,
     status=excluded.status,extractor_version=excluded.extractor_version,extractor_profile=excluded.extractor_profile,
-    truncated=0,ocr_status='complete'
+    truncated=0,ocr_status='complete',pdf_pages=NULL
   `);
   const segmentInsert = db.prepare(`
     INSERT INTO onlyoffice_search_segments(root,document_id,segment,title,heading,text)
     VALUES(?,?,?,?,?,?)
   `);
   const queue = new Set<string>();
+  const retries = new Map<string, number>();
   let scanRequested = false;
   let scan: Iterator<string> | undefined;
   let worker: Promise<void> | undefined;
@@ -223,44 +231,141 @@ export function officeSearchIndex(
     return { original, state: observe.immediate(id, original) };
   }
 
+  function audit(id: string, digest?: string): OfficeAudit {
+    if (!digest) return { id, status: 'unverified', reason: '缺少文件摘要，未核对索引' };
+    const row = get(id);
+    if (!row || row.hash !== digest || row.status === 'missing')
+      return { id, status: 'unverified', reason: '尚未建立当前版本索引', retryable: true };
+    const pdf: PdfCoverage | undefined = row.pdf_pages ? JSON.parse(row.pdf_pages) : undefined;
+    if (row.status === 'pending' || retries.has(id))
+      return { id, status: 'pending', reason: '正在更新索引', pdf };
+    if (row.status === 'failed')
+      return {
+        id,
+        status: 'failed',
+        reason: '文件解析失败，请检查格式或重新处理',
+        retryable: true,
+      };
+    if (row.truncated)
+      return { id, status: 'partial', reason: '索引超出字节或分段上限，部分内容未收录', pdf };
+    if (row.file_type === 'pdf' && !pdf)
+      return {
+        id,
+        status: 'partial',
+        reason: '旧索引缺少逐页记录，请补齐页码信息',
+        retryable: true,
+      };
+    if (row.ocr_status !== 'complete' || pdf?.pending.length) {
+      const enabled = (ocrConfiguration ??= pdfOcrConfiguration()).enabled;
+      return {
+        id,
+        status: 'partial',
+        reason: !enabled
+          ? '未启用 OCR'
+          : row.ocr_status === 'unavailable'
+            ? '本机 OCR 不可用'
+            : '部分页面识别失败或超过本轮处理上限',
+        pdf,
+        retryable: enabled,
+      };
+    }
+    return { id, status: 'ready', reason: '索引已更新', pdf };
+  }
+  function retry(id: string, digest: string) {
+    if (!rootIsCurrent() || !officeIdPattern.test(id))
+      throw new HttpError(409, '请重新核对知识库和文件');
+    const current = readOfficeDocument(rootPath, id);
+    if (current.digest !== digest) throw new HttpError(409, '文件已修改，请重新检查');
+    if (!audit(id, digest).retryable)
+      throw new HttpError(409, '当前没有可重试的步骤，请刷新检查结果');
+    const row = observe.immediate(id, current);
+    if (!row) throw new HttpError(409, '无法核对文档');
+    retries.set(id, row.revision);
+    queue.add(id);
+    start();
+    return audit(id, digest);
+  }
   type IndexedResult = ReturnType<typeof splitSegments> & {
+    pdf?: PdfCoverage;
     ocrStatus: 'complete' | 'unavailable' | 'incomplete';
   };
   const publish = db.transaction((id: string, row: Source, result: IndexedResult | undefined) => {
     const current = get(id);
-    if (current?.revision !== row.revision || current.status !== 'pending') return;
+    if (current?.revision !== row.revision || current.status !== row.status) return;
+    if (row.status === 'ready' && !result) return;
+    const nextRevision =
+      row.status === 'pending' ? row.revision : (revision.get() as { revision: number }).revision;
+    deleteSegments.run(root, id);
     if (result) {
       for (const [index, segment] of result.segments.entries())
         segmentInsert.run(root, id, index, row.title!, segment.heading, segment.text);
     }
     db.prepare(
       `
-        UPDATE onlyoffice_search_sources SET status=?,truncated=?,ocr_status=? WHERE root=? AND document_id=?
+        UPDATE onlyoffice_search_sources SET status=?,truncated=?,ocr_status=?,pdf_pages=?,revision=? WHERE root=? AND document_id=?
       `,
     ).run(
       result ? 'ready' : 'failed',
       result?.truncated ? 1 : 0,
       result?.ocrStatus ?? 'complete',
+      result?.pdf ? JSON.stringify(result.pdf) : null,
+      nextRevision,
       root,
       id,
     );
   });
 
-  async function indexOne(id: string) {
+  async function indexOne(id: string, attempt?: number) {
     const { original, state } = inspect(id);
-    if (!original || state?.status !== 'pending') return;
+    if (!original || !state || (state.status !== 'pending' && attempt !== state.revision)) return;
+    const previous: PdfCoverage | undefined = state.pdf_pages
+      ? JSON.parse(state.pdf_pages)
+      : undefined;
     let result: IndexedResult | undefined;
     try {
+      const prior =
+        state.status === 'ready' && state.file_type === 'pdf'
+          ? (db
+              .prepare(
+                'SELECT heading,text FROM onlyoffice_search_segments WHERE root=? AND document_id=? ORDER BY segment',
+              )
+              .all(root, id) as Segment[])
+          : [];
+      const retainedPages = new Set(
+        prior.map((item) => Number(/^第 (\d+) 页$/u.exec(item.heading)?.[1])).filter(Boolean),
+      );
       const extraction = await extractIndexedOfficeText(
         original.bytes,
         original.metadata.fileType,
         {
           signal: cancellation.signal,
           ocrConfiguration,
+          trackPages: true,
+          resumePdf: previous,
+          indexedPages: previous ? undefined : retainedPages,
         },
       );
+      if (!rootIsCurrent() || get(id)?.revision !== state.revision) return;
+      let parts = extraction.segments;
+      if (prior.length) {
+        // Unknown page coverage on legacy indexes must never replace successful
+        // pages with empty OCR output when the local engine is unavailable.
+        const replaced = new Set(parts.map((item) => item.heading));
+        parts = [...prior.filter((item) => !replaced.has(item.heading)), ...parts];
+      }
+      const split = splitSegments(parts);
+      const pdf = extraction.pdf;
+      if (pdf && split.cutAt !== undefined) {
+        const unfinished = new Set(pdf.pending);
+        for (const part of parts.slice(split.cutAt)) {
+          const page = Number(/^第 (\d+) 页$/u.exec(part.heading)?.[1]);
+          if (page) unfinished.add(page);
+        }
+        pdf.pending = [...unfinished];
+      }
       result = {
-        ...splitSegments(extraction.segments),
+        ...split,
+        pdf,
         ocrStatus: extraction.ocrPending
           ? 'unavailable'
           : extraction.ocrIncomplete
@@ -293,12 +398,18 @@ export function officeSearchIndex(
         scanRequested = false;
         scan = undefined;
         queue.clear();
+        retries.clear();
         return;
       }
       const next = queue.values().next();
       if (!next.done) {
         queue.delete(next.value);
-        await indexOne(next.value);
+        const attempt = retries.get(next.value);
+        try {
+          await indexOne(next.value, attempt);
+        } finally {
+          if (attempt !== undefined) retries.delete(next.value);
+        }
         continue;
       }
       if (!scan && scanRequested) {
@@ -324,6 +435,7 @@ export function officeSearchIndex(
         scanRequested = false;
         scan = undefined;
         queue.clear();
+        retries.clear();
       })
       .finally(() => {
         worker = undefined;
@@ -549,5 +661,5 @@ export function officeSearchIndex(
     await worker;
   }
 
-  return { schedule, search, fetch, close };
+  return { schedule, search, fetch, close, audit, retry };
 }

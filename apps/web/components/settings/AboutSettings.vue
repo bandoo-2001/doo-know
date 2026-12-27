@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from '../Icon.vue';
+import { clientVersion, checkForUpdate, versionCheck } from '../../web-version';
 import { ref, onMounted } from 'vue';
 import { Alert as AAlert, Button as AButton } from 'ant-design-vue';
 import { api } from '../../api';
@@ -67,6 +68,22 @@ onMounted(() => void load());
         <template v-if="state">
           <p class="release-version">
             服务版本 <strong>{{ state.release.version }}</strong>
+            <span v-if="clientVersion" class="client-version"
+              >当前页面 <strong>{{ clientVersion }}</strong></span
+            >
+          </p>
+          <div class="settings-actions">
+            <AButton :loading="versionCheck.running" @click="checkForUpdate()">检查更新</AButton>
+            <AButton
+              v-if="versionCheck.deferred"
+              :disabled="versionCheck.running"
+              @click="checkForUpdate(true)"
+              >重新显示更新提醒</AButton
+            >
+          </div>
+          <p v-if="versionCheck.status" role="status" class="settings-muted">
+            {{ versionCheck.status }}{{ versionCheck.deferred ? ' · 提醒已推迟' : '' }}
+            <span v-if="versionCheck.time"> · 上次核对 {{ versionCheck.time }}</span>
           </p>
           <p class="settings-muted">
             运行环境：{{ environments[state.release.environment] || state.release.environment }}
@@ -146,6 +163,12 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
+.client-version {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  margin-top: 6px;
+}
 .release-version {
   margin: 10px 0 4px;
 }

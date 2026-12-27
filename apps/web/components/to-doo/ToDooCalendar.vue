@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import {
   Alert as AAlert,
   Button as AButton,
@@ -71,6 +71,28 @@ const state = props.model.state,
 const confirmAction = useToDooConfirm();
 const applyingPlan = ref(false);
 const displayTrigger = ref<any>();
+const shortScreen = ref(false);
+let displayMedia: MediaQueryList | undefined;
+function measureDisplay() {
+  shortScreen.value = !!displayMedia?.matches;
+}
+onMounted(() => {
+  if (typeof window === 'undefined') return;
+  displayMedia = window.matchMedia?.('(max-height: 460px)');
+  measureDisplay();
+  displayMedia?.addEventListener?.('change', measureDisplay);
+});
+onBeforeUnmount(() => displayMedia?.removeEventListener?.('change', measureDisplay));
+function reserveTime() {
+  displayOpen.value = false;
+  emit('edit', 'timeBlock', undefined, { start: { date: anchor.value, time: '09:00', timeZone: state.snapshot?.settings.timeZone || 'UTC' } });
+}
+const timelineOptions = [
+  { value: 'tasks', label: '列表' },
+  { value: 'board', label: '看板' },
+  { value: 'matrix', label: '四象限' },
+  { value: 'timeline', label: '时间线' },
+];
 const displayEscape = createToDooPopupEscapeBoundary();
 const planEscape = createToDooPopupEscapeBoundary();
 function displayKeydown(event: KeyboardEvent) {
@@ -1008,7 +1030,20 @@ watch(
       <ACheckbox v-if="!timeline" v-model:checked="showAnniversaries" class="todo-checkbox"
         >纪念日</ACheckbox
       >
+      <ACheckbox v-if="shortScreen && !timeline && agenda?.clientWidth"
+        v-model:checked="showEmptyDates" class="todo-checkbox">空白日期</ACheckbox>
     </div>
+    <template v-if="shortScreen">
+      <ToDooSelect
+        v-if="timeline && !contextualNavigation" aria-label="任务展示方式" value="timeline"
+        :show-search="false" :options="timelineOptions"
+        @change="emit('task-view', $event as 'tasks' | 'board' | 'matrix' | 'timeline')"
+      />
+      <div class="todo-actions">
+        <AButton @click="reserveTime">＋ 预留时间</AButton>
+        <AButton @click="displayOpen=false; planOpen=true">连续安排</AButton>
+      </div>
+    </template>
     <span>显示时区：{{ state.snapshot?.settings.timeZone }}</span>
     <AButton type="text" @click="closeDisplay">关闭</AButton></div></template>
       </APopover>
@@ -1022,8 +1057,15 @@ watch(
         @click="showTaskPicker"
         >安排<span class="todo-calendar-long-label">已有任务</span></AButton
       >
-      <AButton class="todo-button" html-type="button" type="default" aria-label="＋ 预留时间" title="预留时间" @click="emit('edit', 'timeBlock', undefined, { start: { date: anchor, time: '09:00', timeZone: state.snapshot?.settings.timeZone || 'UTC' } })"><span class="todo-calendar-long-label">＋ </span>预留<span class="todo-calendar-long-label">时间</span></AButton>
-      <ADropdown :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
+      <ASegmented
+        v-if="shortScreen && timeline"
+        aria-label="时间线跨度"
+        :value="timelineLength"
+        :options="[{ label: '一周', value: 7 }, { label: '四周', value: 28 }]"
+        @change="chosenLength = $event === 7 ? 7 : 28"
+      />
+      <AButton v-if="!shortScreen" class="todo-button" html-type="button" type="default" aria-label="＋ 预留时间" title="预留时间" @click="reserveTime"><span class="todo-calendar-long-label">＋ </span>预留<span class="todo-calendar-long-label">时间</span></AButton>
+      <ADropdown v-if="!shortScreen" :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
         <AButton html-type="button" type="text" aria-label="日历工具" title="更多日历工具"><ToDooIcon name="more" :size="18" /></AButton>
         <template #overlay><AMenu :selectable="false">
           <AMenuItem key="continuous" @click="planOpen = true">连续安排</AMenuItem>
@@ -1087,6 +1129,7 @@ watch(
   </div>
   <template v-if="timeline">
     <ToDooPageToolbar
+      v-if="!shortScreen"
       class="todo-task-toolbar todo-timeline-toolbar"
       :aria-label="contextualNavigation ? '时间线跨度设置' : '任务展示方式'"
     >
@@ -1096,12 +1139,7 @@ watch(
         aria-label="任务展示方式"
         value="timeline"
         :show-search="false"
-        :options="[
-          { value: 'tasks', label: '列表' },
-          { value: 'board', label: '看板' },
-          { value: 'matrix', label: '四象限' },
-          { value: 'timeline', label: '时间线' },
-        ]"
+        :options="timelineOptions"
         @change="emit('task-view', $event as 'tasks' | 'board' | 'matrix' | 'timeline')"
       />
       <ASegmented
@@ -1449,7 +1487,7 @@ watch(
       {{ readableEvent.duration }} 分钟
     </p>
     <div ref="agenda" class="todo-mobile-agenda" :class="{ 'is-mobile-grid': mobilePresentation === 'grid' }">
-      <div class="todo-agenda-toolbar">
+      <div v-if="!shortScreen" class="todo-agenda-toolbar">
         <AButton
           html-type="button"
           type="text"
@@ -1605,6 +1643,9 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  max-height: min(72dvh, 520px);
+  overflow: auto;
+  overscroll-behavior: contain;
   width: min(320px, calc(100vw - 48px));
   gap: var(--todo-space-12);
   margin: 0;

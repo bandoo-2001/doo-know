@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import {
   Modal as AModal,
+  Popconfirm as APopconfirm,
   Button as AButton,
   Input as AInput,
   Checkbox as ACheckbox,
@@ -348,7 +349,23 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
               @click="copy(url(site.slug))"
               >复制目录地址</AButton
             >
-            <AButton danger size="small" :disabled="busy" @click="stop(site)">停止发布</AButton>
+            <APopconfirm
+              title="确定停止发布这个目录？"
+              placement="topRight"
+              ok-text="确认停止发布"
+              cancel-text="取消"
+              :disabled="busy"
+              @confirm="stop(site)"
+            >
+              <template #description>
+                <div class="publication-warning">
+                  <strong>{{ site.folder }}</strong>
+                  <div>{{ url(site.slug) }}</div>
+                  此入口和目录内的文件直链将失效，原文件和其他发布入口保留。
+                </div>
+              </template>
+              <AButton danger size="small" :disabled="busy">停止发布</AButton>
+            </APopconfirm>
           </div>
         </div>
       </template>
@@ -356,6 +373,11 @@ defineExpose({hasUnsavedChanges:()=>busy.value, requestLeave:()=>!busy.value});
   </component>
 </template>
 <style scoped>
+.publication-warning {
+  max-width: min(290px, 60vw);
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
 .settings-card .resource-panel { max-height:none; }
 .folder-filters {
   display: flex;

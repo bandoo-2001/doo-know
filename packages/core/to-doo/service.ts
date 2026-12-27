@@ -4,6 +4,7 @@ import { readKnowledgeDataFile, writeKnowledgeDataFile } from '../knowledge-data
 import type { NoteService } from '../notes.js';
 import type { AppConfig } from '../../../shared/contracts.js';
 import { validateToDooAnniversaryImage } from './assets.js';
+import { registerStudioUndo, studioUndoStatus } from './studio-undo.js';
 import {
   toDooCommandSchema,
   toDooEntitySchemas,
@@ -1711,6 +1712,49 @@ export function createToDooService(
     importCheckpoint,
     close: () => store.close(),
   };
+  registerStudioUndo(service, (input) =>
+    mutate(input.requestId, { internalAction: 'studio.undo-plan', ...input }, (c) => {
+      if (store.datasetId !== input.datasetId) toDooError('任务数据集已切换，请重新核对');
+      const original = store.receipt(input.batchId);
+      if (!original) toDooError('找不到原排期回执');
+      const written = new Map(
+        original.changed.filter((e) => e.kind === 'timeBlock').map((e) => [e.id, e.revision]),
+      );
+      const ids: string[] = [];
+      for (const row of input.rows) {
+        if (written.get(row.blockId) !== row.writtenRevision) toDooError('无法核对原排期时间块版本');
+        const block = c.state.timeBlock.get(row.blockId);
+        if (
+          studioUndoStatus(
+            row,
+            block,
+            c.state.occurrence.get(row.occurrenceId),
+            c.state.task.get(row.taskId),
+          ) !== 'ready'
+        )
+          continue;
+        // The studio only moves existing date-only, non-all-day blocks. The
+        // ordinary save path updates scheduleRevision and preserves other edits.
+        c.save(
+          'timeBlock',
+          {
+            id: row.blockId,
+            ...(row.previous
+              ? {
+                  start: row.previous.start,
+                  durationMinutes: row.previous.durationMinutes,
+                  allDay: false,
+                  dateEndExclusive: row.previous.dateEndExclusive ?? null,
+                }
+              : { deletedAt: c.deletionTimestamp() }),
+          },
+          row.writtenRevision,
+        );
+        ids.push(row.blockId);
+      }
+      return ids;
+    }),
+  );
   registerHabitCheckpointWriter(service, input => {
     const normalized = habitCheckpointInput(input);
     return mutate(input.requestId, normalized, c => {

@@ -25,7 +25,7 @@ export async function completeTaskPages(
 ): Promise<ToDooSnapshot> {
   const needed = missingTaskPages(current, options.kinds);
   if (!needed.length) {
-    if (current.page.truncated && !current.collectionPages)
+    if (!current.page || (current.page.truncated && !current.collectionPages))
       throw Error('当前数据缺少分页信息，请刷新工作台');
     return current;
   }

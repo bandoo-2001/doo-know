@@ -24,94 +24,181 @@ type Notice = {
   target?: string;
   card?: ToDooReminderCard;
 };
-const alerts = ref<Notice[]>([]),
-  seen = ref<string[]>([]),
-  error = ref('');
+const order: Source[] = ['conflict', 'task', 'flow', 'ai'];
+const groups = ref<Record<Source, Notice[]>>({ conflict: [], task: [], flow: [], ai: [] });
+const seen = ref<string[]>([]);
 const source = ref<Source | ''>('');
 const unreadOnly = ref(false);
 const expanded = ref(false);
+const limit = ref(20);
 const ready = ref(false);
+const failures = ref<Partial<Record<Source, boolean>>>({});
+const loading = ref<Partial<Record<Source, boolean>>>({});
+const next = ref<Partial<Record<Source, number>>>({});
+const missed = ref(0);
 const readKeys = computed(() => new Set(seen.value));
-const matching = computed(() =>
-  alerts.value.filter((a) => !source.value || a.source === source.value),
-);
+const alerts = computed(() => order.flatMap((s) => groups.value[s]));
+const matching = computed(() => (source.value ? groups.value[source.value] : alerts.value));
 const unread = computed(() => matching.value.filter((a) => !readKeys.value.has(a.key)));
 const filtered = computed(() => (unreadOnly.value ? unread.value : matching.value));
-const preview = computed(() => (expanded.value ? filtered.value : filtered.value.slice(0, 4)));
-watch([source, unreadOnly], () => (expanded.value = false));
+const preview = computed(() => filtered.value.slice(0, expanded.value ? limit.value : 4));
+const onScreen = computed(() => preview.value.filter((a) => !readKeys.value.has(a.key)));
+const incoming = ref<
+  Partial<Record<Source, { items: Notice[]; cursor?: number; missed?: number }>>
+>({});
+const staged = computed(() => order.filter((s) => !!incoming.value[s]));
+const newCount = computed(() =>
+  staged.value.reduce((count, s) => {
+    const existing = new Set(groups.value[s].map((item) => item.key));
+    return count + (incoming.value[s]?.items.filter((item) => !existing.has(item.key)).length ?? 0);
+  }, 0),
+);
+function acceptIncoming() {
+  for (const s of staged.value) {
+    const data = incoming.value[s]!;
+    groups.value[s] = data.items;
+    next.value[s] = data.cursor;
+    if (s === 'task') missed.value = data.missed ?? 0;
+  }
+  incoming.value = {};
+  limit.value = 20;
+}
+watch(expanded, (open) => {
+  if (!open) acceptIncoming();
+});
+const pending = computed(() =>
+  order.filter((s) => (!source.value || s === source.value) && next.value[s] !== undefined),
+);
+const failed = computed(() => order.filter((s) => failures.value[s]));
+const hasMore = computed(() => !!pending.value.length || filtered.value.length > limit.value);
+watch([source, unreadOnly], () => {
+  expanded.value = false;
+  limit.value = 20;
+});
 const key = 'dooknow.notice.read:' + props.scope;
 let stop: (() => void) | undefined;
-onMounted(() => {
+function loadRead() {
   try {
-    const values = JSON.parse(localStorage.getItem(key) || '[]');
-    if (Array.isArray(values)) seen.value = values.slice(-300);
-  } catch {}
+    const values: unknown = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(values))
+      seen.value = values.filter((v) => typeof v === 'string').slice(-5000);
+  } catch {
+    /* Reading is still possible without storage. */
+  }
+}
+function storageChanged(event: StorageEvent) {
+  if (event.key === key) loadRead();
+}
+onMounted(() => {
+  loadRead();
+  window.addEventListener('storage', storageChanged);
+  window.addEventListener('focus', refresh);
   stop = startVisiblePoll(refresh, 60000);
 });
-onBeforeUnmount(() => stop?.());
-async function refresh() {
-  const [threads, conflicts, feed, apps] = await Promise.allSettled([
-    api<AiThread[]>('/api/ai/conversations?offset=0'),
-    api<WriteConflictList>('/api/maintenance/conflicts'),
-    api<ToDooReminderFeed>('/api/to-doo/reminders/pending'),
-    api<{ events: FlowItem[] }>('/api/studio/apps?summary=1'),
-  ]);
-  const list: Notice[] = [];
-  if (conflicts.status === 'fulfilled') {
-    const c = conflicts.value;
-    for (const conflict of [...c.items, ...c.syncConflicts, ...(c.organizationConflicts || [])])
-      list.push({
-        source: 'conflict',
-        key:
-          'conflict:' +
-          ('operationId' in conflict
-            ? conflict.operationId
-            : 'id' in conflict
-              ? conflict.id
-              : 'unknown'),
-        title:
-          'relativePath' in conflict
-            ? '核对写入 · ' + conflict.relativePath
-            : '有待核对的写入或同步冲突',
-        target: 'operationId' in conflict ? conflict.operationId : conflict.id,
-        route: 'status',
-      });
-  }
-  if (feed.status === 'fulfilled')
-    for (const card of feed.value.reminders.slice(0, 10)) {
-      list.push({
-        source: 'task',
-        key: 'task:' + card.event.id + ':' + card.event.deliveryGeneration,
-        title: '到期 · ' + card.event.title,
-        route: 'notifications',
-        card,
-      });
+onBeforeUnmount(() => {
+  stop?.();
+  window.removeEventListener('storage', storageChanged);
+  window.removeEventListener('focus', refresh);
+});
+
+async function fetchPage(s: Source, offset = 0) {
+  if (loading.value[s]) return;
+  loading.value[s] = true;
+  try {
+    let cursor: number | undefined;
+    let older: number | undefined;
+    const list: Notice[] = [];
+    if (s === 'conflict') {
+      const c = await api<WriteConflictList>('/api/maintenance/conflicts');
+      for (const conflict of [...c.items, ...c.syncConflicts, ...(c.organizationConflicts || [])]) {
+        const target = 'operationId' in conflict ? conflict.operationId : conflict.id;
+        list.push({
+          source: s,
+          key: 'conflict:' + target,
+          route: 'status',
+          target,
+          title:
+            'relativePath' in conflict
+              ? '核对写入 · ' + conflict.relativePath
+              : '有待核对的写入或同步冲突',
+        });
+      }
+    } else if (s === 'task') {
+      const feed = await api<ToDooReminderFeed>(
+        '/api/to-doo/reminders/pending' + (offset ? '?offset=' + offset : ''),
+      );
+      cursor = feed.nextOffset;
+      older = feed.missedCount;
+      for (const card of feed.reminders)
+        list.push({
+          source: s,
+          key: 'task:' + card.event.id + ':' + card.event.deliveryGeneration,
+          title: '到期 · ' + card.event.title,
+          route: 'notifications',
+          card,
+        });
+    } else if (s === 'flow') {
+      const result = await api<{ events: FlowItem[]; nextOffset?: number }>(
+        '/api/studio/apps?summary=1' + (offset ? '&offset=' + offset : ''),
+      );
+      cursor = result.nextOffset;
+      for (const flow of result.events)
+        if (flow.steps.length > flow.done.length)
+          list.push({
+            source: s,
+            key: 'flow:' + flow.id + ':' + flow.done.length,
+            route: 'flow',
+            target: flow.id,
+            title: flow.title + ' · 待处理' + flow.steps[flow.done.length],
+          });
+    } else {
+      const result = await api<AiThread[]>('/api/ai/conversations?offset=' + offset);
+      if (result.length > 30) cursor = offset + 30;
+      for (const thread of result.slice(0, 30))
+        list.push({
+          source: s,
+          key: 'ai:' + thread.id + ':' + thread.updated,
+          title: thread.title || '未命名会话',
+          route: 'ai:' + thread.id,
+        });
     }
-  if (apps.status === 'fulfilled')
-    for (const flow of apps.value.events.filter((f) => f.steps.length > f.done.length).slice(0, 5))
-      list.push({
-        source: 'flow',
-        key: 'flow:' + flow.id + ':' + flow.done.length,
-        title: flow.title + ' · 待处理' + flow.steps[flow.done.length],
-        route: 'flow',
-        target: flow.id,
-      });
-  if (threads.status === 'fulfilled')
-    for (const thread of threads.value.slice(0, 4))
-      list.push({
-        source: 'ai',
-        key: 'ai:' + thread.id + ':' + thread.updated,
-        title: thread.title || '未命名会话',
-        route: 'ai:' + thread.id,
-      });
-  alerts.value = list;
+    delete failures.value[s];
+    if (!offset && expanded.value && ready.value) {
+      const prior = groups.value[s];
+      if (
+        list.some((item, i) => prior[i]?.key !== item.key) ||
+        (cursor === undefined && prior.length !== list.length) ||
+        (s === 'task' && missed.value !== older)
+      ) {
+        incoming.value[s] = { items: list, cursor, missed: older };
+      } else delete incoming.value[s];
+      return;
+    }
+    if (s === 'task') missed.value = older ?? 0;
+    const rows = offset ? [...groups.value[s], ...list] : list;
+    groups.value[s] = [...new Map(rows.map((entry) => [entry.key, entry])).values()];
+    next.value[s] = cursor;
+    if (!offset) delete incoming.value[s];
+  } catch {
+    // Preserve already-read pages and let the user retry just the failed source.
+    failures.value[s] = true;
+    retryOffset[s] = offset;
+  } finally {
+    loading.value[s] = false;
+  }
+}
+const retryOffset: Partial<Record<Source, number>> = {};
+async function refresh() {
+  await Promise.all(order.map((s) => fetchPage(s)));
   ready.value = true;
-  error.value = [threads, conflicts, feed, apps].some((s) => s.status === 'rejected')
-    ? '部分消息暂不可用'
-    : '';
+}
+async function more() {
+  if (filtered.value.length <= limit.value)
+    await Promise.all(pending.value.map((s) => fetchPage(s, next.value[s])));
+  limit.value += 20;
 }
 function mark(keys: string[]) {
-  seen.value = [...new Set([...seen.value, ...keys])].slice(-300);
+  seen.value = [...new Set([...seen.value, ...keys])].slice(-5000);
   try {
     localStorage.setItem(key, JSON.stringify(seen.value));
   } catch {}
@@ -125,7 +212,16 @@ function open(item: (typeof alerts.value)[number]) {
 </script>
 <template>
   <p v-if="syncMessage">{{ syncMessage }}</p>
-  <p v-if="error" role="status">{{ error }}</p>
+  <div v-if="staged.length" class="notice-banner" role="status">
+    <span>{{ newCount ? '有 ' + newCount + ' 条新消息' : '通知有变化' }}</span>
+    <button type="button" class="quiet" @click="acceptIncoming">显示最新</button>
+  </div>
+  <div v-for="s in failed" :key="s" class="notice-controls" role="status">
+    <span>{{ sources[s] }}暂不可用</span>
+    <button class="quiet" :disabled="loading[s]" @click="fetchPage(s, retryOffset[s])">
+      重试{{ sources[s] }}
+    </button>
+  </div>
   <div v-if="alerts.length || source || unreadOnly" class="notice-filters">
     <select v-model="source" aria-label="通知来源">
       <option value="">全部来源</option>
@@ -135,6 +231,10 @@ function open(item: (typeof alerts.value)[number]) {
       仅未读 · {{ unread.length }}
     </button>
   </div>
+  <p v-if="source === 'ai'" class="hint">最近会话，已读状态只在本机生效。</p>
+  <p v-if="(!source || source === 'task') && missed" class="hint">
+    另有 {{ missed }} 条较早的提醒，可在全部任务提醒中核对。
+  </p>
   <p v-if="!ready" role="status">等待获取通知…</p>
   <p v-else-if="!filtered.length && (source || unreadOnly)">
     当前条件下没有通知
@@ -148,7 +248,7 @@ function open(item: (typeof alerts.value)[number]) {
       清除筛选
     </button>
   </p>
-  <p v-else-if="!alerts.length && !error">暂无提醒</p>
+  <p v-else-if="!alerts.length && !failed.length">暂无提醒</p>
   <button
     class="item notice-item"
     v-for="item in preview"
@@ -159,30 +259,68 @@ function open(item: (typeof alerts.value)[number]) {
     <span
       class="notice-source"
       :aria-label="(readKeys.has(item.key) ? '已读' : '未读') + sources[item.source]"
-      >{{ sources[item.source] }}</span
+      >{{ item.source === 'ai' ? '会话' : sources[item.source] }}</span
     >
     <span>{{ item.title }}</span>
     <Icon name="forward" :size="14" />
   </button>
-  <div v-if="filtered.length > 4 || unread.length" class="notice-controls">
+  <div
+    v-if="filtered.length > 4 || unread.length || pending.length || expanded"
+    class="notice-controls"
+  >
     <button
-      v-if="filtered.length > 4"
+      v-if="filtered.length > 4 || expanded"
       class="quiet"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
-      {{ expanded ? '收起' : '查看全部 ' + filtered.length + ' 项' }}
+      {{ expanded ? '收起' : hasMore ? '展开通知' : '查看全部 ' + filtered.length + ' 项' }}
+    </button>
+    <button
+      v-if="hasMore && (expanded || filtered.length <= 4)"
+      class="quiet"
+      :disabled="pending.some((s) => loading[s]) || !!staged.length"
+      @click="
+        expanded = true;
+        more();
+      "
+    >
+      加载更多通知
+    </button>
+    <button
+      v-if="onScreen.length && onScreen.length < unread.length"
+      class="quiet"
+      @click="mark(onScreen.map((i) => i.key))"
+    >
+      仅标记可见 {{ onScreen.length }} 项已读
     </button>
     <button v-if="unread.length" class="quiet" @click="mark(unread.map((i) => i.key))">
-      {{ source ? '本机标记该来源已读' : '本机标为已读' }}
+      {{ source ? '本机标记该来源已读' : '本机标为已读' }} · 已载入 {{ unread.length }} 项
     </button>
   </div>
+  <p v-if="expanded" class="hint" role="status">
+    当前显示 {{ preview.length }} 项 · 已载入 {{ filtered.length }} 项{{
+      pending.length ? '，还有后续消息' : ''
+    }}
+  </p>
   <div class="notice-controls">
     <button @click="emit('action', 'notifications')">全部任务提醒</button>
     <button @click="emit('action', 'status')">后台状态</button>
   </div>
 </template>
 <style scoped>
+.notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  margin-top: 8px;
+  border-radius: var(--ui-radius);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
 .notice-filters,
 .notice-controls {
   display: flex;

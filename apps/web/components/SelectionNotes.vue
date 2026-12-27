@@ -159,6 +159,8 @@ watch(
     if (target) {
       observer = new MutationObserver(marker);
       observer.observe(target, { subtree: true, childList: true, characterData: true });
+      // The reader may have selected text while the preview ref was being attached.
+      capture();
     }
     marker();
   },
@@ -204,6 +206,7 @@ function changeSource() {
 watch(() => props.source, changeSource);
 onMounted(() => {
   document.addEventListener('selectionchange', capture);
+  capture();
   void load();
 });
 onBeforeUnmount(() => {

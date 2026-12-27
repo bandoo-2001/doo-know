@@ -22,6 +22,8 @@ export interface PlanningOptions {
   until: number;
   only?: string;
   taskIds?: ReadonlySet<string>;
+  /** Restrict a suggestion to the exact execution periods chosen in the planner. */
+  occurrenceIds?: ReadonlySet<string>;
   now?: number;
   includeFollowers?: boolean;
   allowLate?: boolean;
@@ -397,7 +399,11 @@ export function schedule(data: ToDooSnapshot, options: PlanningOptions): PlanSug
   const clock = calendarClock(zone);
   const reserved = calendarBusy(data, day, clock).map((b) => ({ start: b.start, end: b.end }));
   const rows = planningRows(data, clock).filter(
-    (r) => r.ready && (!only || r.o.id === only) && (!taskIds || taskIds.has(r.task.id)),
+    (r) =>
+      r.ready &&
+      (!only || r.o.id === only) &&
+      (!taskIds || taskIds.has(r.task.id)) &&
+      (!options.occurrenceIds || options.occurrenceIds.has(r.o.id)),
   );
   rows.sort(
     (a, b) =>

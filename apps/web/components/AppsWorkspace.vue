@@ -6,6 +6,7 @@ import type { ToDooFilter } from '../../../shared/to-doo-contracts';
 import type { MediaSource } from '../studio/media-source';
 import { asyncPanel } from '../async-panel';
 import { computed, watch, ref, defineAsyncComponent, defineComponent, h } from 'vue';
+import { graphNavigation } from './graph/graph-navigation';
 import AppsHome from './AppsHome.vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { BlogSection, BlogWorkbench } from '../blog-workbench';
@@ -64,6 +65,7 @@ const currentApp = computed(
 );
 const props = defineProps<{
   recentVisits?: string[];
+  refreshTree?: () => Promise<void>;
   mediaSource?: MediaSource;
   noteId?: string;
   originLabel?: string;
@@ -113,6 +115,8 @@ const emit = defineEmits<{
 }>();
 const plannerOrigin = ref<WorkspaceRoute>();
 const plannerFilter = ref<ToDooFilter>();
+const graphDestination = ref<string>();
+const graphAnchor = computed(() => props.location.graphNote || props.noteId);
 function plan(selection: ToDooRouteSelection, filter: ToDooFilter) {
   plannerOrigin.value = {
     app: 'to-doo',
@@ -144,6 +148,10 @@ const backLabel = computed(() => {
   return '';
 });
 function fromPage(route: WorkspaceRoute) {
+  if (props.location.tool === 'relations' && !route.tool && (!route.app || route.app === 'graph')) {
+    emit('go', { app: 'graph', graphNote: props.location.graphNote });
+    return;
+  }
   if (
     props.location.tool === 'planner' &&
     ((!route.app && !route.tool && plannerOrigin.value) ||
@@ -160,7 +168,6 @@ function fromPage(route: WorkspaceRoute) {
     return;
   }
   if (!route.app && !route.tool) {
-    if (props.location.tool === 'relations') return emit('go', { app: 'graph' });
     if (props.location.event) return emit('go', { tool: 'today' });
     if (backLabel.value) return emit('return-app');
   }
@@ -186,6 +193,50 @@ defineExpose({
 });
 const hostedNavigation = useWorkspaceMainMenu(
   computed<WorkspaceMainMenuDefinition | undefined>(() => {
+    if (props.location.tool === 'relations')
+      return graphNavigation('relations', (id) => {
+        if (id === 'relations') return;
+        graphDestination.value = id;
+        fromPage({ app: 'graph' });
+      });
+    if (props.location.tool === 'planner')
+      return {
+        id: 'to-doo-planner',
+        label: 'To Doo',
+        icon: 'task',
+        activeId: 'planner',
+        items: [
+          { id: 'today', label: '今天', icon: 'calendar' },
+          { id: 'inbox', label: '收集箱', icon: 'download' },
+          { id: 'calendar', label: '日历', icon: 'calendar' },
+          { id: 'planner', label: '排期', icon: 'stats' },
+          { id: 'tasks', label: '任务', icon: 'task' },
+          { id: 'timeline', label: '时间线', icon: 'list' },
+          { id: 'matrix', label: '四象限', icon: 'matrix' },
+          { id: 'focus', label: '专注', icon: 'focus' },
+          { id: 'habits', label: '习惯', icon: 'habits' },
+          { id: 'anniversaries', label: '纪念日', icon: 'anniversaries' },
+          { id: 'stats', label: '复盘', icon: 'stats' },
+        ],
+        utilities: [
+          { id: 'notifications', label: '通知', icon: 'notifications' },
+          { id: 'settings', label: '设置', icon: 'settings' },
+        ],
+        onSelect(id) {
+          if (id === 'planner') return;
+          if (id === 'today' || id === 'inbox') {
+            emit('navigate', 'to-doo', 'tasks', { taskFilter: id });
+            return;
+          }
+          if (plannerOrigin.value?.appSection === id) return fromPage({ app: 'to-doo' });
+          const source = plannerOrigin.value || props.selection;
+          const selection =
+            id === 'calendar' || id === 'timeline'
+              ? { date: source?.date, calendarView: source?.calendarView, list: source?.list }
+              : {};
+          emit('navigate', 'to-doo', id as ToDooAppSection, selection);
+        },
+      };
     if (props.location.tool || (props.app !== 'blog' && props.app !== 'to-doo')) return undefined;
     if (props.app === 'to-doo') {
       const activeId = ['tasks', 'board', 'overview'].includes(props.section)
@@ -262,6 +313,8 @@ watch(
     v-if="app === 'light-apps' && location.run"
     :key="location.run"
     :id="location.run"
+    :view-id="location.toolView"
+    @select-view="(toolView, replace) => emit('locate', {run: location.run, toolView}, replace)"
     ref="toolWorkspace"
     @go="emit('go', $event)"
   />
@@ -281,6 +334,7 @@ watch(
     @task-drafts="(items) => emit('task-drafts', items)"
     :tree="tree"
     :recent-visits="recentVisits"
+    :refresh-tree="refreshTree"
     :draft-scope="draftScope"
     @go="fromPage"
     @locate="(location, replace) => emit('locate', location, replace)"
@@ -346,8 +400,13 @@ watch(
   <GraphWorkspace
     v-else-if="app === 'graph'"
     ref="graphRef"
-    :note-id="noteId"
-    @relations="emit('go', { app: 'graph', tool: 'relations' })"
+    :note-id="graphAnchor"
+    :initial-focus="location.graphNote"
+    :initial-panel="graphDestination"
+    @ready="graphDestination = undefined"
+    @relations="
+      (id) => emit('go', { app: 'graph', tool: 'relations', graphNote: id || graphAnchor })
+    "
     :tree="tree"
     @menu-select="emit('menu-select')"
     @back="emit('navigate', undefined)"

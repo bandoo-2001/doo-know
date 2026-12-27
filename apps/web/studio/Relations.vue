@@ -26,6 +26,7 @@ import {
   type Suggestion,
 } from './knowledge-map';
 const props = defineProps<{
+  initialNoteId?: string;
   data: Studio;
   scope: string;
   entries: TreeEntry[];
@@ -33,6 +34,7 @@ const props = defineProps<{
   links?: { id: string; title: string }[];
 }>();
 const emit = defineEmits<{
+  anchor: [id?: string];
   save: [];
   open: [id: string, line?: number];
   task: [id: string];
@@ -43,6 +45,16 @@ const emit = defineEmits<{
 }>();
 const originKey = 'dooknow.map:' + props.scope;
 const nodes = computed(() => collectMapNodes(props.entries, props.data.projects, props.todo));
+const mapControls = ref(false);
+const relationTarget = ref<HTMLSelectElement>();
+const mapStart = ref<HTMLSelectElement>();
+function beginRelation() {
+  const label = props.initialNoteId && 'note:' + props.initialNoteId;
+  if (!from.value && label && nodes.value.has(label)) from.value = label;
+  const control = from.value ? relationTarget.value : mapStart.value;
+  control?.focus();
+  control?.scrollIntoView({ block: 'center' });
+}
 const title = (id: string) => nodes.value.get(id)?.title || '已失效';
 const location = (id: string) => nodes.value.get(id)?.path || title(id);
 const from = ref(''),
@@ -128,6 +140,14 @@ const all = computed<Link[]>(() => [
   ...derived.value,
 ]);
 const visible = computed(() => neighbourhood(all.value, from.value, depth.value));
+const provenance = computed(() => {
+  const counts = new Map<string, number>();
+  for (const link of visible.value.links) {
+    const source = link.kind === '自定义' ? '手工' : link.kind === '原文' ? '引用' : link.kind;
+    counts.set(source, (counts.get(source) || 0) + 1);
+  }
+  return [...counts].map(([label, count]) => label + ' ' + count).join(' · ');
+});
 const chart = computed(() => chartLayout(from.value, nodes.value, all.value, depth.value));
 const showMap = ref(true);
 const branches = computed(() => {
@@ -254,11 +274,17 @@ onMounted(() => {
       /* Ignore invalid tab state. */
     }
   }
-  try {
-    const saved = localStorage.getItem(originKey);
-    if (saved && nodes.value.has(saved)) from.value = saved;
-  } catch {}
-  void fetchGraph();
+  if (props.initialNoteId) {
+    const input = 'note:' + props.initialNoteId;
+    if (nodes.value.has(input)) from.value = input;
+    else notice.value = '所选笔记已不可用，请重新选择关系起点。';
+  } else {
+    try {
+      const saved = localStorage.getItem(originKey);
+      if (saved && nodes.value.has(saved)) from.value = saved;
+    } catch {}
+  }
+  void fetchGraph(from.value);
 });
 onBeforeUnmount(() => {
   closed = true;
@@ -272,6 +298,8 @@ watch(view, () => {
   notice.value = '';
 });
 watch(from, (id) => {
+  const anchor = id.startsWith('note:') ? sourceOf(id) : undefined;
+  if (anchor !== props.initialNoteId) emit('anchor', anchor);
   try {
     localStorage.setItem(originKey, id);
   } catch {}
@@ -491,7 +519,7 @@ const historyLimit = ref(100),
       />
       <label
         >起点
-        <select v-model="from" aria-label="关系起点">
+        <select ref="mapStart" v-model="from" aria-label="关系起点">
           <option value="">全部起点</option>
           <option v-for="n in fields" :key="n.id" :value="n.id">
             {{ n.kind }} · {{ n.path || n.title }}
@@ -513,7 +541,20 @@ const historyLimit = ref(100),
       匹配 {{ options.length }} 项，列表显示前 120 项，请缩小检索范围。
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <div v-if="view === '探索' || view === '关系历史'" class="line">
+    <button
+      v-if="view === '探索' || view === '关系历史'"
+      class="map-toggle quiet"
+      type="button"
+      :aria-expanded="mapControls"
+      @click="mapControls = !mapControls"
+    >
+      {{ mapControls ? '收起筛选' : '时间与邻近层数' }} · {{ date || '当前' }} · {{ depth }} 层
+    </button>
+    <div
+      v-if="view === '探索' || view === '关系历史'"
+      class="line map-controls"
+      :class="{ expanded: mapControls }"
+    >
       <label>截至日期 <input type="date" v-model="date" /></label>
       <button v-if="date" @click="date = ''">回到当前</button>
       <label
@@ -542,6 +583,10 @@ const historyLimit = ref(100),
         </button>
       </div>
       <p>关系时间轴 · {{ history.length }} 条变更 · 当前范围 {{ visible.links.length }} 条关系</p>
+      <p v-if="provenance" class="hint">{{ provenance }}</p>
+      <p class="hint">
+        此处展示资料之间的引用、项目、任务与手工关系。概念和相似度只作线索，确认后才会建立手工关系。
+      </p>
       <p v-if="server?.truncated">原文关系只包含图谱本次返回的局部结果。</p>
       <div v-if="from" class="ui-toolbar map-options" role="group" aria-label="关系展示方式">
         <button type="button" :aria-pressed="showMap" @click="showMap = true">关系图</button>
@@ -649,7 +694,7 @@ const historyLimit = ref(100),
           {{ r }}
         </option>
       </datalist>
-      <select v-model="to" aria-label="关系终点">
+      <select ref="relationTarget" v-model="to" aria-label="关系终点">
         <option value="">选择终点</option>
         <option
           v-for="p in fields.filter((n) => view !== '阅读路线' || readable(n.id))"
@@ -684,6 +729,12 @@ const historyLimit = ref(100),
     </form>
     <section v-if="view === '探索'" class="tile">
       <h3>关系清单</h3>
+      <div v-if="!visible.links.length && !date" class="ui-toolbar">
+        <span>{{ from ? '当前起点还没有关联' : '当前范围暂无关联' }}</span>
+        <button type="button" class="quiet" @click="beginRelation">
+          {{ from ? '从当前起点建立关系' : '选择起点建立关系' }}
+        </button>
+      </div>
       <div class="line link-row" v-for="e in visible.links.slice(0, relatedLimit)" :key="e.id">
         <small>{{ e.kind }}</small>
         <button :title="location(e.from)" @click="visit(e.from, e.line)">
@@ -898,6 +949,29 @@ const historyLimit = ref(100),
   </div>
 </template>
 <style scoped>
+.knowledge-map .map-toggle {
+  display: none;
+}
+@media (max-width: 799px), (max-height: 500px) {
+  .knowledge-map .map-toggle {
+    display: inline-flex;
+  }
+  .knowledge-map .map-controls:not(.expanded) {
+    display: none;
+  }
+  .knowledge-map .line > label:has(select) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 200px;
+  }
+  .knowledge-map .line > label:has(select) select {
+    flex: 1;
+  }
+  .knowledge-map > .line > input[type='search'] {
+    flex: 1 1 190px;
+  }
+}
 .knowledge-map select {
   max-width: min(100%, 390px);
 }

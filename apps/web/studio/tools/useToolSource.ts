@@ -10,7 +10,7 @@ import {
 } from '../../../../shared/personal-tools';
 
 type SourceOptions = {
-  tables: { table: MiniTable; label: string }[];
+  tables: { table: MiniTable; label: string; count?: number }[];
   tools: (LightConfig & { changed: boolean })[];
 };
 export type ToolBinding = {
@@ -83,7 +83,8 @@ export function useToolSource(props: SourceOptions) {
     return {
       id: app?.id ?? crypto.randomUUID(),
       label: app?.spec.title ?? table.value.name,
-      total: table.value.rows.length,
+      total:
+        props.tables.find((t) => t.table.id === table.value?.id)?.count ?? table.value.rows.length,
       context: { mode: app ? 'adjust' : 'bind', fields: picked.value.map(asDefinition) },
       base: toolPlanSchema.parse({
         title: app?.spec.title ?? table.value.name.slice(0, 100),

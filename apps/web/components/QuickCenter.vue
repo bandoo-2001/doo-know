@@ -14,6 +14,7 @@ import type { TaskIdea } from '../../../shared/studio-targets';
 import { taskDestinations, appCommands } from '../app-catalog';
 const props = defineProps<{
   entries: TreeEntry[];
+  recentVisits?: string[];
   hasNote: boolean;
   draftScope?: DraftScope;
   taskDrafts?: TaskIdea[];
@@ -88,6 +89,7 @@ type Choice = {
   kind: string;
   icon: string;
   run: () => void;
+  heading?: string;
 };
 const term = computed(() => q.value.trim());
 const scopes = { all: '全部', notes: '笔记', files: '文件与目录', tasks: '任务', actions: '操作' };
@@ -96,27 +98,93 @@ function selectScope(key: keyof typeof scopes) {
   scope.value = key;
   search.value?.focus();
 }
+const limits = ref({ hits: 15, targets: 12, actions: 6 });
+const noteCursor = ref('');
+const taskTotal = ref(0);
+let taskVersion = '';
+let request: AbortSignal | undefined;
+const paging = ref('');
 const extraHits = ref<WorkspaceSearchResult[]>([]);
-watch([term, scope, () => props.entries], ([q, range], _, cleanup) => {
-  extraHits.value = [];
-  if (q.length < 2 || range === 'tasks' || range === 'actions') return;
-  let cancelled = false;
-  const timer = setTimeout(async () => {
-    const module = await import('../smart-filename').catch(() => undefined);
-    if (!module) return;
-    if (cancelled) return;
-    const entries =
-      range === 'all'
-        ? props.entries
-        : props.entries.filter((e) => (range === 'notes' ? e.type === 'note' : e.type !== 'note'));
-    const ranked = await module.rankedNames(entries, q, 12, () => cancelled);
-    if (!cancelled) extraHits.value = ranked;
-  }, 180);
-  cleanup(() => {
-    cancelled = true;
-    clearTimeout(timer);
-  });
+async function expand(group: 'hits' | 'targets' | 'actions' | 'tasks') {
+  if (paging.value || (loading.value && (group === 'hits' || group === 'tasks'))) return;
+  const index: number = choices.value.findIndex((item: Choice) => item.key === 'more:' + group);
+  const original = term.value,
+    range = scope.value;
+  if (group === 'actions') limits.value.actions += 20;
+  if (group === 'targets') limits.value.targets += 20;
+  if (group === 'hits') limits.value.hits += 20;
+  if (request && (group === 'tasks' || (group === 'hits' && noteCursor.value))) {
+    await nextPage(group, request);
+  }
+  await nextTick();
+  if (term.value !== original || scope.value !== range || index < 0) return;
+  active.value = Math.min(index, choices.value.length - 1);
+  manualSelection = true;
+  search.value?.focus({ preventScroll: true });
+  results.value?.querySelector('#quick-row-' + active.value)?.scrollIntoView({ block: 'nearest' });
+}
+const recent = computed(() => {
+  if (term.value || scope.value !== 'all') return [];
+  const paths = new Map(props.entries.filter((e) => e.id).map((e) => [e.id!, e]));
+  const items: Choice[] = [];
+  for (const tagged of props.recentVisits || []) {
+    const id = tagged.slice(tagged.indexOf(':') + 1);
+    const entry = paths.get(id);
+    if (!entry || (tagged !== 'note:' + id && tagged !== 'file:' + id)) continue;
+    const hit: WorkspaceSearchResult = {
+      id,
+      type: entry.type,
+      title: entry.name,
+      relativePath: entry.path,
+      snippet: '',
+      filenameMatch: true,
+    };
+    items.push({
+      key: 'recent:' + id,
+      title: entry.name,
+      detail: entry.path,
+      kind: entry.type === 'note' ? '笔记' : '文件',
+      icon: 'clock',
+      run: () => emit('open', hit, ''),
+    });
+    if (items.length === 4) break;
+  }
+  for (const target of shortcuts?.pinned.value.slice(0, 2) || [])
+    items.push({
+      key: 'pinned:' + target.id,
+      title: target.title,
+      detail: target.detail,
+      kind: '已固定',
+      icon: targetIcon(target),
+      run: () => emit('go', target.destination),
+    });
+  return items;
 });
+watch(
+  [term, scope, () => props.entries, () => limits.value.hits],
+  ([q, range, , limit], _, cleanup) => {
+    extraHits.value = [];
+    if (q.length < 2 || range === 'tasks' || range === 'actions') return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const module = await import('../smart-filename').catch(() => undefined);
+      if (!module) return;
+      if (cancelled) return;
+      const entries =
+        range === 'all'
+          ? props.entries
+          : props.entries.filter((e) =>
+              range === 'notes' ? e.type === 'note' : e.type !== 'note',
+            );
+      const ranked = await module.rankedNames(entries, q, limit + 1, () => cancelled);
+      if (!cancelled) extraHits.value = ranked;
+    }, 180);
+    cleanup(() => {
+      cancelled = true;
+      clearTimeout(timer);
+    });
+  },
+);
 const localHits = computed(() => {
   if (!term.value || scope.value === 'tasks' || scope.value === 'actions') return [];
   const entries =
@@ -125,11 +193,35 @@ const localHits = computed(() => {
       : props.entries.filter((entry) =>
           scope.value === 'notes' ? entry.type === 'note' : entry.type !== 'note',
         );
-  return [...filenameResults(entries, term.value, '', 12), ...extraHits.value].slice(0, 12);
+  return [...filenameResults(entries, term.value, '', limits.value.hits + 1), ...extraHits.value];
 });
-const choices = computed(() => {
+const choices = computed<Choice[]>(() => {
   const query = term.value;
   const list: Choice[] = [];
+  function group(
+    name: string,
+    rows: Choice[],
+    key: Parameters<typeof expand>[0],
+    total?: number,
+    more = false,
+  ) {
+    if (!rows.length && !more) return;
+    if (rows.length) {
+      const heading =
+        name + ' · 已显示 ' + rows.length + (total === undefined ? '' : ' / ' + total);
+      list.push({ ...rows[0], heading }, ...rows.slice(1));
+    }
+    if (more || (total !== undefined && total > rows.length))
+      list.push({
+        key: 'more:' + key,
+        title: paging.value === key ? '正在加载…' : '查看更多' + name,
+        detail: '',
+        kind: '更多',
+        icon: 'forward',
+        run: () => expand(key),
+      });
+  }
+  if (recent.value.length) group('最近与固定', recent.value, 'actions');
   const normalize = (value: string) => value.toLowerCase().replace(/\s/g, '');
   const needle = normalize(query);
   const destinations = appCommands
@@ -185,40 +277,64 @@ const choices = computed(() => {
     else list.push(...destinations);
     const targets = (shortcuts?.catalog.value || [])
       .filter((i) => normalize(i.title + ' ' + i.detail).includes(needle))
-      .sort((a, b) => Number(normalize(b.title) === needle) - Number(normalize(a.title) === needle))
-      .slice(0, 12);
-    for (const entry of targets)
-      list.push({
+      .sort(
+        (a, b) => Number(normalize(b.title) === needle) - Number(normalize(a.title) === needle),
+      );
+    group(
+      '项目与工具',
+      targets.slice(0, limits.value.targets).map((entry) => ({
         key: entry.id,
         title: '打开' + entry.title,
         detail: entry.detail,
         kind: entry.kind,
         icon: targetIcon(entry),
         run: () => emit('go', entry.destination),
-      });
+      })),
+      'targets',
+      targets.length,
+    );
   }
-  for (const hit of mergeSearchResults(localHits.value, matches.value).slice(0, 15)) {
-    const folder = hit.type === 'folder',
-      file = hit.type === 'file' || hit.type === 'office';
-    list.push({
-      key: 'hit:' + hit.id,
-      title: hit.title,
-      detail: hit.relativePath + (!hit.filenameMatch && hit.snippet ? ' · ' + hit.snippet : ''),
-      kind: folder ? '目录' : file ? '文件' : '笔记',
-      icon: folder ? 'folder' : 'file',
-      run: () => emit('open', hit, query),
-    });
-  }
-  for (const t of tasks.value)
-    list.push({
+  const hits = mergeSearchResults(localHits.value, matches.value);
+  group(
+    '笔记与文件',
+    hits.slice(0, limits.value.hits).map((hit) => {
+      const folder = hit.type === 'folder',
+        file = hit.type === 'file' || hit.type === 'office';
+      return {
+        key: 'hit:' + hit.id,
+        title: hit.title,
+        detail: hit.relativePath + (!hit.filenameMatch && hit.snippet ? ' · ' + hit.snippet : ''),
+        kind: folder ? '目录' : file ? '文件' : '笔记',
+        icon: folder ? 'folder' : 'file',
+        run: () => emit('open', hit, query),
+      };
+    }),
+    'hits',
+    undefined,
+    hits.length > limits.value.hits || !!noteCursor.value,
+  );
+  group(
+    '任务',
+    tasks.value.map((t) => ({
       key: 'task:' + t.task,
       title: t.title,
       detail: [t.status === 'done' ? '已完成' : '待处理', t.date].filter(Boolean).join(' · '),
       kind: '任务',
       icon: 'task',
       run: () => emit('task', t),
-    });
-  for (const [id, name, icon] of actions) {
+    })),
+    'tasks',
+    taskTotal.value,
+  );
+  const actionRows: Choice[] = [];
+  const available = needle
+    ? actions
+    : [...actions].sort(
+        ([a], [b]) =>
+          Number(['note', 'task', 'daily', 'schedule', 'template', 'ai'].includes(b)) -
+          Number(['note', 'task', 'daily', 'schedule', 'template', 'ai'].includes(a)),
+      );
+  for (const [id, name, icon] of available) {
     if (scope.value !== 'all' && scope.value !== 'actions') break;
     if (id === 'settings' && needle === '设置') continue;
     if (id === 'linked' && !props.hasNote) continue;
@@ -228,7 +344,7 @@ const choices = computed(() => {
       !id.includes(query.toLowerCase())
     )
       continue;
-    list.push({
+    actionRows.push({
       key: id,
       title: name,
       detail: '',
@@ -238,7 +354,9 @@ const choices = computed(() => {
         id === 'task' || id === 'schedule' ? newTask('', id === 'schedule') : emit('command', id),
     });
   }
-  if (!needle && (scope.value === 'actions' || scope.value === 'all')) list.push(...destinations);
+  if (!needle && showActions) actionRows.push(...destinations);
+  if (needle) list.push(...actionRows);
+  else group('常用操作', actionRows.slice(0, limits.value.actions), 'actions', actionRows.length);
   if (query && (scope.value === 'all' || scope.value === 'tasks'))
     list.push({
       key: 'create',
@@ -417,9 +535,57 @@ async function saveTask() {
     writing.value = false;
   }
 }
+function textMatches(data: SearchOutput) {
+  return data.results.map((r) => ({
+    id: r.noteId,
+    title: r.title,
+    relativePath: r.relativePath,
+    line: r.matches[0]?.matchLine || r.matches[0]?.startLine || 1,
+    snippet: r.matches[0]?.snippet || '',
+  }));
+}
+async function nextPage(group: 'hits' | 'tasks', signal: AbortSignal) {
+  paging.value = group;
+  try {
+    if (group === 'tasks') {
+      const page = await api<NoteTaskPage>(
+        '/api/to-doo/note-tasks',
+        'POST',
+        { q: term.value, offset: tasks.value.length },
+        { signal },
+      );
+      if (signal.aborted) return;
+      if (page.version !== taskVersion || page.total !== taskTotal.value || !page.items.length) {
+        status.value = '任务已变化，请重新搜索以核对全部结果。';
+        taskTotal.value = tasks.value.length;
+        return;
+      }
+      tasks.value.push(...page.items);
+    } else {
+      const page = await api<SearchOutput>(
+        '/api/search/advanced',
+        'POST',
+        { query: term.value, mode: 'text', cursor: noteCursor.value },
+        { signal },
+      );
+      if (signal.aborted) return;
+      matches.value = mergeSearchResults(matches.value, textMatches(page));
+      noteCursor.value = page.nextCursor || '';
+    }
+  } catch {
+    if (!signal.aborted) status.value = '加载更多失败，请重试或重新搜索。';
+  } finally {
+    if (!signal.aborted) paging.value = '';
+  }
+}
 let manualSelection = false;
 watch([term, scope, creating], ([query, filter, editing], _, cleanup) => {
   manualSelection = false;
+  limits.value = { hits: 15, targets: 12, actions: 6 };
+  taskTotal.value = 0;
+  noteCursor.value = '';
+  paging.value = '';
+  request = undefined;
   active.value = 0;
   tasks.value = [];
   matches.value = [];
@@ -431,19 +597,15 @@ watch([term, scope, creating], ([query, filter, editing], _, cleanup) => {
   if (!loading.value) return;
   const controller = new AbortController(),
     signal = controller.signal;
+  request = signal;
   const timer = setTimeout(async () => {
     const noteRead =
       searchBody &&
       api<SearchOutput>('/api/search/advanced', 'POST', { query, mode: 'text' }, { signal })
         .then((data) => {
           if (signal.aborted) return;
-          matches.value = data.results.map((r) => ({
-            id: r.noteId,
-            title: r.title,
-            relativePath: r.relativePath,
-            line: r.matches[0]?.matchLine || r.matches[0]?.startLine || 1,
-            snippet: r.matches[0]?.snippet || '',
-          }));
+          matches.value = textMatches(data);
+          noteCursor.value = data.nextCursor || '';
           if (
             !matches.value.length &&
             data.reasons?.some((reason) =>
@@ -459,7 +621,10 @@ watch([term, scope, creating], ([query, filter, editing], _, cleanup) => {
       searchTasks &&
       api<NoteTaskPage>('/api/to-doo/note-tasks', 'POST', { q: query }, { signal })
         .then((p) => {
-          if (!signal.aborted) tasks.value = p.items;
+          if (signal.aborted) return;
+          tasks.value = p.items;
+          taskTotal.value = p.total;
+          taskVersion = p.version;
         })
         .catch(() => {
           if (!signal.aborted) status.value += ' 任务搜索暂不可用。';
@@ -504,7 +669,7 @@ function keydown(e: KeyboardEvent) {
   if (!count) return;
   manualSelection = true;
   active.value = (active.value + (e.key === 'ArrowDown' ? 1 : -1) + count) % count;
-  results.value?.children[active.value]?.scrollIntoView({ block: 'nearest' });
+  results.value?.querySelector('#quick-row-' + active.value)?.scrollIntoView({ block: 'nearest' });
 }
 onMounted(() => {
   void shortcuts?.refresh();
@@ -608,7 +773,11 @@ onMounted(() => {
             {{ name }}
           </button>
         </div>
-        <div class="hint" role="status">
+        <div
+          class="hint"
+          role="status"
+          :class="{ keysOnly: !loading && !status && choices.length }"
+        >
           {{
             loading
               ? '正在搜索…'
@@ -621,19 +790,23 @@ onMounted(() => {
           }}
         </div>
         <div id="quick-results" ref="results" role="listbox" aria-label="快捷搜索结果">
-          <button
-            type="button"
-            v-for="(item, i) of choices"
-            :key="item.key"
-            role="option"
-            :id="'quick-row-' + i"
-            :aria-selected="i === active"
-            @click="item.run()"
-          >
-            <Icon :name="item.icon" /><span
-              >{{ item.title }}<small v-if="item.detail">{{ item.detail }}</small></span
-            ><small>{{ item.kind }}</small>
-          </button>
+          <template v-for="(item, i) of choices" :key="item.key">
+            <div v-if="item.heading" class="result-section" role="presentation">
+              {{ item.heading }}
+            </div>
+            <button
+              type="button"
+              :class="{ more: item.kind === '更多' }"
+              role="option"
+              :id="'quick-row-' + i"
+              :aria-selected="i === active"
+              @click="item.run()"
+            >
+              <Icon :name="item.icon" /><span
+                >{{ item.title }}<small v-if="item.detail">{{ item.detail }}</small></span
+              ><small>{{ item.kind }}</small>
+            </button>
+          </template>
         </div>
       </template>
     </div>
@@ -725,5 +898,30 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+.result-section {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 10px 6px 4px;
+}
+.quick button.more {
+  color: var(--blue);
+  font-size: 14px;
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .keysOnly {
+    display: none;
+  }
+  .quick-scopes button {
+    min-height: 40px;
+  }
+  .quick button[role='option'] {
+    min-height: 44px;
+  }
+}
+@media (max-height: 500px) {
+  #quick-results {
+    max-height: 38dvh;
+  }
 }
 </style>

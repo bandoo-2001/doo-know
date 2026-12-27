@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue';
 import { api } from '../api';
+import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
 import ToolBuilder from './tools/ToolBuilder.vue';
+import ToolDesignHistory from './tools/ToolDesignHistory.vue';
 import ToolOptions from './tools/ToolOptions.vue';
 import Icon from '../components/Icon.vue';
 import { defaultProfile } from '../../../shared/personal-tools';
 import { themeColors } from './tools/presets';
 import { uuid, newField, newTable, enumValues } from './mini';
-import type { Studio, MiniField, MiniTable } from '../../../shared/studio';
+import type { Studio, MiniField, MiniTable, DeferredTables } from '../../../shared/studio';
 import {
   analysisMaxLength,
   applies,
@@ -30,10 +32,20 @@ import type { AiLaunch } from '../../../shared/ai-contracts';
 import { sha256Hex } from '../../../shared/sha256';
 const builder = ref<InstanceType<typeof ToolBuilder>>();
 const designing = ref(false);
+const designHistory = ref<InstanceType<typeof ToolDesignHistory>>();
+function designRestored(id:string) {
+  return run(async()=>{
+    await load();
+    if(!alive)return;
+    if(active.value?.id===id)select(items.value.find(item=>item.id===id),false);
+    message.value='已恢复工具展示配置，现有记录、字段、流程和授权均保留。';
+  },'read');
+}
 const props = defineProps<{
   scope: string;
   version: number;
   data: Studio;
+  deferred?: DeferredTables;
   saving: boolean;
   dirty: boolean;
   selected?: string;
@@ -54,7 +66,8 @@ const items = ref<SavedApp[]>([]),
   baseline = ref(''),
   secret = ref(''),
   message = ref(''),
-  busy = ref(false),
+  activity = ref<'read' | 'write'>(),
+  busy = computed(() => !!activity.value),
   outgoing = ref(false),
   preview = ref(''),
   drag = ref(-1),
@@ -91,7 +104,11 @@ const templates: Record<string, MiniField[]> = {
 };
 const tables = computed(() =>
   props.data.databases.flatMap((d) =>
-    d.tables.map((t) => ({ table: t, label: d.name + ' / ' + t.name })),
+    d.tables.map((t) => ({
+      table: t,
+      count: props.deferred?.[t.id]?.count ?? t.rows.length,
+      label: d.name + ' / ' + t.name,
+    })),
   ),
 );
 const table = computed(
@@ -151,6 +168,7 @@ const invalid = computed(() =>
     : '',
 );
 let alive = true;
+const readController = new AbortController();
 function clearPreview() {
   preview.value = '';
 }
@@ -184,7 +202,8 @@ function restoreSelection(id?: string) {
 }
 function hasUnsavedChanges() {
   return (
-    busy.value ||
+    designHistory.value?.isSaving() ||
+    activity.value === 'write' ||
     !!builder.value?.hasUnsavedChanges() ||
     dirtyConfig.value ||
     !!pending.value ||
@@ -197,7 +216,8 @@ function hasUnsavedChanges() {
 }
 function requestLeave() {
   return (
-    !busy.value &&
+    !designHistory.value?.isSaving() &&
+    activity.value !== 'write' &&
     !builder.value?.pending() &&
     (!hasUnsavedChanges() ||
       confirm('离开后会清空本页未保存的应用编辑、试填、AI 输入及入表草稿，继续吗？'))
@@ -224,16 +244,17 @@ function discardAnalysis(id: string) {
   if (confirm('确认放弃未提交的分析内容？')) delete analyses.value[id];
 }
 defineExpose({ requestLeave, hasUnsavedChanges });
-async function run(fn: () => Promise<void>) {
+// Block duplicate actions while reading, but only mutating work may block navigation.
+async function run(fn: () => Promise<void>, kind: 'read' | 'write' = 'write') {
   if (busy.value) return;
-  busy.value = true;
+  activity.value = kind;
   message.value = '';
   try {
     await fn();
   } catch (e) {
     message.value = e instanceof Error ? e.message : String(e);
   } finally {
-    busy.value = false;
+    activity.value = undefined;
   }
 }
 const inbox = ref<HTMLElement>();
@@ -268,13 +289,25 @@ async function cancelFlow(item: FlowItem) {
     eventNotice.value = '已取消剩余步骤，原记录仍保留。';
   });
 }
+function refreshTools() {
+  return run(async () => {
+    await load();
+    if (alive) emit('refresh');
+  }, 'read');
+}
 async function load() {
   const response = await api<{
     items: SavedApp[];
     events: FlowItem[];
     outgoing: boolean;
     receiver: string;
-  }>('/api/studio/apps' + (props.eventId ? '?event=' + encodeURIComponent(props.eventId) : ''));
+  }>(
+    '/api/studio/apps' + (props.eventId ? '?event=' + encodeURIComponent(props.eventId) : ''),
+    'GET',
+    undefined,
+    { signal: readController.signal },
+  );
+  if (!alive) return;
   items.value = response.items;
   events.value = response.events;
   outgoing.value = response.outgoing;
@@ -304,19 +337,20 @@ onMounted(() => {
       restoreSelection(props.selected);
       if (props.eventId) await locateEvent(props.eventId);
     }
-  });
+  }, 'read');
 });
 watch(() => props.selected, restoreSelection);
 watch(
   () => props.eventId,
   async (id) => {
     if (id && designing.value) builder.value?.discard();
-    if (id && !events.value.some((e) => e.id === id)) await run(load);
+    if (id && !events.value.some((e) => e.id === id)) await run(load, 'read');
     await locateEvent(id);
   },
 );
 onBeforeUnmount(() => {
   alive = false;
+  readController.abort();
   window.removeEventListener('message', incoming);
   clearPreview();
   secret.value = '';
@@ -330,9 +364,8 @@ function stage(target: MiniTable, spec: LightSpec, createTable: boolean) {
     }
     const db = { id: uuid(), name: spec.title, tables: [target] };
     if (
-      new TextEncoder().encode(
-        JSON.stringify({ ...props.data, databases: [...props.data.databases, db] }),
-      ).byteLength > 1800000
+      studioUsage({ ...props.data, databases: [...props.data.databases, db] }, props.deferred)
+        .total > studioLimit
     ) {
       message.value = '工作台容量不足，请精简数据';
       return;
@@ -624,7 +657,13 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
 </script>
 
 <template>
+  <ToolDesignHistory
+    ref="designHistory" :scope="scope"
+    :blocked="busy || dirty || saving || dirtyConfig || !!pending || hasTrial || !!builder?.hasUnsavedChanges()"
+    @restored="designRestored"
+  />
   <ToolBuilder
+    @history="(id) => designHistory?.show(id)"
     ref="builder"
     :tables="tables"
     :tools="items"
@@ -652,6 +691,7 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
         <Icon name="back" :size="15" />我的工具
       </button>
       <strong>{{ active.spec.title }} · 设计与授权</strong>
+      <button v-if="active.version && !saved?.changed" :disabled="busy||saving" type="button" @click="designHistory?.show(active.id)">设计历史</button>
       <button
         type="button"
         class="accent"
@@ -670,12 +710,7 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
         <button
           type="button"
           :disabled="busy || saving"
-          @click="
-            run(async () => {
-              await load();
-              emit('refresh');
-            })
-          "
+          @click="refreshTools"
           aria-label="刷新我的工具"
         >
           <Icon name="refresh" :size="16" />
@@ -702,13 +737,17 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
               <small
                 >{{ item.changed ? '需核对授权' : item.spec.published ? '表单已公开' : '私有工具' }}
                 ·
-                {{ tables.find((t) => t.table.id === item.spec.table)?.table.rows.length ?? '—' }}
+                {{ tables.find((t) => t.table.id === item.spec.table)?.count ?? '—' }}
                 条记录</small
               >
             </span>
             <Icon name="forward" :size="16" />
           </button>
           <div class="saved-tool-actions">
+            <button v-if="!item.changed" type="button" :aria-label="'设计历史 '+item.spec.title"
+              class="tool-setup" :disabled="busy||saving||builder?.pending()" @click="designHistory?.show(item.id)">
+              <Icon name="clock" :size="15"/> 设计历史
+            </button>
             <button
               v-if="!item.changed"
               type="button"
@@ -1118,7 +1157,7 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
       <p>
         仅处理当前已授权版本的事件。外部投递只包含事件、应用和记录标识。再次点击失败步骤会复用原请求标识。
       </p>
-      <button :disabled="busy" @click="run(load)">刷新步骤</button>
+      <button :disabled="busy" @click="run(load, 'read')">刷新步骤</button>
       <section v-for="id in orphanAnalyses" :key="id">
         <p role="alert">原流程已变更或暂未载入，以下内容尚未提交，请复制留存或刷新步骤。</p>
         <pre>{{ analyses[id] }}</pre>
@@ -1307,6 +1346,7 @@ async function processEvent(event: FlowItem, submitAnalysis = false) {
   color: var(--blue);
 }
 .tool-shelf .tool-setup {
+  padding-inline: 6px;
   margin-left: auto;
   color: var(--muted);
   font-size: 13px;

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { Studio } from '../../../shared/studio';
 import type { NoteDocument } from '../../../shared/contracts';
 import type { InboxItem } from './inbox';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { uuid } from './mini';
 import { pageMemory } from './page-memory';
 import PageState from '../components/PageState.vue';
@@ -57,6 +57,37 @@ const filtered = computed(() => {
 });
 watch([query, unassigned, scope], () => (limit.value = 25));
 const selected = ref<string[]>([]);
+const list = ref<HTMLElement>();
+const removedSelection = ref('');
+watch(
+  () => props.items,
+  (items) => {
+    const available = new Set(items.map((item) => item.key));
+    // Keep a surviving item at its previous visual position when a new note
+    // arrives above the viewport. Let native scroll anchoring take effect first.
+    const scroller = list.value?.closest('main');
+    if (scroller && scroller.scrollTop > 8) {
+      const top = scroller.getBoundingClientRect().top;
+      const anchor = Array.from(list.value!.querySelectorAll<HTMLElement>('[data-inbox-key]')).find(
+        (el) => available.has(el.dataset.inboxKey!) && el.getBoundingClientRect().bottom > top,
+      );
+      if (anchor) {
+        const before = anchor.getBoundingClientRect().top;
+        void nextTick(() => {
+          if (anchor.isConnected && scroller.contains(anchor))
+            scroller.scrollTop += anchor.getBoundingClientRect().top - before;
+        });
+      }
+    }
+    if (!selected.value.length) return;
+    const kept = selected.value.filter((id) => available.has(id));
+    if (kept.length !== selected.value.length) {
+      removedSelection.value =
+        selected.value.length - kept.length + ' 项已移出收集箱，已取消相应勾选。';
+      selected.value = kept;
+    }
+  },
+);
 const visibleItems = computed(() => filtered.value.slice(0, limit.value));
 const selection = computed(() => {
   const selectedKeys = new Set(selected.value);
@@ -256,37 +287,97 @@ function readLater(item: InboxItem) {
   batch('reading', [item]);
   selected.value = previous;
 }
-let pending: { title: string; markdown: string; sourceUrl: string; requestId: string } | undefined;
+const draftMemory = pageMemory(props.scope, 'idea');
+const pendingId = ref('');
+const draftStored = ref(false);
+const restored = ref(false);
+const draftActive = computed(() => !!(title.value || idea.value || pendingId.value));
+try {
+  const previous = JSON.parse(draftMemory.read() || 'null');
+  if (
+    previous &&
+    typeof previous.title === 'string' &&
+    previous.title.length <= 120 &&
+    typeof previous.idea === 'string' &&
+    previous.idea.length <= 32000 &&
+    typeof previous.pendingId === 'string' &&
+    (!previous.pendingId || /^[\da-f-]{36}$/i.test(previous.pendingId))
+  ) {
+    title.value = previous.title;
+    idea.value = previous.idea;
+    pendingId.value = previous.pendingId;
+    restored.value = draftStored.value = true;
+  }
+} catch {
+  /* Ignore invalid browser data. */
+}
+function stashIdea() {
+  draftStored.value = draftMemory.write(
+    draftActive.value
+      ? JSON.stringify({ title: title.value, idea: idea.value, pendingId: pendingId.value })
+      : undefined,
+  );
+  if (!draftActive.value) restored.value = false;
+}
+watch([title, idea], stashIdea, { flush: 'sync' });
+function discardIdea() {
+  if (
+    sending.value ||
+    !confirm(
+      pendingId.value
+        ? '上次保存可能已完成。确认已核对收集箱并清除本机草稿？已保存笔记不会被删除。'
+        : '清除这条尚未提交的想法？',
+    )
+  )
+    return;
+  pendingId.value = title.value = idea.value = error.value = '';
+  stashIdea();
+}
 async function capture() {
   const markdown = idea.value.trim(),
     name = title.value.trim() || '随手想法';
   if (!markdown || sending.value) return;
-  if (!pending || pending.title !== name || pending.markdown !== markdown)
-    pending = { title: name, markdown, sourceUrl: '', requestId: uuid() };
+  pendingId.value ||= uuid();
+  stashIdea();
   sending.value = true;
   message.value = error.value = '';
   try {
-    const note = await api<NoteDocument>('/api/web-capture/save', 'POST', pending);
+    const note = await api<NoteDocument>('/api/web-capture/save', 'POST', {
+      title: name,
+      markdown,
+      sourceUrl: '',
+      requestId: pendingId.value,
+    });
+    pendingId.value = '';
     title.value = idea.value = '';
-    pending = undefined;
     message.value = '已保存到 ' + note.relativePath;
     emit('updated', note.id);
   } catch (e) {
-    error.value = String(e) + '。如未收到回执，保持内容不变再次提交可核对原请求。';
+    if (e instanceof ApiError && [400, 413, 422].includes(e.status)) {
+      pendingId.value = '';
+      stashIdea();
+    }
+    error.value = e instanceof Error ? e.message : '保存未完成，请重试';
   } finally {
     sending.value = false;
   }
 }
-const hasUnsavedChanges = () => !!(title.value || idea.value || sending.value);
+const hasUnsavedChanges = () => draftActive.value || sending.value;
 defineExpose({
   hasUnsavedChanges,
   requestLeave: () =>
-    !sending.value && (!hasUnsavedChanges() || confirm('放弃收集箱里的未保存想法？')),
+    !sending.value &&
+    (!hasUnsavedChanges() ||
+      confirm(
+        draftStored.value
+          ? '想法已暂存，可在当前标签页继续，确认离开？'
+          : '本机暂存失败，确认放弃未保存的想法？',
+      )),
 });
 </script>
 
 <template>
-  <section class="inbox-view">
+  <section class="inbox-view" ref="list">
     <div class="ui-section-heading">
       <h3 class="section-title">统一收集箱</h3>
       <span class="hint">00-Inbox · 未分配清单的任务</span>
@@ -297,6 +388,7 @@ defineExpose({
         placeholder="想法标题（可选）"
         v-model="title"
         maxlength="120"
+        :readonly="!!pendingId"
         :disabled="sending"
       />
       <textarea
@@ -305,17 +397,26 @@ defineExpose({
         rows="1"
         :class="{ expanded: !!idea }"
         v-model="idea"
+        :readonly="!!pendingId"
         :disabled="sending"
         maxlength="32000"
       />
       <div class="ui-toolbar">
         <button type="submit" class="accent" :disabled="sending || !idea.trim()">
-          {{ sending ? '保存中…' : '保存想法' }}
+          {{ sending ? '保存中…' : pendingId ? '核对原请求' : '保存想法' }}
         </button>
         <button type="button" @click="emit('quick', 'clip')">剪藏网页</button>
         <button type="button" @click="emit('quick', 'task')">新建任务</button>
       </div>
     </form>
+    <div v-if="draftActive && !sending" class="ui-toolbar idea-recovery">
+      <span v-if="pendingId" role="status">上次提交结果待核对，将沿用原请求，避免重复创建。</span>
+      <span v-else-if="draftStored" class="hint" role="status">{{
+        restored ? '已恢复本页草稿' : '已暂存到当前标签页'
+      }}</span>
+      <span v-if="!draftStored" role="alert">浏览器未能暂存，请先复制正文再离开。</span>
+      <button class="quiet" @click="discardIdea">清除想法草稿</button>
+    </div>
     <div v-if="items.length || filtering" class="line inbox-filters">
       <input
         type="search"
@@ -359,7 +460,12 @@ defineExpose({
       </div>
       <template v-if="selection.length">
         <button class="quiet" @click="clearSelected">清空已选</button>
-        <button v-if="choices.length" :disabled="batchBusy || !project" class="accent" @click="batch('project')">
+        <button
+          v-if="choices.length"
+          :disabled="batchBusy || !project"
+          class="accent"
+          @click="batch('project')"
+        >
           {{ project ? '批量关联项目' : '请先选项目' }}
         </button>
         <button :disabled="batchBusy" @click="batch('reading')">批量稍后阅读</button>
@@ -374,6 +480,9 @@ defineExpose({
       <summary>分流明细 · {{ report.length }} 项</summary>
       <p v-for="(line, i) in report" :key="i">{{ line }}</p>
     </details>
+    <p v-if="removedSelection" role="status">
+      {{ removedSelection }} <button class="quiet" @click="removedSelection = ''">知道了</button>
+    </p>
     <p role="alert" v-if="error">{{ error }}</p>
     <p role="status" v-else-if="message">{{ message }}</p>
     <PageState
@@ -386,7 +495,7 @@ defineExpose({
           : '在上方记下想法，或把笔记和文件放入 00-Inbox。收集后可关联项目、加入阅读列表或生成任务草稿。'
       "
     />
-    <article v-for="item in visibleItems" class="tile" :key="item.key">
+    <article v-for="item in visibleItems" class="tile" :key="item.key" :data-inbox-key="item.key">
       <label class="item-select">
         <input
           type="checkbox"

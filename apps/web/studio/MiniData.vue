@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import PageState from '../components/PageState.vue';
+import MiniNameDialog from './MiniNameDialog.vue';
+import MiniCellText from './MiniCellText.vue';
+import BatchRecords from './BatchRecords.vue';
+import BatchUndo from './BatchUndo.vue';
+import { canFill, countRowReferences, type BatchFill } from '../../../shared/mini-batch';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import Icon from '../components/Icon.vue';
-import type { MiniResult } from '../../../shared/mini-query';
+import { pageable, queryTable, miniPageSize, type MiniResult } from '../../../shared/mini-query';
 import { api } from '../api';
 import {
   removalImpact,
   studioLimit,
+  studioUsage,
   type StudioDependencies,
 } from '../../../shared/studio-integrity';
 import RecordActions from './RecordActions.vue';
@@ -14,6 +20,7 @@ import {
   fieldKinds,
   studioSchema,
   type Studio,
+  type DeferredTables,
   type MiniField,
   type MiniRow,
   type MiniTable,
@@ -52,6 +59,8 @@ import {
 type MiniLocation = { database?: string; table?: string; savedView?: string };
 const props = defineProps<{
   data: Studio;
+  deferred?: DeferredTables;
+  hydrate?: (table?: string) => Promise<void>;
   version?: number;
   dirty?: boolean;
   scope: string;
@@ -62,6 +71,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   save: [];
+  refresh: [];
   design: [id: string];
   link: [id: string];
   locate: [next: MiniLocation & { database: string }, replace?: boolean];
@@ -92,6 +102,9 @@ const pending = ref<MiniRow[]>([]),
   transfer = ref<ReturnType<typeof prepareMiniTransfer>>(),
   undoGuards = ref(false),
   reading = ref(false);
+const naming = ref<InstanceType<typeof MiniNameDialog>>();
+const batchOpen = ref(false);
+const batchBusy = ref(false);
 const rowForm = ref<HTMLFormElement>(),
   fieldForm = ref<HTMLFormElement>(),
   badField = ref('');
@@ -113,8 +126,40 @@ const dependencyView = ref<ReturnType<typeof removalImpact>>();
 const dependencyBox = ref<HTMLElement>();
 const dependencyFailure = ref('');
 const targetLabel = ref('');
+const hydrating = ref(false);
+const rowCount = computed(() =>
+  table.value ? (props.deferred?.[table.value.id]?.count ?? table.value.rows.length) : 0,
+);
+const windowed = computed(
+  () => !!table.value && rowCount.value > miniPageSize && pageable(table.value, view.value),
+);
+const needsTable = computed(
+  () => !!table.value && !!props.deferred?.[table.value.id] && !windowed.value,
+);
+const offset = ref(0);
+const retryQuery = ref(0);
+const pageNav = ref<HTMLElement>();
+const loadError = ref('');
+async function ensureRows(id?: string): Promise<boolean> {
+  if (!props.deferred || (id && !props.deferred[id])) return true;
+  if (!props.hydrate || hydrating.value || props.saving) return false;
+  const token = readGeneration;
+  loadError.value = '';
+  hydrating.value = true;
+  try {
+    await props.hydrate(id);
+    await nextTick();
+    if (id ? props.deferred?.[id] : props.deferred) throw Error('载入不完整，请刷新后重新核对。');
+    return token === readGeneration;
+  } catch (error) {
+    if (token === readGeneration) loadError.value = (error as Error).message;
+    return false;
+  } finally {
+    hydrating.value = false;
+  }
+}
 async function inspectRemoval(target: Parameters<typeof removalImpact>[1], label: string) {
-  if (checking.value || props.saving) return;
+  if (checking.value || props.saving || !(await ensureRows())) return;
   const before = JSON.stringify(props.data.databases);
   const generation = readGeneration;
   const scope = props.scope;
@@ -156,7 +201,7 @@ function locateReference(id: string, fieldId: string) {
   );
 }
 const allocation = (databases: Studio['databases']) =>
-  new TextEncoder().encode(JSON.stringify({ ...props.data, databases })).byteLength;
+  studioUsage({ ...props.data, databases }, props.deferred).total;
 const importUsage = computed(() => {
   if (transfer.value) return allocation([...props.data.databases, ...transfer.value.databases]);
   if (!pending.value.length || !table.value) return 0;
@@ -215,19 +260,17 @@ const selectedDate = computed(
   () => dateFields.value.find((f) => f.id === view.value.group) || dateFields.value[0],
 );
 const dateFields = computed(() => table.value?.fields.filter((f) => f.kind === '日期') || []);
-// Link and attachment labels depend on the current tree. Those views, unsaved
-// changes and small tables always stay local; only query committed ordinary tables.
+// A window is deliberately kept outside the mutable studio snapshot. A table
+// must be hydrated at the same revision before any edits to its rows or schema.
 const remoteQuery = computed(() => {
   const t = table.value;
   if (
     !t ||
-    t.rows.length < 250 ||
+    !windowed.value ||
+    !props.deferred?.[t.id] ||
     !props.version ||
     props.saving ||
-    props.dirty ||
-    view.value.group ||
-    !['表格', '卡片'].includes(view.value.mode) ||
-    t.fields.some((f) => f.kind === '关联' || f.kind === '附件')
+    unavailable.value
   )
     return;
   return {
@@ -235,15 +278,37 @@ const remoteQuery = computed(() => {
     version: props.version,
     table: t.id,
     view: { ...view.value },
-    limit: Math.min(10000, limit.value),
+    limit: miniPageSize,
+    offset: offset.value,
   };
 });
-const matched = ref<MiniResult>();
+const fetched = ref<MiniResult>();
+const matched = computed(() => {
+  if (!windowed.value) return;
+  if (props.deferred?.[table.value.id]) return fetched.value;
+  return queryTable(table.value, view.value, props.version ?? 0, miniPageSize, offset.value);
+});
 const queryHint = ref('');
+const queryFailed = ref(false);
 watch(
-  remoteQuery,
-  (input, _, cleanup) => {
-    matched.value = undefined;
+  () => matched.value?.total,
+  (total) => {
+    if (total !== undefined && offset.value && offset.value >= total)
+      offset.value = Math.max(0, Math.floor((total - 1) / miniPageSize) * miniPageSize);
+  },
+);
+function turnPage(step: number) {
+  if (!matched.value) return;
+  const next = offset.value + step * miniPageSize;
+  if (next < 0 || next >= matched.value.total) return;
+  pageNav.value?.scrollIntoView({ block: 'nearest' });
+  offset.value = next;
+}
+watch(
+  [remoteQuery, retryQuery],
+  ([input], _, cleanup) => {
+    fetched.value = undefined;
+    queryFailed.value = false;
     queryHint.value = '';
     if (!input) return;
     const controller = new AbortController();
@@ -253,12 +318,22 @@ watch(
         const result = await api<MiniResult>('/api/studio/query', 'POST', input, {
           signal: controller.signal,
         });
-        if (controller.signal.aborted || result.version !== input.version) return;
-        matched.value = result;
+        if (controller.signal.aborted) return;
+        if (
+          result.version !== input.version ||
+          result.offset !== input.offset ||
+          !result.rows ||
+          result.rows.length !== result.ids.length ||
+          result.rows.some((row, i) => row.id !== result.ids[i])
+        )
+          throw Error('返回页已变化，请刷新核对。');
+        fetched.value = result;
         queryHint.value = '已匹配 ' + result.total + ' 条';
-      } catch {
-        if (!controller.signal.aborted)
-          queryHint.value = '查询暂不可用，显示本页快照，请刷新核对。';
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          queryHint.value = '未能读取本页。' + (error as Error).message;
+          queryFailed.value = true;
+        }
       }
     }, 140);
     cleanup(() => {
@@ -271,12 +346,7 @@ watch(
 const rows = computed(() => {
   const t = table.value;
   if (!t) return [];
-  if (!matched.value)
-    return remoteQuery.value && queryHint.value === '正在查询…'
-      ? []
-      : orderedRows(t, view.value, show);
-  const index = new Map(t.rows.map((r) => [r.id, r]));
-  return matched.value.ids.map((id) => index.get(id)).filter((r): r is MiniRow => !!r);
+  return windowed.value ? matched.value?.rows || [] : orderedRows(t, view.value, show);
 });
 const usedDates = computed(() => {
   const f = selectedDate.value;
@@ -288,7 +358,18 @@ const usedDates = computed(() => {
 const dayCells = computed(() => monthGrid(month.value));
 const today = () => currentMonth() + '-' + String(new Date().getDate()).padStart(2, '0');
 const filePaths = computed(() => new Set(props.files));
-const linkOptions = computed(() => miniLinks(props.data.databases, props.links));
+const linkOptions = computed(() => {
+  const links = miniLinks(props.data.databases, props.links);
+  for (const database of props.data.databases) {
+    for (const t of database.tables) {
+      const labels = props.deferred?.[t.id]?.labels;
+      if (labels)
+        for (const [id, title] of Object.entries(labels))
+          links.set('row:' + id, database.name + ' / ' + t.name + ' · ' + title);
+    }
+  }
+  return links;
+});
 const references = computed(
   () =>
     transfer.value?.references ||
@@ -324,6 +405,9 @@ const recordDirty = computed(
 );
 function hasUnsavedChanges() {
   return (
+    !!naming.value?.opened ||
+    batchBusy.value ||
+    batchOpen.value ||
     reading.value ||
     !!transfer.value ||
     !!pending.value.length ||
@@ -333,12 +417,18 @@ function hasUnsavedChanges() {
 }
 function requestLeave() {
   return (
-    !checking.value && (!hasUnsavedChanges() || confirm('放弃未保存的字段、记录或待导入数据？'))
+    !checking.value &&
+    !batchBusy.value &&
+    (!hasUnsavedChanges() || confirm('放弃未保存的字段、记录或待导入数据？'))
   );
 }
 defineExpose({ hasUnsavedChanges, requestLeave });
 function resetTable() {
   dismissImpact();
+  offset.value = 0;
+  naming.value?.cancel();
+  batchOpen.value = false;
+  loadError.value = '';
   ++readGeneration;
   reading.value = false;
   edit.value = undefined;
@@ -495,8 +585,16 @@ watch(
   { immediate: true },
 );
 watch(
-  () => [view.value.mode, view.value.group, view.value.filter],
+  [() => table.value?.id, needsTable, unavailable, () => props.saving, hydrating],
+  ([id, needed, missing, saving, loading]) => {
+    if (id && needed && !missing && !saving && !loading && !loadError.value) void ensureRows(id);
+  },
+  { immediate: true },
+);
+watch(
+  () => [view.value.mode, view.value.group, view.value.filter, view.value.sort, view.value.desc],
   () => {
+    offset.value = 0;
     limit.value = 50;
     groupLimit.value = 24;
     day.value = '';
@@ -519,36 +617,27 @@ function switchContext(event: Event, kind: '库' | '表') {
     kind === '库' ? { database: select.value } : { database: db.value.id, table: select.value },
   );
 }
-function readName(promptText: string, used: string[], original = '') {
-  const name = prompt(promptText, original)?.trim();
-  if (!name) return;
-  if (name.length > 120 || /[\r\n\t]/.test(name) || (name !== original && used.includes(name))) {
-    message.value = '名称不能重复，请填写 1 至 120 字符的单行内容';
-    return;
-  }
-  return name;
-}
 function fit(databases: Studio['databases']) {
   const bytes = allocation(databases);
   if (bytes > studioLimit) {
     message.value =
-      '此次修改将超过工作台的 1.8 MB 限制，超出 ' +
+      '此次修改将超过工作台的 8 MB 限制，超出 ' +
       (bytes - studioLimit).toLocaleString() +
       ' 字节，请先缩减记录。';
     return false;
   }
   return true;
 }
-function createDb() {
+async function createDb() {
   if (!requestLeave()) return;
   if (props.data.databases.length >= 100) {
     message.value = '最多可建 100 个数据库';
     return;
   }
-  const name = readName(
-    '数据库名称',
-    props.data.databases.map((d) => d.name),
-  );
+  const name = await naming.value?.ask({
+    title: '数据库名称',
+    used: props.data.databases.map((d) => d.name),
+  });
   if (!name) return;
   const item = { id: uuid(), name, tables: [newTable('资料')] };
   if (!fit([...props.data.databases, item])) return;
@@ -556,16 +645,16 @@ function createDb() {
   openLocation({ database: item.id, table: item.tables[0].id });
   emit('save');
 }
-function createTable() {
+async function createTable() {
   if (!requestLeave()) return;
   if (db.value.tables.length >= 60) {
     message.value = '每库最多可建 60 张表';
     return;
   }
-  const name = readName(
-    '新表名称',
-    db.value.tables.map((t) => t.name),
-  );
+  const name = await naming.value?.ask({
+    title: '新表名称',
+    used: db.value.tables.map((t) => t.name),
+  });
   if (!name) return;
   const t = newTable(name);
   if (
@@ -580,14 +669,15 @@ function createTable() {
   openLocation({ database: db.value.id, table: t.id });
   emit('save');
 }
-function rename(kind: '库' | '表') {
+async function rename(kind: '库' | '表') {
+  if (!(await ensureRows(kind === '库' ? undefined : table.value.id))) return;
   const target = kind === '库' ? db.value : table.value;
   const scope = kind === '库' ? props.data.databases : db.value.tables;
-  const name = readName(
-    '重命名' + kind,
-    scope.map((e) => e.name),
-    target.name,
-  );
+  const name = await naming.value?.ask({
+    title: '重命名' + kind,
+    used: scope.map((e) => e.name),
+    original: target.name,
+  });
   if (!name || name === target.name) return;
   target.name = name;
   emit('save');
@@ -602,17 +692,28 @@ async function remove(kind: '库' | '表') {
     ))
   )
     return;
-  if (
-    prompt('将删除其中的全部记录，关联和表单可能失效。请输入「' + target.name + '」确认删除。') !==
-    target.name
-  )
-    return;
+  const answer = await naming.value?.ask({
+    title: '确认删除' + kind,
+    remove: {
+      name: target.name,
+      rows:
+        'tables' in target
+          ? target.tables.reduce((sum, t) => sum + t.rows.length, 0)
+          : target.rows.length,
+      tables: 'tables' in target ? target.tables.length : undefined,
+    },
+  });
+  if (answer !== target.name || target !== (kind === '库' ? db.value : table.value)) return;
   if (kind === '库') props.data.databases = props.data.databases.filter((d) => d.id !== target.id);
   else db.value.tables = db.value.tables.filter((t) => t.id !== target.id);
   openLocation({ database: db.value?.id, table: table.value?.id }, true);
   emit('save');
 }
 function commit(next: MiniTable) {
+  if (props.deferred?.[next.id] || table.value.id !== next.id) {
+    message.value = '数据表尚未完整载入，未提交本次修改。';
+    return false;
+  }
   const issue = miniTableIssue(next);
   if (issue) {
     message.value = issue;
@@ -636,6 +737,7 @@ function editField(f: MiniField) {
   void nextTick(() => fieldForm.value?.querySelector('input')?.focus());
 }
 async function changeSchema(remove = false) {
+  if (!(await ensureRows(table.value.id))) return;
   if (edit.value || pending.value.length || reading.value || transfer.value) {
     message.value = '请先完成当前录入或导入';
     return;
@@ -681,8 +783,10 @@ async function changeSchema(remove = false) {
     message.value = e instanceof Error ? e.message : String(e);
   }
 }
-function begin(row?: MiniRow, seed?: { field: MiniField; value: string }) {
+async function begin(row?: MiniRow, seed?: { field: MiniField; value: string }) {
   if (reading.value || pending.value.length || transfer.value) return;
+  const full = table.value.fields.some((f) => f.kind === '关联');
+  if (!(await ensureRows(full ? undefined : table.value.id))) return;
   if (tools.value && !fieldDirty.value) tools.value.open = false;
   if (recordDirty.value && !confirm('放弃这条未保存的记录？')) return;
   const draft = row
@@ -743,13 +847,17 @@ function show(row: MiniRow, f?: MiniField): string {
 function attachmentUrl(path: string) {
   return '/api/library-files/download?' + new URLSearchParams({ path });
 }
-function linked(value: string) {
+async function linked(value: string) {
   if (!value || !linkOptions.value.has(value)) return;
   if (!value.startsWith('row:')) {
     emit('link', value);
     return;
   }
   if (!requestLeave()) return;
+  const target = Object.entries(props.deferred ?? {}).find(
+    ([, info]) => info.labels?.[value.slice(4)],
+  );
+  if (target && !(await ensureRows(target[0]))) return;
   for (const database of props.data.databases)
     for (const t of database.tables) {
       const row = t.rows.find((r) => 'row:' + r.id === value);
@@ -792,6 +900,10 @@ const cardFields = computed(() =>
 function headline(row: MiniRow) {
   return show(row, headlineField.value) || '未命名记录';
 }
+function shortName(value: string) {
+  if (value.length <= 72) return value;
+  return value.slice(0, /[\uD800-\uDBFF]/.test(value[71]) ? 71 : 72) + '…';
+}
 const groupField = computed(
   () =>
     table.value?.fields.find((f) => f.id === view.value.group) ||
@@ -801,6 +913,36 @@ const canDrop = computed(
   () =>
     view.value.mode === '看板' && groupField.value?.kind === '枚举' && !edit.value && !props.saving,
 );
+const batchRows = computed(() =>
+  view.value.mode === '日历'
+    ? groups.value.flatMap((group) => group.items)
+    : orderedRows(table.value, view.value, show),
+);
+const rowReferences = computed(() => countRowReferences(props.data.databases, table.value.rows));
+async function openBatch() {
+  if (hasUnsavedChanges() || props.dirty || props.saving || !(await ensureRows())) return;
+  if (edit.value || hasUnsavedChanges() || props.saving || props.dirty) return;
+  if (!batchRows.value.length) {
+    message.value = '没有可编辑的记录，请调整筛选条件。';
+    return;
+  }
+  batchOpen.value = true;
+}
+async function applyBatch(change: BatchFill) {
+  if (props.saving || props.dirty || props.deferred || !batchOpen.value || batchBusy.value)
+    throw Error('请先核对本页修改，重新打开批量编辑。');
+  batchBusy.value = true;
+  try {
+    await api('/api/studio/tables/' + encodeURIComponent(table.value.id) + '/batch', 'POST', {
+      ...change,
+      scope: props.scope,
+      studioVersion: props.version,
+    });
+    emit('refresh');
+  } finally {
+    batchBusy.value = false;
+  }
+}
 const groups = computed(() => {
   if (view.value.mode === '日历') {
     if (!selectedDate.value) return [];
@@ -840,16 +982,21 @@ function drop(key: string) {
     rows: t.rows.map((r) => (r.id === id ? { ...r, cells: { ...r.cells, [f.id]: key } } : r)),
   });
 }
-function saveView() {
-  const name = readName('保存视图名称', [], view.value.name === '默认' ? '' : view.value.name);
-  if (!name) return;
+async function saveView() {
   const t = table.value;
-  if (t.views.some((v) => v.name === name) && !confirm('覆盖已保存的视图「' + name + '」？'))
-    return;
+  if (!(await ensureRows(t.id))) return;
+  const name = await naming.value?.ask({
+    title: '保存视图名称',
+    used: t.views.map((v) => v.name),
+    original: view.value.name === '默认' ? '' : view.value.name,
+    view: true,
+  });
+  if (!name || t !== table.value) return;
   const item = { ...view.value, name };
   if (commit({ ...t, views: [...t.views.filter((v) => v.name !== name), item] })) chooseView(item);
 }
-function removeView(v: MiniView) {
+async function removeView(v: MiniView) {
+  if (!(await ensureRows(table.value.id))) return;
   if (!confirm('移除视图「' + v.name + '」？表内记录保留。')) return;
   const t = table.value;
   if (
@@ -872,6 +1019,7 @@ async function ingest(event: Event) {
     edit.value
   )
     return;
+  if (!(await ensureRows())) return;
   const generation = ++readGeneration;
   pending.value = [];
   reading.value = true;
@@ -903,7 +1051,16 @@ async function ingest(event: Event) {
     if (generation === readGeneration) reading.value = false;
   }
 }
-function exportTransfer() {
+async function exportTable(format: string) {
+  const t = table.value;
+  if (!(await ensureRows(t.id))) return;
+  try {
+    await exportData(t, format);
+  } catch (e) {
+    message.value = String(e);
+  }
+}
+async function exportTransfer() {
   if (
     !confirm(
       '将全部 ' +
@@ -912,6 +1069,7 @@ function exportTransfer() {
     )
   )
     return;
+  if (!(await ensureRows())) return;
   download(
     new Blob([miniTransferJson(props.data.databases)], { type: 'application/json' }),
     'DooKnow-关联数据库.json',
@@ -938,8 +1096,16 @@ function commitImport() {
 </script>
 
 <template>
-  <section ref="panel" class="mini-data">
+  <section ref="panel" class="mini-data" :inert="batchBusy && !batchOpen">
+    <MiniNameDialog ref="naming" />
+    <p v-if="hydrating" role="status">正在载入所需记录…</p>
+    <p v-else-if="loadError" role="alert">
+      {{ loadError }}
+      <button v-if="needsTable" type="button" @click="ensureRows(table.id)">重试载入</button>
+      <button v-else type="button" @click="loadError = ''">关闭提示</button>
+    </p>
     <small role="status" v-if="queryHint">{{ queryHint }}</small>
+    <button type="button" v-if="queryFailed" @click="retryQuery++">重试本页</button>
     <p v-if="checking" role="status">正在检查引用、轻应用和待处理流程…</p>
     <section
       class="ui-panel dependency-warning"
@@ -1021,7 +1187,11 @@ function commitImport() {
       v-if="!unavailable && !table"
       icon="table"
       :title="db ? '导入已有数据库' : '创建第一张表'"
-      :description="db ? '导入会创建新库，保留原有数据。' : '新建数据库后即可填写资料，也可以导入 2 MB 以内的关联数据库 JSON 文件。'"
+      :description="
+        db
+          ? '导入会创建新库，保留原有数据。'
+          : '新建数据库后即可填写资料，也可以导入 2 MB 以内的关联数据库 JSON 文件。'
+      "
     >
       <button v-if="!db" class="accent" @click="createDb">新建数据库</button>
       <label class="mini-import" :class="{ disabled: reading || transfer || saving }">
@@ -1080,7 +1250,7 @@ function commitImport() {
       </button>
       <button @click="transfer = undefined">取消数据库导入</button>
     </div>
-    <template v-if="!unavailable && table">
+    <template v-if="!unavailable && table && !needsTable">
       <details ref="tools" class="mini-tools">
         <summary class="mini-tools-title" title="库表管理、嵌入、字段与导入导出">
           <Icon name="settings" :size="16" />
@@ -1194,7 +1364,7 @@ function commitImport() {
             <button
               v-for="format in ['csv', 'xlsx', 'json']"
               :key="format"
-              @click="exportData(table, format).catch((e) => (message = String(e)))"
+              @click="exportTable(format)"
             >
               导出 {{ format }}
             </button>
@@ -1445,12 +1615,60 @@ function commitImport() {
         </template>
       </template>
       <p v-if="canDrop">将卡片拖到另一列即可修改枚举值，也可以点击「修改」选择新值。</p>
-      <p v-if="!groups.length && view.mode !== '日历'" class="mini-empty">
-        {{
-          table.rows.length
-            ? '暂无匹配记录，请调整筛选条件。'
-            : '暂无记录，点击「录入记录」开始填写。'
-        }}
+      <div class="ui-toolbar mini-bulk" v-if="rowCount && table.fields.some(canFill)">
+        <button
+          type="button"
+          :disabled="
+            saving ||
+            hydrating ||
+            dirty ||
+            !!edit ||
+            hasUnsavedChanges() ||
+            (windowed && !matched?.total)
+          "
+          @click="openBatch"
+        >
+          批量编辑与查重
+        </button>
+        <span class="hint" v-if="hasFilters">按当前筛选结果选择记录</span>
+      </div>
+      <BatchUndo
+        :key="table.id"
+        :scope="scope"
+        :table="table.id"
+        :revision="version"
+        :fields="table.fields"
+        :disabled="!!(saving || dirty || hydrating || edit || hasUnsavedChanges())"
+        @pending="batchBusy = $event"
+        @refresh="emit('refresh')"
+      />
+      <BatchRecords
+        v-if="batchOpen"
+        :rows="batchRows"
+        :page-ids="matched?.ids"
+        :fields="table.fields"
+        :references="rowReferences"
+        :submit="applyBatch"
+        @close="batchOpen = false"
+      />
+      <nav
+        class="mini-pages"
+        ref="pageNav"
+        aria-label="数据表分页"
+        v-if="windowed && matched?.total"
+      >
+        <button type="button" @click="turnPage(-1)" :disabled="!offset">上一页</button>
+        <span>{{ offset + 1 }}–{{ offset + rows.length }} / {{ matched.total }} 条</span>
+        <button
+          type="button"
+          @click="turnPage(1)"
+          :disabled="offset + rows.length >= matched.total"
+        >
+          下一页
+        </button>
+      </nav>
+      <p v-if="!groups.length && view.mode !== '日历' && (!windowed || matched)" class="mini-empty">
+        {{ rowCount ? '暂无匹配记录，请调整筛选条件。' : '暂无记录，点击「录入记录」开始填写。' }}
       </p>
       <div :class="{ board: view.mode === '看板' }">
         <section
@@ -1461,7 +1679,7 @@ function commitImport() {
           @drop.prevent="drop(g.key)"
         >
           <div class="ui-section-heading mini-group-heading">
-            <h3>{{ g.label }} · {{ matched?.total ?? g.items.length }}</h3>
+            <h3>{{ shortName(g.label) }} · {{ matched?.total ?? g.items.length }}</h3>
             <details v-if="summaryFields.length" class="mini-stats">
               <summary>统计 · {{ summaryFields.length }} 项</summary>
               <p v-for="f in summaryFields" :key="f.id">
@@ -1502,11 +1720,11 @@ function commitImport() {
                       download
                       >{{ show(r, f) }}</a
                     >
-                    <span v-else>{{ show(r, f) }}</span>
+                    <MiniCellText v-else :text="show(r, f)" :field="f.name" :search="view.filter" />
                   </td>
                   <td>
                     <RecordActions
-                      :name="headline(r)"
+                      :name="shortName(headline(r))"
                       :disabled="saving || reading || !!transfer || !!pending.length"
                       removable
                       @edit="begin(r)"
@@ -1526,16 +1744,26 @@ function commitImport() {
               @dragend="dragRow = ''"
             >
               <header class="mini-card-title">
-                <h4>{{ headline(r) }}</h4>
+                <h4>
+                  <MiniCellText
+                    :text="headline(r)"
+                    :field="headlineField?.name ?? '名称'"
+                    :search="view.filter"
+                  />
+                </h4>
                 <RecordActions
-                  :name="headline(r)"
+                  :name="shortName(headline(r))"
                   :disabled="saving || reading || !!transfer || !!pending.length"
                   removable
                   @edit="begin(r)"
                   @remove="removeRow(r)"
                 />
               </header>
-              <table v-if="cardFields.length" class="mini-card-fields" :aria-label="headline(r)">
+              <table
+                v-if="cardFields.length"
+                class="mini-card-fields"
+                :aria-label="shortName(headline(r))"
+              >
                 <tbody>
                   <tr v-for="f in cardFields" :key="f.id">
                     <th scope="row">{{ f.name }}</th>
@@ -1560,15 +1788,24 @@ function commitImport() {
                         rel="noopener noreferrer"
                         >{{ show(r, f) }}</a
                       >
-                      <template v-else>{{ show(r, f) || '—' }}</template>
+                      <MiniCellText
+                        v-else
+                        :text="show(r, f) || '—'"
+                        :field="f.name"
+                        :search="view.filter"
+                      />
                     </td>
                   </tr>
                 </tbody>
               </table>
             </article>
           </div>
-          <button v-if="(matched?.total ?? g.items.length) > limit" @click="limit += 50">
-            继续显示
+          <button v-if="!windowed && g.items.length > limit" @click="limit += 50">继续显示</button>
+          <button
+            v-if="windowed && matched && offset + rows.length < matched.total"
+            @click="turnPage(1)"
+          >
+            查看下一页
           </button>
           <button
             v-if="canDrop && groupField"
@@ -1584,6 +1821,19 @@ function commitImport() {
 </template>
 
 <style scoped>
+.mini-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px clamp(4px, 1vw, 12px);
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.mini-data .mini-pages button {
+  padding-inline: 8px;
+}
 .dependency-warning {
   margin-bottom: 14px;
   overflow-wrap: anywhere;
@@ -1682,7 +1932,7 @@ function commitImport() {
   outline-offset: 2px;
 }
 .mini-import.disabled {
-  opacity: .55;
+  opacity: 0.55;
   cursor: default;
 }
 .mini-import input[type='file'] {
@@ -1760,6 +2010,13 @@ function commitImport() {
 }
 .mini-data .mini-empty {
   padding-block: var(--ui-pad);
+}
+.mini-bulk {
+  margin-block: 8px;
+}
+.mini-bulk button {
+  font-size: 14px;
+  color: var(--blue);
 }
 .mini-group-heading {
   gap: 6px;
@@ -1858,6 +2115,17 @@ function commitImport() {
 }
 .mini-data :is(.mini-grid, .mini-card-fields) a {
   color: var(--blue);
+}
+.mini-data :is(.mini-grid, .mini-card-fields) td > :is(a, button:not(.record-action-trigger)) {
+  max-height: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
 }
 .mini-data .board {
   overscroll-behavior-x: contain;

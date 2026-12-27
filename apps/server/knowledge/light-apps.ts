@@ -1,4 +1,6 @@
+import { rememberDesign } from './tool-presentation.js';
 import { registerPersonalTools, changeDesign, designRevision } from './personal-tools.js';
+import { studioLimit } from '../../../shared/studio-integrity.js';
 import { publicationScope } from './publication-scope.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -293,6 +295,9 @@ export function registerLightApps(
     const epoch = authority();
     const query = req.query as { summary?: string; overview?: string; event?: string };
     const summary = query.summary === '1';
+    const offset = summary
+      ? z.object({ offset: z.coerce.number().int().nonnegative().safe().default(0) }).parse(req.query).offset
+      : 0;
     const apps = summary
       ? []
       : (db
@@ -348,16 +353,17 @@ export function registerLightApps(
        WHERE e.scope=? AND e.steps<>'[]'
         AND NOT EXISTS (SELECT 1 FROM light_event_cancellations x WHERE x.id=e.id AND x.scope=e.scope)
         AND ((g.id IS NOT NULL AND a.version=p.version) OR (?=0 AND e.steps<>e.done))
-       ORDER BY (e.id=?) DESC,(e.steps=e.done),e.at DESC,e.id LIMIT 200`,
+       ORDER BY (e.id=?) DESC,(e.steps=e.done),e.at DESC,e.id LIMIT ? OFFSET ?`,
       )
-      .all(+summary, epoch.binding, epoch.stamp, key, +summary, target) as (StepEvent & {
+      .all(+summary, epoch.binding, epoch.stamp, key, +summary, target, summary ? 201 : 200, offset) as (StepEvent & {
       paused: string | null;
       analysisReceipt: string | null;
     })[];
     const byApp = new Map(items.map((item) => [item.id, item]));
     return {
       items,
-      events: events.map(({ analysisReceipt, paused, ...e }) => {
+      ...(summary && events.length > 200 && events[200].steps !== events[200].done ? { nextOffset: offset + 200 } : {}),
+      events: events.slice(0, 200).map(({ analysisReceipt, paused, ...e }) => {
         const reason = paused || (byApp.get(e.app)?.changed ? '数据表或授权已变更' : undefined);
         return {
           ...e,
@@ -405,17 +411,16 @@ export function registerLightApps(
               )
               .get(id, key, epoch.binding, version) as (AppRow & { stamp?: string }) | undefined)
           : undefined;
-        if (
-          previous &&
-          previous.stamp === epoch.stamp &&
-          previous.signature === signature &&
-          appearanceOnly(lightSchema.parse(JSON.parse(previous.data)), spec)
-        ) {
-          return {
-            version,
-            designVersion: changeDesign(db, key, id, version, designVersion, spec),
-            secret: '',
-          };
+        if (previous && previous.stamp === epoch.stamp && previous.signature === signature) {
+          const prior = lightSchema.parse(JSON.parse(previous.data));
+          if (prior.table === t.id) {
+            rememberDesign(db, key, id, version, designVersion, prior, t, '修改前');
+          }
+          if (appearanceOnly(prior, spec)) {
+            const revision = changeDesign(db, key, id, version, designVersion, spec);
+            rememberDesign(db, key, id, version, revision, spec, t, '编辑设计');
+            return { version, designVersion: revision, secret: '' };
+          }
         }
         if (!version && db.prepare('SELECT 1 FROM light_events WHERE app=?').get(id))
           throw new HttpError(409, '该应用标识已有历史事件，请重新创建');
@@ -444,6 +449,7 @@ export function registerLightApps(
           epoch.stamp,
         );
         db.prepare('DELETE FROM light_design_revisions WHERE id=?').run(id);
+        rememberDesign(db, key, id, version + 1, 0, spec, t, version ? '重新授权后' : '创建工具');
         return { version: version + 1, designVersion: 0, secret };
       })
       .immediate();
@@ -513,7 +519,7 @@ export function registerLightApps(
           const record = randomUUID();
           t.rows.push({ id: record, cells });
           const payload = JSON.stringify(data);
-          if (t.rows.length > 10000 || Buffer.byteLength(payload) > 1800000)
+          if (t.rows.length > 10000 || Buffer.byteLength(payload) > studioLimit)
             throw new HttpError(413, '当前数据表容量不足');
           db.prepare('UPDATE personal_studio SET payload=?,version=version+1 WHERE scope=?').run(
             payload,

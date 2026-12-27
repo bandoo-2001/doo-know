@@ -1,4 +1,7 @@
-import { queryTable } from '../../../shared/mini-query.js';
+import { queryTable, miniPageSize, pageable } from '../../../shared/mini-query.js';
+import { studioWindow, studioTable } from './studio-windows.js';
+import { registerMiniBatch } from './studio-batches.js';
+import { deferStudioRows, deferredIntact } from '../../../shared/studio-lazy.js';
 import { applyChanges, studioDelta } from '../../../shared/studio-changes.js';
 import { deletionIssue, studioLimit } from '../../../shared/studio-integrity.js';
 import { studioDependencies, studioCatalog } from './studio-integrity.js';
@@ -29,16 +32,40 @@ export function registerStudio(
       .update(JSON.stringify([owner, binding()]))
       .digest('hex');
   }
+  registerMiniBatch(app, db, getScope);
   registerLightApps(app, db, getScope, binding, origin, actions);
-  app.get('/api/studio', async (req) => {
+  app.get('/api/studio/revision', async (req, reply) => {
     const scope = getScope(req);
+    reply.header('Cache-Control', 'private, no-store');
+    const version = db
+      .prepare('SELECT version FROM personal_studio WHERE scope=?')
+      .pluck()
+      .get(scope);
+    return { scope, version: version ?? 0 };
+  });
+  app.get('/api/studio', async (req, reply) => {
+    const scope = getScope(req);
+    // A stale bookmark can name a missing table. Give it the catalog, never other rows.
+    const projection = z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,128}$/)
+      .optional()
+      .parse(req.headers['x-dooknow-studio-tables']);
+    reply
+      .header('Cache-Control', 'private, no-store')
+      .header('Vary', 'x-dooknow-studio-tables, x-dooknow-studio-window');
+    if (projection && req.headers['x-dooknow-studio-window'] === '1')
+      return studioWindow(db, scope, projection);
     const row = db
       .prepare('SELECT version,payload FROM personal_studio WHERE scope=?')
       .get(scope) as { version: number; payload: string } | undefined;
+    const data = row ? studioSchema.parse(JSON.parse(row.payload)) : emptyStudio();
+    const deferred = projection ? deferStudioRows(data, projection) : undefined;
     return {
       scope,
       version: row?.version ?? 0,
-      data: row ? studioSchema.parse(JSON.parse(row.payload)) : emptyStudio(),
+      data,
+      ...(deferred ? { deferred } : {}),
     };
   });
   const tableQuery = z.strictObject({
@@ -47,32 +74,28 @@ export function registerStudio(
     table: z.uuid(),
     view: studioSchema.shape.databases.element.shape.tables.element.shape.views.element,
     limit: z.int().min(1).max(10000),
+    offset: z.int().min(0).max(9999).optional(),
   });
   app.post('/api/studio/query', { bodyLimit: 8192 }, async (req) => {
     const key = getScope(req);
     const input = tableQuery.parse(req.body);
-    const row = db.prepare('SELECT version,payload FROM personal_studio WHERE scope=?').get(key) as
-      | { version: number; payload: string }
-      | undefined;
-    if (!row || key !== input.scope || row.version !== input.version)
-      throw new HttpError(409, '表格已更新，请刷新后重新查询');
-    const table = studioSchema
-      .parse(JSON.parse(row.payload))
-      .databases.flatMap((d) => d.tables)
-      .find((t) => t.id === input.table);
-    if (!table) throw new HttpError(404, '找不到数据表');
+    if (key !== input.scope) throw new HttpError(409, '表格已更新，请刷新后重新查询');
+    const table = studioTable(db, key, input.table, input.version);
+    if (input.offset !== undefined && (!pageable(table, input.view) || input.limit > miniPageSize))
+      throw new HttpError(400, '每次仅能读取一页普通表格或卡片');
     if (input.view.group || table.fields.some((f) => f.kind === '关联' || f.kind === '附件'))
       throw new HttpError(400, '关联展示、附件和分组视图需使用工作台当前的数据');
-    return queryTable(table, input.view, row.version, input.limit);
+    return queryTable(table, input.view, input.version, input.limit, input.offset);
   });
   app.get('/api/studio/catalog', async (req) => studioCatalog(db, getScope(req)));
   app.get('/api/studio/dependencies', async (req) => studioDependencies(db, getScope(req)));
   const writeState = z.strictObject({ scope: z.string(), version: z.int().nonnegative() });
   const writeSchema = z.union([
     writeState.extend({ data: studioSchema }),
-    writeState.extend({ changes: studioDelta }),
+    writeState.extend({ changes: studioDelta, deferred: z.array(z.uuid()).max(6000).optional() }),
   ]);
-  app.put('/api/studio', async (req) => {
+  // Allow row ordering and projection metadata in addition to the persisted payload.
+  app.put('/api/studio', { bodyLimit: studioLimit * 2 + 512_000 }, async (req) => {
     const scope = getScope(req);
     const input = writeSchema.parse(req.body);
     const stale = () => new HttpError(409, '工作台已在其他页面更新，请核对最新内容');
@@ -90,13 +113,19 @@ export function registerStudio(
         } catch {
           throw new HttpError(400, '工作台变更无效，请检查修改内容');
         }
+        if (
+          'changes' in input &&
+          input.deferred?.length &&
+          !deferredIntact(before, data, input.deferred)
+        )
+          throw new HttpError(409, '这次操作会修改未载入的表，请先完整载入后核对');
         const issue = miniDataIssue(data.databases);
         if (issue) throw new HttpError(400, issue);
         const impact = deletionIssue(before, data, studioDependencies(db, scope));
         if (impact) throw new HttpError(409, impact);
         const payload = JSON.stringify(data);
         if (Buffer.byteLength(payload) > studioLimit)
-          throw new HttpError(413, '工作台资料超过 1.8 MB，已保留本页修改，请精简后保存');
+          throw new HttpError(413, '工作台资料超过 8 MB，已保留本页修改，请精简后保存');
         const result =
           input.version === 0
             ? db.prepare('INSERT OR IGNORE INTO personal_studio VALUES (?,1,?)').run(scope, payload)
@@ -236,7 +265,7 @@ export function registerStudio(
           : next;
         if (before === JSON.stringify(next)) return response;
         const payload = JSON.stringify(studioSchema.parse(data));
-        if (Buffer.byteLength(payload) > 1800000)
+        if (Buffer.byteLength(payload) > studioLimit)
           throw new HttpError(413, '工作台已满，请整理摘录');
         db.prepare('INSERT OR REPLACE INTO personal_studio VALUES (?,?,?)').run(
           scope,

@@ -505,6 +505,54 @@ const boardGroups = computed(() => columns.value.map(column => {
   return { ...column, count: rows.length, items: boardTaskCards(rows) };
 }));
 const { windowed: boardWindows, vTaskBlock: vBoardBlock } = useBlockWindow(boardGroups, 92, 6);
+const boardRoot = ref<HTMLElement>();
+const boardNavigation = ref<HTMLElement>();
+const currentColumn = ref(0);
+const singleColumn = ref(false);
+function setColumn(index: number) {
+  const root = boardRoot.value;
+  if (!root) return;
+  const target = root.children[index];
+  if (!target) return;
+  if (singleColumn.value) currentColumn.value = index;
+  root.scrollLeft += target.getBoundingClientRect().left - root.getBoundingClientRect().left;
+}
+function trackColumn() {
+  const root = boardRoot.value;
+  if (!singleColumn.value || !root || root.children.length < 2) return;
+  const step = root.children[1].getBoundingClientRect().left - root.children[0].getBoundingClientRect().left;
+  if (step <= 0) return;
+  const index = Math.min(root.children.length - 1, Math.max(0, Math.round(root.scrollLeft / step)));
+  currentColumn.value = index;
+  const nav = boardNavigation.value;
+  const active = nav?.children[index];
+  if (!nav || !active) return;
+  const box = active.getBoundingClientRect();
+  const limits = nav.getBoundingClientRect();
+  if (box.left < limits.left) nav.scrollLeft += box.left - limits.left;
+  if (box.right > limits.right) nav.scrollLeft += box.right - limits.right;
+}
+function firstBoardColumn() {
+  if (!singleColumn.value) return;
+  const activeIndex = boardGroups.value.findIndex(group => group.items.some(card => active(card.item)));
+  setColumn(activeIndex >= 0 ? activeIndex : Math.max(0, boardGroups.value.findIndex(group => group.count)));
+}
+watch(boardRoot, (root, _, cleanup) => {
+  if (!root) return;
+  let width = 0;
+  const measure = () => {
+    if (!root.clientWidth || width === root.clientWidth) return;
+    width = root.clientWidth;
+    singleColumn.value = width < 610;
+    void nextTick(firstBoardColumn);
+  };
+  measure();
+  if (typeof ResizeObserver === 'undefined') return;
+  const observer = new ResizeObserver(measure);
+  observer.observe(root);
+  cleanup(() => observer.disconnect());
+});
+watch([boardBy, () => state.loading, () => props.scopeListId], () => nextTick(firstBoardColumn));
 const boardChildren = computed(() => boardGroups.value.flatMap(column =>
   column.items.filter(card => card.children.length).map(card => ({
     id: JSON.stringify([column.id, card.item.key]),
@@ -613,11 +661,6 @@ function createInColumn(id: string) {
     seed,
   );
 }
-function jumpTo(id: string) {
-  document
-    .getElementById(id)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'center' });
-}
 async function filterChanged() {
   await props.model.load({ ...state.query, cursor: undefined, filter: { ...state.filter } });
 }
@@ -631,18 +674,26 @@ function drag(event: DragEvent, item: ToDooItem) {
 }
 async function drop(event: DragEvent, column: string) {
   event.preventDefault();
-  let item = items.value.find(
+  const item = items.value.find(
     (i) => i.key === event.dataTransfer?.getData('application/x-to-doo-item'),
   );
-  if (!item) return;
+  if (item) await moveToColumn(item, column);
+}
+async function moveToColumn(item: ToDooItem, column: string) {
+  if (state.busy || state.pendingMutation || inColumn(item, column)) return;
+  const mode = boardBy.value;
   if (boardBy.value === 'status') {
-    await changeStatus(item, column as any);
+    if (!item.occurrence) return;
+    await changeStatus(item, column as typeof item.occurrence.status);
   } else {
     if (!(await guardToDooTaskAction(props.model, [item.task.id], confirmAction))) return;
-    item = items.value.find((entry) => entry.key === item!.key) || item;
+    if (mode !== boardBy.value || !columns.value.some(c => c.id === column)) return;
+    const current = items.value.find((entry) => entry.key === item.key);
+    if (!current) return;
+    item = current;
     const patch =
       boardBy.value === 'priority'
-        ? { priority: column as any }
+        ? { priority: column as typeof item.task.priority }
         : boardBy.value === 'section'
           ? { sectionId: column || null }
           : boardBy.value === 'tag'
@@ -660,6 +711,10 @@ async function drop(event: DragEvent, column: string) {
       },
     });
   }
+  const destination = boardGroups.value.findIndex(group => group.id === column &&
+    group.items.some(card => card.item.key === item.key));
+  if (mode === boardBy.value && singleColumn.value && destination >= 0)
+    void nextTick(() => setColumn(destination));
 }
 function urgent(item: ToDooItem) {
   if (item.task.urgentOverride !== null) return item.task.urgentOverride;
@@ -1556,22 +1611,28 @@ function saveView() {
 
     </div>
     <template v-else-if="section === 'board'">
-      <nav class="todo-task-jumps todo-board-jumps" aria-label="看板列概览">
+      <nav ref="boardNavigation" class="todo-task-jumps todo-board-jumps" aria-label="看板列概览">
         <AButton
-          v-for="column in boardWindows"
+          v-for="(column, index) in boardWindows"
           :key="column.id"
           type="text"
-          @click="jumpTo('todo-board-' + boardBy + '-' + column.id)"
+          :aria-current="singleColumn && index === currentColumn ? 'true' : undefined"
+          :aria-controls="'todo-board-' + boardBy + '-' + column.id"
+          @click="setColumn(index)"
+          @dragover.prevent
+          @drop="drop($event, column.id)"
           ><ToDooTaskValueLabel v-if="boardBy === 'status' || boardBy === 'priority'" :kind="boardBy" :value="column.id" /><template v-else><ToDooListIcon v-if="boardBy === 'list' && listById.has(column.id)" :list="listById.get(column.id)!" :size="16" />{{ column.name }}</template> {{ column.count }}</AButton
         >
       </nav>
-      <div class="todo-board" role="region" aria-label="任务看板" tabindex="0">
+      <div ref="boardRoot" class="todo-board" :class="{ 'is-single': singleColumn }"
+        role="region" aria-label="任务看板" tabindex="0" @scroll.passive="trackColumn">
         <section
-          v-for="column in boardWindows"
+          v-for="(column, index) in boardWindows"
           :key="column.id"
           class="todo-board-column"
           :id="'todo-board-' + boardBy + '-' + column.id"
-          :class="boardBy === 'priority' ? 'todo-priority-' + column.id : undefined"
+          :class="[boardBy === 'priority' ? 'todo-priority-' + column.id : undefined,
+            { 'board-empty': !column.count, 'board-current': index === currentColumn }]"
           @dragover.prevent
           @drop="drop($event, column.id)"
         >
@@ -1627,7 +1688,19 @@ function saveView() {
                       @open="emit('open', $event)"
                       @child="emit('create', $event)"
                       @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-                  /></template>
+                    >
+                      <template #additional>
+                        <ASubMenu key="board-column" :title="boardBy === 'tag' ? '调整标签列' : '移到看板列'"
+                          popup-class-name="todo-task-menu-popup todo-ant-popup"
+                          :disabled="state.busy || !!state.pendingMutation || (boardBy === 'status' && !card.item.occurrence)">
+                          <AMenuItem v-for="destination in columns" :key="'column-' + destination.id"
+                            :disabled="inColumn(card.item,destination.id)" @click="moveToColumn(card.item,destination.id)">
+                            {{ boardBy === 'tag' ? destination.id ? '添加标签 · ' : '清除全部标签 · ' : '' }}{{ destination.name }}
+                          </AMenuItem>
+                        </ASubMenu>
+                      </template>
+                    </ToDooTaskMenu>
+                  </template>
                 </ToDooTaskRow>
                 <p v-if="card.item.task.description" class="todo-board-description">
                   {{ card.item.task.description.slice(0, 80) }}
@@ -1727,7 +1800,8 @@ function saveView() {
           <span>{{ zone.name }}</span><strong>{{ zone.items.length }}</strong>
         </button>
       </div>
-      <div ref="matrixRoot" class="todo-quadrants" :class="{ 'is-compact': matrixCompact }">
+      <div ref="matrixRoot" class="todo-quadrants" :class="{ 'is-compact': matrixCompact,
+        'matrix-empty': !matrixGroups.find(group => group.tone === visibleQuadrant)?.items.length }">
         <section
           v-for="(zone, index) in matrixWindows"
           :key="index"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AiLaunch } from '../../../shared/ai-contracts';
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { newestEntries } from '../notebook-home';
 import type { TaskIdea } from '../../../shared/studio-targets';
 import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
@@ -24,7 +24,8 @@ import type { WorkspaceRoute } from '../navigation';
 import type { AppLocation } from '../app-catalog';
 import { asyncPanel } from '../async-panel';
 import './studio.css';
-import { useStudioSave } from './use-studio-save';
+import { readStudio, useStudioSave } from './use-studio-save';
+import StudioConflicts from './StudioConflicts.vue';
 import StudioStorage from './StudioStorage.vue';
 import { completeTaskPages } from './task-pages';
 
@@ -48,6 +49,7 @@ const props = defineProps<{
   destination: WorkspaceRoute;
   tree: TreeEntry[];
   recentVisits?: string[];
+  refreshTree?: () => Promise<void>;
   draftScope?: import('../drafts').DraftScope;
 }>();
 const emit = defineEmits<{
@@ -96,8 +98,20 @@ const model = ref<StudioSnapshot>(),
   loading = ref(false),
   taskProgress = ref(''),
   drag = ref(-1);
-const { initialize, saving, dirty, problem, cached, conflicts, resolve, save } =
-  useStudioSave(model);
+const {
+  initialize,
+  hydrate,
+  saving,
+  dirty,
+  problem,
+  cached,
+  conflicts,
+  resolve,
+  save,
+  pendingCopy,
+  unreadableDraft,
+  discardUnreadable,
+} = useStudioSave(model);
 let mounted = true;
 onBeforeUnmount(() => (mounted = false));
 function publication(target: 'blog' | 'sites' | 'light-apps' | 'shares' | 'folders', id?: string) {
@@ -240,9 +254,18 @@ async function load() {
   error.value = '';
   notice.value = '';
   try {
-    const snapshot = await api<StudioSnapshot>('/api/studio');
+    const snapshot = await readStudio(
+      page.value === 'Mini 数据库' ? props.destination.table : undefined,
+    );
     if (!mounted) return;
     initialize(snapshot);
+    if (dashboard.value || page.value === '项目空间' || page.value === '阅读与摘录') {
+      try {
+        await props.refreshTree?.();
+      } catch {
+        error.value = '目录暂未更新，仍显示上次的笔记和文件。';
+      }
+    }
     linkedEvents.value = undefined;
     if (
       !['今日工作台', '统一收集箱', '关系地图', '项目空间', '排期与统计', 'Mini 数据库'].includes(
@@ -250,42 +273,162 @@ async function load() {
       )
     )
       return;
-    try {
-      todo.value = await api<ToDooSnapshot>(
-        '/api/to-doo/state?kinds=list,task,occurrence,timeBlock,calendarEvent,habit,habitEntry,focusSession,reminderEvent&limit=1000',
-      );
-      if (page.value !== '排期与统计') {
-        try {
-          todo.value = await completeTaskPages(todo.value, (url) => api<ToDooSnapshot>(url), {
-            isCurrent: () => mounted,
-            progress: (n, max) => (taskProgress.value = '补全任务记录 ' + n + ' / ' + max),
-          });
-        } catch (e) {
-          notice.value = '仅显示已载入部分，请刷新后核对。' + (e instanceof Error ? e.message : '');
-        } finally {
-          taskProgress.value = '';
-        }
-      }
-      try {
-        if (todo.value && mounted)
-          linkedEvents.value = await loadAgendaLinks(
-            todo.value,
-            model.value!.data.projects,
-            (url) => api<ToDooSnapshot>(url),
-          );
-      } catch (e) {
-        notice.value = String(e);
-      }
-    } catch {
-      todo.value = undefined;
-      notice.value = 'To Doo 暂不可用，任务统计未载入。';
-    }
+    await refreshTasks(snapshot, false);
   } catch (e) {
     error.value = String(e);
   } finally {
     loading.value = false;
   }
 }
+const lastChecked = ref('');
+// Only the active editor owns a draft. Never remount it during a background check.
+const activeEditor = ref<{ hasUnsavedChanges?(): boolean; requestLeave?(): boolean }>();
+const editing = computed(() => !!activeEditor.value?.hasUnsavedChanges?.());
+const updateMessage = ref('');
+const refreshing = ref(false);
+const dashboard = computed(() => ['今日工作台', '统一收集箱'].includes(page.value));
+let pendingRefresh = false;
+function checked() {
+  lastChecked.value = new Date().toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  updateMessage.value = '';
+}
+const blocked = () =>
+  saving.value || dirty.value || editing.value || loading.value || dayPending.value;
+async function refreshTasks(snapshot: StudioSnapshot, background: boolean) {
+  const original = model.value;
+  const version = original?.version;
+  const current = () => mounted && model.value === original && version === original?.version;
+  let message = '';
+  try {
+    let next = await api<ToDooSnapshot>(
+      '/api/to-doo/state?kinds=list,task,occurrence,timeBlock,calendarEvent,habit,habitEntry,focusSession,reminderEvent&limit=1000',
+    );
+    if (page.value !== '排期与统计') {
+      try {
+        next = await completeTaskPages(next, (url) => api<ToDooSnapshot>(url), {
+          isCurrent: current,
+          progress: (n, max) => {
+            if (!background) taskProgress.value = '补全任务记录 ' + n + ' / ' + max;
+          },
+        });
+      } catch (e) {
+        message = '仅显示已载入部分，请刷新后核对。' + (e instanceof Error ? e.message : '');
+      } finally {
+        taskProgress.value = '';
+      }
+    }
+    if (!current()) return;
+    let links: ToDooSnapshot | undefined;
+    try {
+      links = await loadAgendaLinks(next, snapshot.data.projects, (url) => api<ToDooSnapshot>(url));
+    } catch {
+      message += '部分关联日程暂未载入，请刷新核对。';
+    }
+    if (!current()) return;
+    if (background && blocked()) return deferRefresh();
+    if (background && snapshot !== original) initialize(snapshot);
+    todo.value = next;
+    linkedEvents.value = links;
+    notice.value = message;
+    checked();
+  } catch {
+    if (!current()) return;
+    if (background) updateMessage.value = '未能获取最新任务，仍显示上次数据。';
+    else {
+      todo.value = undefined;
+      notice.value = 'To Doo 暂不可用，任务统计未载入。';
+    }
+  }
+}
+function deferRefresh() {
+  pendingRefresh = true;
+  updateMessage.value = '其他页面有更新，当前输入已保留。处理完编辑后将自动刷新。';
+}
+async function checkLatest(force = false) {
+  const previous = model.value;
+  if (mounted && previous && !document.hidden && !loading.value && page.value === '阅读与摘录') {
+    try {
+      await props.refreshTree?.();
+      error.value = '';
+    } catch {
+      error.value = '原文目录未能刷新，摘录位置可能已变化。';
+    }
+    return;
+  }
+  if (!mounted || document.hidden || !previous || (!dashboard.value && page.value !== '项目空间'))
+    return;
+  if (loading.value || refreshing.value) {
+    pendingRefresh = true;
+    return;
+  }
+  refreshing.value = true;
+  pendingRefresh = false;
+  const version = previous.version;
+  try {
+    const [head, tasks] = await Promise.all([
+      api<{ scope: string; version: number }>('/api/studio/revision'),
+      api<Pick<ToDooSnapshot, 'version' | 'datasetId'>>('/api/to-doo/state?kind=list&limit=1'),
+      props.refreshTree?.(),
+    ]);
+    if (!mounted || previous !== model.value || version !== previous.version) return;
+    if (head.scope !== previous.scope || (todo.value && tasks.datasetId !== todo.value.datasetId)) {
+      updateMessage.value = '知识库或任务数据集已切换，请重新打开工作台。';
+      return;
+    }
+    error.value = '';
+    const changed = head.version !== previous.version;
+    if (
+      (!force || blocked()) &&
+      !changed &&
+      tasks.version === todo.value?.version &&
+      !notice.value
+    ) {
+      checked();
+      return;
+    }
+    if (blocked()) return deferRefresh();
+    const latest = changed ? await readStudio() : previous;
+    if (previous !== model.value || version !== previous.version || !mounted) return;
+    if (latest.scope !== previous.scope) throw Error('知识库已切换');
+    if (blocked()) return deferRefresh();
+    await refreshTasks(latest, true);
+  } catch {
+    if (mounted) updateMessage.value = '更新检查未完成，仍显示上次数据。';
+  } finally {
+    refreshing.value = false;
+    if (pendingRefresh && !blocked()) scheduleRefresh();
+  }
+}
+let refreshTimer: ReturnType<typeof setTimeout>;
+function scheduleRefresh() {
+  if (!mounted) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => void checkLatest(), 120);
+}
+watch(page, scheduleRefresh);
+watch(blocked, (value) => {
+  if (!value && pendingRefresh) scheduleRefresh();
+});
+watch(today, (day, prior) => {
+  if (day !== prior && dashboard.value && !loading.value) {
+    notice.value = '日期已变化，正在核对今日数据。';
+    scheduleRefresh();
+  }
+});
+const refreshEvents = ['focus', 'online', 'pageshow', 'dooknow-to-doo-changed'];
+onMounted(() => {
+  for (const name of refreshEvents) window.addEventListener(name, scheduleRefresh);
+  document.addEventListener('visibilitychange', scheduleRefresh);
+});
+onBeforeUnmount(() => {
+  clearTimeout(refreshTimer);
+  for (const name of refreshEvents) window.removeEventListener(name, scheduleRefresh);
+  document.removeEventListener('visibilitychange', scheduleRefresh);
+});
 function reorder(to: number, from = drag.value) {
   const layout = model.value?.data.layout;
   drag.value = -1;
@@ -297,11 +440,21 @@ function updated(id: string) {
   window.dispatchEvent(new CustomEvent('dooknow-workspace-changed', { detail: { noteId: id } }));
 }
 function exportCopy() {
-  download(new Blob([JSON.stringify(model.value?.data, null, 2)]), '工作台编辑副本.json');
+  const state = model.value;
+  if (!state) return;
+  // A lazy snapshot must not be mistaken for a full database export.
+  const copy = state.deferred ? { partial: true, ...state } : state.data;
+  download(
+    new Blob([JSON.stringify(copy, null, 2)]),
+    state.deferred ? '工作台局部编辑副本.json' : '工作台编辑副本.json',
+  );
 }
-// Only the active page can own a draft. Async placeholders have no editor methods.
-const activeEditor = ref<{ hasUnsavedChanges?(): boolean; requestLeave?(): boolean }>();
-const editing = computed(() => !!activeEditor.value?.hasUnsavedChanges?.());
+function exportPending() {
+  download(
+    new Blob([unreadableDraft.value || pendingCopy()], { type: 'application/json' }),
+    '工作台待提交修改.json',
+  );
+}
 defineExpose({
   hasUnsavedChanges: () => editing.value || dirty.value || saving.value,
   requestLeave: () =>
@@ -324,7 +477,7 @@ onMounted(load);
       @go="emit('go', $event)"
       @settings="emit('settings', $event)"
     >
-      <StudioStorage v-if="model" :data="model.data" />
+      <StudioStorage v-if="model" :data="model.data" :deferred="model.deferred" />
       <span
         class="status"
         :class="{ synced: model && !loading && !saving && !dirty && !editing }"
@@ -347,36 +500,52 @@ onMounted(load);
         class="studio-refresh"
         aria-label="刷新"
         title="刷新"
-        @click="load"
-        :disabled="loading || saving || editing"
+        @click="dashboard && model ? checkLatest(true) : load()"
+        :disabled="loading || saving || refreshing || (editing && !dashboard)"
       >
         <Icon name="refresh" :size="16" />
       </button>
     </AppSectionNav>
+    <div v-if="dashboard || page === '项目空间'" class="studio-data-time">
+      <span v-if="updateMessage" role="status">{{ updateMessage }}</span>
+      <span v-else-if="lastChecked">任务数据 · {{ lastChecked }} 核对</span>
+      <button v-if="updateMessage" class="quiet" :disabled="refreshing" @click="checkLatest()">
+        重新核对
+      </button>
+    </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <section v-if="problem && model && !saving" class="studio-recovery" role="alert">
       <strong>{{ problem }}</strong>
-      <div v-if="conflicts.length" class="conflict-records">
-        <article v-for="(entry, i) in conflicts" :key="i">
-          <b>{{ entry.path }}</b>
-          <div>本页　{{ entry.local }}</div>
-          <div>服务器　{{ entry.remote }}</div>
-        </article>
+      <div v-if="unreadableDraft" class="ui-toolbar">
+        <button @click="exportPending">下载待核对内容</button>
+        <button @click="discardUnreadable">丢弃上次修改</button>
       </div>
+      <StudioConflicts
+        v-if="conflicts.length"
+        :scope="model.scope"
+        :entries="conflicts"
+        @resolve="resolve"
+      />
       <div class="ui-toolbar" v-if="dirty">
-        <template v-if="conflicts.length">
-          <button @click="resolve('local')">冲突用本页</button
-          ><button @click="resolve('remote')">冲突用服务器</button>
-        </template>
-        <button v-else class="accent" @click="save">重试保存</button>
-        <button @click="exportCopy">导出编辑副本</button>
-        <small>{{ cached ? '本页已暂存，尚未写入服务器' : '仅保留在当前页面' }}</small>
+        <button v-if="!conflicts.length" class="accent" @click="save">重试保存</button>
+        <button @click="exportPending">仅导出待提交修改</button>
+        <button @click="exportCopy">
+          {{ model.deferred ? '导出局部编辑副本' : '导出编辑副本' }}
+        </button>
+        <small>{{
+          cached
+            ? '本页已暂存，尚未写入服务器'
+            : '暂存失败，修改仅保留在当前页面。请先导出，切勿刷新。'
+        }}</small>
       </div>
     </section>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <p v-else-if="todo?.page.truncated">任务仅统计当前已载入的数据。</p>
-    <template v-if="model && (!loading || page === '轻应用')">
+    <p v-else-if="todo?.page?.truncated">任务仅统计当前已载入的数据。</p>
+    <template v-if="model && !unreadableDraft && (!loading || page === '轻应用')">
       <MiniData
+        @refresh="load"
+        :deferred="model.deferred"
+        :hydrate="hydrate"
         :version="model.version"
         :dirty="dirty"
         ref="activeEditor"
@@ -390,7 +559,8 @@ onMounted(load);
         :data="model.data"
         :links="links"
         :files="entries.filter((e) => e.type !== 'note').map((e) => e.path)"
-        @save="save" />
+        @save="save"
+      />
       <template v-else-if="page === '排期与统计'"
         ><Planner
           ref="activeEditor"
@@ -405,6 +575,8 @@ onMounted(load);
           @refresh="load"
       /></template>
       <Relations
+        :initial-note-id="destination.graphNote"
+        @anchor="(id) => emit('locate', { graphNote: id }, true)"
         ref="activeEditor"
         :todo="linkedEvents || todo"
         :entries="entries"
@@ -418,8 +590,12 @@ onMounted(load);
         @save="save"
         @open="(id: string, line?: number) => emit('open', id, line)"
         @task="(id) => emit('task', id)"
-        @ask="(req) => emit('ask', req)" />
+        @ask="(req) => emit('ask', req)"
+      />
       <Projects
+        :saving="saving"
+        :dirty="dirty"
+        :version="model.version"
         :scope="model.scope"
         :selected="destination.project"
         @list="
@@ -438,15 +614,18 @@ onMounted(load);
         :day-pending="dayPending"
         @date="fetchProjectDate"
         @open="(id) => emit('open', id)"
-        @task="(id) => emit('task', id)"
-        @save="save" />
+        @task="(id, occurrence) => emit('task', id, occurrence)"
+        @save="save"
+      />
       <OfflineNotes
         ref="activeEditor"
         v-else-if="page === '离线笔记'"
         :scope="model.scope"
         :entries="entries"
-        @updated="(id) => updated(id)" />
+        @updated="(id) => updated(id)"
+      />
       <LightApps
+        :deferred="model.deferred"
         @refresh="load"
         v-else-if="page === '轻应用'"
         ref="activeEditor"
@@ -462,13 +641,15 @@ onMounted(load);
         :dirty="dirty"
         :saving="saving || loading"
         @ask="(req) => emit('ask', req)"
-        @save="save" />
+        @save="save"
+      />
       <Sites
         v-else-if="page === '文档站'"
         ref="activeEditor"
         :entries="entries"
         :selected="destination.site"
-        @select="(site, replace) => emit('locate', { site }, replace)" />
+        @select="(site, replace) => emit('locate', { site }, replace)"
+      />
       <Media
         ref="activeEditor"
         :key="destination.tool"
@@ -478,7 +659,8 @@ onMounted(load);
         v-else-if="page === '媒体与识别'"
         :scope="model.scope"
         :entries="entries"
-        @open="(id) => emit('open', id)" />
+        @open="(id) => emit('open', id)"
+      />
       <Inbox
         :scope="model.scope"
         :dirty="dirty"
@@ -493,8 +675,10 @@ onMounted(load);
         @save="save"
         @updated="updated"
         @quick="(id) => emit('quick', id)"
-        @projects="emit('go', { app: 'projects' })" />
+        @projects="emit('go', { app: 'projects' })"
+      />
       <Reading
+        :deferred="model.deferred"
         :scope="model.scope"
         ref="activeEditor"
         :saving="saving || loading"
@@ -504,14 +688,17 @@ onMounted(load);
         :data="model.data"
         :entries="entries"
         @save="save"
-        @open="(id, line) => emit('open', id, line)" />
+        @open="(id, line) => emit('open', id, line)"
+      />
       <CrossFolders
         :draft-scope="draftScope"
         v-else-if="page === '跨目录笔记'"
         :entries="entries"
         :scope="model.scope"
-        @open="(id) => emit('open', id)" />
+        @open="(id) => emit('open', id)"
+      />
       <LibraryReview
+        @file="(id: string, page?: number) => emit('file', id, page)"
         :entries="entries"
         v-else-if="page === '资料与隐私'"
         ref="activeEditor"
@@ -527,7 +714,8 @@ onMounted(load);
         @navigate="publication"
         :scope="model.scope"
         @settings="(id) => emit('settings', id)"
-        @open="(id) => emit('open', id)" />
+        @open="(id) => emit('open', id)"
+      />
       <template v-else>
         <div class="today-actions ui-section-heading">
           <div>

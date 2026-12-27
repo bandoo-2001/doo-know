@@ -250,7 +250,7 @@ export async function recognizePdfPages(
   bytes: Buffer,
   pages: readonly number[],
   config = pdfOcrConfiguration(),
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; onBlank?: (page: number) => void } = {},
 ): Promise<PdfOcrResult> {
   options.signal?.throwIfAborted();
   const result: PdfOcrResult = { pages: [], unavailable: false, incomplete: false };
@@ -336,6 +336,7 @@ export async function recognizePdfPages(
         .trim();
       remaining -= output.length;
       if (text) result.pages.push({ page, text });
+      else options.onBlank?.(page);
     }
   } catch {
     result.incomplete = true;
@@ -350,14 +351,22 @@ export async function recognizePdfPages(
 }
 
 /** Accept a client-rasterised PNG using the same resource limits as a PDF page. */
-export async function recognizeImage(png:Buffer,config=pdfOcrConfiguration()){
- if(png.length>maxRasterBytes||!validRaster(png))throw Error('INVALID_RASTER');
- if(!config.enabled||!config.available||!config.tesseract)return;
- const directory=await mkdtemp(join(tmpdir(),'dooknow-image-ocr-'));
- try{
-  const output=await runTool(processRunner(),config.tesseract,[
-   'stdin','stdout',...languagePath(config.tessdata),'-l',config.languages,'--dpi','200',
-  ],directory,AbortSignal.timeout(maxRecognitionTime),maxPageTextBytes,png);
-  return output?.toString('utf8').trim();
- }finally{await rm(directory,{recursive:true,force:true})}
+export async function recognizeImage(png: Buffer, config = pdfOcrConfiguration()) {
+  if (png.length > maxRasterBytes || !validRaster(png)) throw Error('INVALID_RASTER');
+  if (!config.enabled || !config.available || !config.tesseract) return;
+  const directory = await mkdtemp(join(tmpdir(), 'dooknow-image-ocr-'));
+  try {
+    const output = await runTool(
+      processRunner(),
+      config.tesseract,
+      ['stdin', 'stdout', ...languagePath(config.tessdata), '-l', config.languages, '--dpi', '200'],
+      directory,
+      AbortSignal.timeout(maxRecognitionTime),
+      maxPageTextBytes,
+      png,
+    );
+    return output?.toString('utf8').trim();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }

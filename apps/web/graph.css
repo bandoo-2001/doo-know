@@ -522,6 +522,59 @@
 .graph-isolated summary {cursor:pointer;color:var(--blue)}
 .graph-isolated > div {display:flex;flex-wrap:wrap;gap:6px;max-height:184px;overflow:auto;padding-block:8px}
 .graph-isolated button {color:var(--text);background:var(--surface)}
+.graph-compact-controls {display:none}
+.graph-provenance {
+  display: flex;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: -5px 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.graph-compact-controls button, .graph-provenance button {
+  display: inline-flex;
+  align-items:center;
+  gap:5px;
+  cursor:pointer;
+  background:transparent;
+  color:var(--blue);
+  border:none;
+  padding:5px;
+  min-height: 32px;
+  border-radius:var(--ui-radius);
+}
+.graph-compact-controls button:hover,.graph-provenance button:hover {background:var(--blue-soft)}
+.graph-compact-controls button:last-child,.graph-provenance button {margin-inline-start:auto}
+@media (max-width:799px), (max-height: 500px) {
+  .graph-hosted .graph-compact-controls {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap: 2px 6px;
+    color:var(--muted);
+    font-size:12px;
+  }
+  .graph-hosted .graph-compact-controls button {min-height:40px; padding-inline:2px}
+  .graph-hosted .graph-compact-controls > span {font-variant-numeric:tabular-nums}
+  .graph-hosted .graph-header {margin-bottom:0}
+  .graph-hosted:not(.graph-tools-open) .graph-summary:not(:has(.ant-btn-link)),
+  .graph-hosted:not(.graph-tools-open) .graph-provenance {display:none}
+  .graph-hosted:not(.graph-tools-open) .graph-toolbar {
+    justify-content: space-between;
+    padding:4px;
+    gap:4px;
+    margin-bottom:6px;
+  }
+  .graph-hosted:not(.graph-tools-open) .graph-canvas {height:clamp(282px,calc(100dvh - 360px),630px)}
+}
+@media (max-height:500px) {
+  .graph-workspace.graph-hosted {padding-block:0}
+  .graph-hosted:not(.graph-tools-open) :is(.graph-header,.graph-toolbar,.graph-summary) {display:none}
+  .graph-hosted:not(.graph-tools-open) .graph-canvas {height:max(122px, calc(100dvh - 244px))}
+  .graph-hosted .graph-canvas-card .graph-focus-label {padding-block:1px}
+  .graph-hosted .graph-canvas-card .graph-canvas-tools {padding-block:2px}
+}
 @media (max-width:560px) {
   .graph-projection {flex:1 0 100%;display:grid;grid-template-columns:1.3fr 1fr .7fr}
   .graph-projection button {padding-inline:4px; min-height:40px}

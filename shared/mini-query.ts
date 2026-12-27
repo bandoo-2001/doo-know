@@ -81,19 +81,33 @@ export type MiniResult = {
   total: number;
   ids: string[];
   summary: Record<string, string>;
+  offset?: number;
+  rows?: MiniRow[];
 };
+export const miniPageSize = 50;
+export function pageable(table: MiniTable, view: MiniView) {
+  return (
+    !view.group &&
+    ['表格', '卡片'].includes(view.mode) &&
+    !table.fields.some((f) => f.kind === '关联' || f.kind === '附件')
+  );
+}
 export function queryTable(
   table: MiniTable,
   view: MiniView,
   version: number,
   limit: number,
+  offset?: number,
 ): MiniResult {
   const rows = orderedRows(table, view, (row, f) => evaluate(table, row, f));
   const fields = table.fields.filter((f) => numericKinds.has(f.kind) || f.kind === '公式');
+  const start = offset ?? 0;
+  const selected = rows.slice(start, start + limit);
   return {
     version,
     total: rows.length,
-    ids: rows.slice(0, limit).map((row) => row.id),
+    ids: selected.map((row) => row.id),
+    ...(offset === undefined ? {} : { offset, rows: selected }),
     summary: Object.fromEntries(
       fields.map((f) => [f.id, summary(rows.map((r) => evaluate(table, r, f)))]),
     ),

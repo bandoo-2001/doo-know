@@ -252,6 +252,16 @@ export interface AiTurn {
   cost: number;
   estimated: boolean;
 }
+export interface AiHistoryHit {
+  threadId: string;
+  title: string;
+  seq: number;
+  turnId: string;
+  created: string;
+  question: string;
+  answer: string;
+}
+export type AiHistoryPage = { items: AiHistoryHit[]; more: boolean };
 export interface AiThread {
   id: string;
   title: string;

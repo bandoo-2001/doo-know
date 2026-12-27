@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 import { api, ApiError } from '../api';
+import CompareText from './CompareText.vue';
 import {
   offlineKey,
   offlineGenerationKey,
@@ -32,7 +33,7 @@ const locked = computed(() => busy.value || protecting.value || props.paused);
 const states = ['全部', '离线可用', '待同步', '版本不一致', '同步失败'] as const;
 const filter = ref<(typeof states)[number]>('全部');
 const selectedIds = ref<string[]>([]);
-const remote = ref<{ id: string; content: string; modifiedAt: string }>();
+const remote = ref<{ id: string; content: string; modifiedAt: string; original: string }>();
 const statusOf = (n: OfflineNote) =>
   !n.changed
     ? '离线可用'
@@ -289,7 +290,7 @@ async function push(n: OfflineNote) {
     throw Error('当前离线区与知识库不匹配');
   const target = vault.value,
     request = n.requestId;
-  const current = await api<{ scope: string }>('/api/studio');
+  const current = await api<{ scope: string }>('/api/studio/revision');
   if (
     current.scope !== n.scope ||
     props.scope !== n.scope ||
@@ -422,7 +423,7 @@ async function compare(n: OfflineNote) {
   const target = vault.value;
   if (!target || props.scope !== n.scope) return;
   remote.value = undefined;
-  const current = await api<{ scope: string }>('/api/studio');
+  const current = await api<{ scope: string }>('/api/studio/revision');
   if (target !== vault.value || props.scope !== current.scope || !target.isCurrent())
     throw Error('知识库或离线副本已变化，请重新核对。');
   const latest = await api<NoteDocument>('/api/notes/' + encodeURIComponent(n.id));
@@ -433,7 +434,7 @@ async function compare(n: OfflineNote) {
     (latest.documentType && latest.documentType !== 'markdown')
   )
     throw Error('原笔记已变化，请先核对原文。');
-  remote.value = { id: n.id, content: latest.content, modifiedAt: latest.modifiedAt };
+  remote.value = { id: n.id, content: latest.content, modifiedAt: latest.modifiedAt, original: n.content };
 }
 async function reconcile(n: OfflineNote, useRemote: boolean) {
   const current = remote.value,
@@ -590,9 +591,20 @@ async function reconcile(n: OfflineNote, useRemote: boolean) {
           <p v-if="n.syncState === 'failed'">
             未收到完整的同步回执，本机修改仍保留。可重试同一笔记。
           </p>
+          <template v-if="remote?.id === n.id">
+            <p>按段核对差异。选择后会更新下方合并预览，可继续手动编辑。</p>
+            <CompareText
+              :local="remote.original"
+              :remote="remote.content"
+              :draft="n.content"
+              editable
+              :disabled="locked"
+              @merge="value => { n.content = value; changed(n) }"
+            />
+          </template>
           <div :class="{ 'offline-compare': remote?.id === n.id }">
             <label
-              >本机修改<textarea
+              >{{ remote?.id === n.id ? '合并预览 · 本机修改' : '本机修改' }}<textarea
                 v-model="n.content"
                 :aria-label="'本机内容 ' + n.title"
                 :disabled="locked"

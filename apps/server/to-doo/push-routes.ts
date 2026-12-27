@@ -27,7 +27,9 @@ export function registerToDooPushRoutes(
       .parse(req.body);
     return getNotifications().deviceStatus(body.endpoint);
   });
-  app.get('/api/to-doo/reminders/pending', () => reminders().pending());
+  app.get('/api/to-doo/reminders/pending', (req) =>
+    reminders().pending(z.object({ offset: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0) }).parse(req.query).offset),
+  );
   app.get<{ Params: { id: string } }>('/api/to-doo/reminders/:id/source', (req) =>
     getService().reminderSource(id.parse(req.params.id)),
   );

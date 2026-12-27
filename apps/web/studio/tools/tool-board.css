@@ -56,6 +56,32 @@ html[data-theme='dark'] :is(.tool-board, .tool-skin) {
   border: 1px solid color-mix(in srgb, var(--tool-accent) 16%, var(--border));
   border-radius: 16px;
 }
+.tool-board .tool-trial-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--tool-subtle);
+  color: var(--tool-ink);
+  font-size: 14px;
+  padding: 7px 10px;
+  border-radius: var(--ui-radius);
+  line-height: 1.5;
+}
+.tool-board > .tool-trial-label {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  background: var(--panel);
+  border: 1px solid var(--tool-ink);
+  box-shadow: 0 2px 6px #101d3510;
+}
+.tool-trial-label strong {
+  background: var(--tool-accent);
+  color: var(--on-accent);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
 .tool-mark {
   display: grid;
   place-items: center;
@@ -387,6 +413,11 @@ html[data-theme='dark'] :is(.tool-board, .tool-skin) {
   justify-content: center;
   padding: 14px 0 4px;
 }
+.tool-board .record-batch-button {
+  margin: 0 0 8px;
+  display: flex;
+  justify-content: flex-end;
+}
 .tool-dialog {
   padding: 0;
   color: var(--text);
@@ -423,7 +454,38 @@ html[data-theme='dark'] :is(.tool-board, .tool-skin) {
   overscroll-behavior: contain;
 }
 .tool-dialog .tool-entry {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.tool-dialog .tool-comparison {
+  background: var(--blue-soft);
+  border-radius: var(--ui-radius);
+  padding: 12px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.tool-comparison .tool-diff {
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: var(--ui-radius);
+  background: var(--panel);
+}
+.tool-comparison .tool-diff p {
+  white-space: pre-wrap;
+  margin: 8px 0;
+}
+.tool-comparison .tool-sides {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+}
+.tool-comparison .tool-sides > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 .tool-entry .long,
 .tool-entry label:only-child {

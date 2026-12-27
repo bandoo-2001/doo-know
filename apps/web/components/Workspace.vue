@@ -75,6 +75,7 @@ import {confirmOfflineLogout} from '../offline-notes';
 import {takeClip} from '../incoming-clip';
 import {changeCheck, mismatches} from '../task-checks';
 import NoteTabs from './NoteTabs.vue';
+import VersionNotice from './VersionNotice.vue';
 import MergeNote from './MergeNote.vue';
 import AppsWorkspace from './AppsWorkspace.vue';
 import ToDooReminderCards from './to-doo/ToDooReminderCards.vue';
@@ -619,7 +620,7 @@ watch(gitAvailable, (enabled) => {
 });
 const createMenuOpen = ref(false);
 const webCaptureOpen = ref(false);
-const incomingClip=ref<ReturnType<typeof takeClip>>();
+const incomingClip=ref<NonNullable<ReturnType<typeof takeClip>> & {fromQuotes?:boolean}>();
 let webCaptureIntent = 0;
 let returnRoute: WorkspaceRoute = {};
 function openImport() {
@@ -859,8 +860,7 @@ const sidebarCollapsed = ref(false);
 const editorState = ref(emptyToolbarState());
 const navigationState = ref<WorkspaceNavigationState>({ canBack: false, canForward: false });
 const sidebarWidth = ref(storedSidebarWidth()),
-  showLineNumbers = ref(editorPreferences.lineNumbers),
-  releaseVersion = ref('');
+  showLineNumbers = ref(editorPreferences.lineNumbers);
 function saveSidebarWidth() {
   try {
     localStorage.setItem('dooknow.sidebarWidth', String(sidebarWidth.value));
@@ -883,6 +883,7 @@ const treeMenu = ref<InstanceType<typeof TreeContextMenu>>();
 const staleHistoryBase = ref<{ noteId: string; modifiedAt: string }>();
 const treeMenuPath = ref('');
 let treeRefreshEpoch = 0;
+let treeTag = '';
 let treeRefreshRequest: Promise<void> | undefined;
 const collection = ref<'notes' | 'recent' | 'favorites'>('notes');
 const collectionFeed = createCollectionFeed(api);
@@ -1684,15 +1685,31 @@ async function run(fn: () => Promise<void>) {
     showError(cause);
   }
 }
+async function refreshStudioTree() {
+  if (treeRefreshing.value && treeRefreshRequest) return treeRefreshRequest;
+  const epoch = treeRefreshEpoch;
+  let tag = '';
+  const entries = await api<TreeEntry[] | null>('/api/tree', 'GET', undefined, {
+    treeTag: treeLoaded.value ? treeTag : undefined,
+    onTreeTag: value => { tag = value; },
+  });
+  if (!entries || !alive || epoch !== treeRefreshEpoch || panel.value !== 'apps') return;
+  collectionFeed.observeFavorites(flatten(entries));
+  treeTag = tag;
+  tree.value = entries;
+  treeLoaded.value = true;
+}
 async function refresh() {
   const epoch = ++treeRefreshEpoch;
   treeRefreshing.value = true;
   const request = (async () => {
+    let tag = '';
     const [ready, entries] = await Promise.all([
-      initializeDrafts(), api<TreeEntry[]>('/api/tree'),
+      initializeDrafts(), api<TreeEntry[]>('/api/tree', 'GET', undefined, { onTreeTag: value => { tag = value; } }),
     ]);
     if (!ready || !alive || epoch !== treeRefreshEpoch) return;
     collectionFeed.observeFavorites(flatten(entries));
+    treeTag = tag;
     tree.value = entries;
     treeLoaded.value = true;
     const clip=takeClip();
@@ -2948,8 +2965,9 @@ async function imported(value: { id: string; relativePath: string }) {
 }
 async function webCaptureSaved({ id }: Pick<NoteDocument, 'id'>) {
   const intent = webCaptureIntent;
+  const quoteNote = incomingClip.value?.fromQuotes;
   webCaptureOpen.value = false; incomingClip.value=undefined;
-  tell('网页已保存到收集箱');
+  tell(quoteNote ? '摘录笔记已保存到收集箱' : '网页已保存到收集箱');
   await run(async () => {
     await refresh();
     if (currentIntent(intent)) await openNote(id);
@@ -3785,8 +3803,16 @@ function shortcut(e: KeyboardEvent) {
     else if (panel.value === 'office') void officeView.value?.save();
   });
 }
+function hasPendingEdits() {
+  return historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value ||
+    !!appsRef.value?.hasUnsavedChanges() || blogModel.hasPendingEdits();
+}
+function blockUpdate() {
+  return hasPendingEdits() || busy.value || !!pendingSave.value || noteOpening.value ||
+    quickCenter.value || createOpen.value || aiOpen.value || toDooCaptureOpen.value;
+}
 function unload(e: BeforeUnloadEvent) {
-  if (historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value || appsRef.value?.hasUnsavedChanges()) {
+  if (hasPendingEdits()) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -3798,11 +3824,6 @@ onMounted(() => {
     documentResizeObserver.observe(mainRef.value);
   }
   window.addEventListener('resize', measureDocumentWidth);
-  void api('/healthz')
-    .then((status) => {
-      releaseVersion.value = status.version || '';
-    })
-    .catch(() => {});
   void api('/api/platform/search-runtime')
     .then((state) => {
       vectorReady.value = !!state.components?.vectorReady;
@@ -3924,6 +3945,7 @@ async function closeNotebookDrawer() {
     :class="['workspace', { 'reference-visible':referenceOpen&&panel==='note','ai-visible':aiOpen&&notesMode, 'workspace-platform-shell': activeAppMenu?.id !== 'to-doo', 'workspace-notes-layout': notesMode, 'sidebar-collapsed': panel === 'apps' || (sidebarCollapsed && panel === 'note'), 'app-navigation-embedded': appOwnsNavigation }]"
     :style="{ '--sidebar-width': sidebarWidth + 'px', '--outline-width': outlineWidth + 'px' }"
   >
+    <VersionNotice :blocked="blockUpdate" />
     <WorkspaceHeader
       v-if="!notesMode && activeAppMenu?.id !== 'to-doo'"
       :context="panel === 'settings' ? '设置' : panel === 'trash' ? '回收站' : activeAppMenu?.label || (appsLocation.tool==='sync'?'设置':appsApp==='assistant'||appsLocation.run?appTitle:appsLocation.tool==='cross'||appsLocation.tool==='offline'?'笔记':'应用')"
@@ -4238,7 +4260,7 @@ async function closeNotebookDrawer() {
       @expand="request=>goApp({app:'assistant'},request)"
       @close="aiOpen=false" @settings="settings('ai')" @cite="openAiCitation" @refresh="run(refresh)"
       @organize="organizeAiNote" @move="reviewAiMove" />
-    <QuickCenter v-if="quickCenter" :entries="flat" :task-drafts="quickDrafts" :draft-scope="draftScope"
+    <QuickCenter v-if="quickCenter" :entries="flat" :task-drafts="quickDrafts" :draft-scope="draftScope" :recent-visits="recentVisits"
       @go="next=>{quickCenter=false;goApp(next)}" :initial-action="quickInitial" :has-note="panel==='note'&&!!note&&!primaryDiagram"
       @schedule="date=>openTaskTarget(undefined,'calendar',date)"
       @close="quickCenter=false" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
@@ -4818,6 +4840,7 @@ async function closeNotebookDrawer() {
       <AppsWorkspace
         v-else-if="panel === 'apps'"
         ref="appsRef"
+        :refresh-tree="refreshStudioTree"
         :recent-visits="recentVisits"
         :draft-scope="draftScope"
         :pinned-apps="pinnedApps"

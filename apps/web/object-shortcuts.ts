@@ -89,4 +89,4 @@ export function provideShortcuts(...args: Parameters<typeof createShortcuts>) {
 }
 export const useShortcuts = () => inject(key, undefined);
 export const targetIcon = (item: StudioTarget) =>
-  item.kind === '项目' ? 'folder' : item.kind === '个人工具' ? 'apps' : 'table';
+  item.kind === '项目' ? 'folder' : item.kind === '个人工具' ? 'apps' : item.kind === '工具视图' ? 'filter' : 'table';

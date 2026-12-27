@@ -3,6 +3,10 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as Vue from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as miniBatch from '../shared/mini-batch';
+import * as miniQuery from '../shared/mini-query';
+import * as portfolio from '../apps/web/studio/project-portfolio';
+import { ApiError } from '../apps/web/api';
 import * as mini from '../apps/web/studio/mini';
 import * as agenda from '../apps/web/studio/project-agenda';
 import * as ai from '../shared/ai-contracts';
@@ -46,10 +50,22 @@ function load(name: string) {
     '../components/Icon.vue': { default: { render: () => null } },
     '../../../shared/personal-tools': tools,
     './tools/ToolBuilder.vue': { default: { render: () => null } },
+    './tools/ToolDesignHistory.vue': { default: { render: () => null } },
     './tools/ToolOptions.vue': { default: { render: () => null } },
     './tools/presets': {},
     './RecordActions.vue': { default: { render: () => null } },
-    '../api': { api },
+    '../api': { api, ApiError },
+    '../components/PageState.vue': { default: { render: () => null } },
+    './ProjectPrompt.vue': { default: { render: () => null } },
+    './ProjectOverview.vue': { default: { render: () => null } },
+    './QuoteLibrary.vue': { default: { render: () => null } },
+    './MiniNameDialog.vue': { default: { render: () => null } },
+    './MiniCellText.vue': { default: { render: () => null } },
+    './BatchRecords.vue': { default: { render: () => null } },
+    './BatchUndo.vue': { default: { render: () => null } },
+    './project-portfolio': portfolio,
+    '../../../shared/mini-batch': miniBatch,
+    '../../../shared/mini-query': miniQuery,
     './mini': mini,
     './project-agenda': agenda,
     '../../../shared/ai-contracts': ai,

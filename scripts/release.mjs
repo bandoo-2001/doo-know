@@ -38,7 +38,10 @@ if (process.platform !== 'linux' || process.arch !== 'x64')
   throw Error('首版构建仅支持Linux x86_64');
 const output = resolve(values.output || '.local/releases');
 mkdirSync(output, { recursive: true });
-if (!values['skip-build']) execFileSync('npm', ['run', 'build'], { stdio: 'inherit' });
+if (!values['skip-build']) execFileSync('npm', ['run', 'build'], {
+  stdio: 'inherit',
+  env: { ...process.env, DOOKNOW_WEB_RELEASE: version },
+});
 const cache = resolve('.local/release-inputs');
 mkdirSync(cache, { recursive: true });
 const nodeVersion = '22.22.1',
@@ -174,7 +177,7 @@ try {
     dirty: !!execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim(),
     // Generation 9's strict readers reject archived projects, private tool fields
     // and document-site source IDs, and do not honor cancelled workflow steps.
-    databaseCompatibility: 10,
+    databaseCompatibility: 11,
   };
   writeFileSync(join(stage, 'release.json'), JSON.stringify(release, null, 2) + '\n');
   const name = `dooknow-${version}-linux-x64.tar.gz`;

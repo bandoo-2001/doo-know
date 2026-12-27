@@ -119,9 +119,11 @@ export const locationKeys = [
   'savedView',
   'form',
   'run',
+  'toolView',
   'event',
   'post',
   'site',
+  'graphNote',
 ] as const;
 export type AppLocation = { tool?: AppTool } & Partial<
   Record<Exclude<(typeof locationKeys)[number], 'tool'>, string>
@@ -143,9 +145,11 @@ export function appLocation({
   savedView,
   form,
   run,
+  toolView,
   event,
   post,
   site,
+  graphNote,
 }: AppDestination): AppLocation {
   const location: AppLocation = {};
   if (tools.some((t) => t.app === app && t.id === tool)) location.tool = tool;
@@ -158,11 +162,16 @@ export function appLocation({
       if (savedView && /^[a-f0-9]{64}$/.test(savedView)) location.savedView = savedView;
     }
   }
-  if (app === 'light-apps' && valid(run)) location.run = run;
+  if (app === 'light-apps' && valid(run)) {
+    location.run = run;
+    if (toolView && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(toolView))
+      location.toolView = toolView;
+  }
   else if (app === 'light-apps' && valid(form)) location.form = form;
   if (app === 'light-apps' && !location.run && valid(event)) location.event = event;
   if (app === 'blog' && !tool && valid(post)) location.post = post;
   if (location.tool === 'sites' && valid(site)) location.site = site;
+  if (app === 'graph' && valid(graphNote)) location.graphNote = graphNote;
   return location;
 }
 export const appCommands = [

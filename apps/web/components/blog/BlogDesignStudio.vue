@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { BlogWorkbench } from '../../blog-workbench';
 import { useBlogSavebar } from '../../blog-savebar';
 import BlogDesignAppearance from './BlogDesignAppearance.vue';
@@ -17,23 +17,50 @@ const tab = ref('appearance'),
   live = ref(true);
 const dirty = computed(() => props.model.designDirty());
 const panes = ref<HTMLElement>();
-const pane = ref<'edit'|'preview'>('edit');
-function switchPane(next:'edit'|'preview') {
-  pane.value=next;
-  const el=panes.value;
-  if(el) el.scrollLeft=next==='preview'?el.clientWidth:0;
+const editor = ref<HTMLElement>();
+const editorOffsets = new Map<string, number>();
+function storePosition() {
+  if (editor.value) editorOffsets.set(tab.value, editor.value.scrollTop);
+}
+function restorePosition() {
+  void nextTick(() => {
+    if (editor.value) editor.value.scrollTop = editorOffsets.get(tab.value) || 0;
+  });
+}
+function chooseTab(id: string) {
+  if (tab.value === id) return;
+  storePosition();
+  tab.value = id;
+  restorePosition();
+}
+const pane = ref<'edit' | 'preview'>('edit');
+function switchPane(next: 'edit' | 'preview') {
+  if (pane.value === 'edit' && next !== pane.value) storePosition();
+  if (pane.value === 'preview' && next === 'edit') restorePosition();
+  pane.value = next;
+  const el = panes.value;
+  if (el) el.scrollLeft = next === 'preview' ? el.clientWidth : 0;
 }
 function trackPane() {
-  const el=panes.value;
-  if(el && el.scrollWidth>el.clientWidth + 1)
-    pane.value=el.scrollLeft>el.clientWidth/2?'preview':'edit';
+  const el = panes.value;
+  if (el && el.scrollWidth > el.clientWidth + 1) {
+    const next = el.scrollLeft > el.clientWidth / 2 ? 'preview' : 'edit';
+    if (pane.value === next) return;
+    if (next === 'preview') storePosition();
+    else restorePosition();
+    pane.value = next;
+  }
 }
-watch(panes,(el,_,cleanup)=>{
-  if(!el)return;
-  const observer=new ResizeObserver(()=>switchPane(pane.value));
-  observer.observe(el);
-  cleanup(()=>observer.disconnect());
-},{flush:'post'});
+watch(
+  panes,
+  (el, _, cleanup) => {
+    if (!el) return;
+    const observer = new ResizeObserver(() => switchPane(pane.value));
+    observer.observe(el);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: 'post' },
+);
 const previewDialog = ref<HTMLDialogElement>();
 const expanded = ref(false);
 let previewTrigger: HTMLElement | undefined;
@@ -71,11 +98,11 @@ function onPreviewBackdrop(event: MouseEvent) {
 }
 
 const tabs = [
-  ['appearance', '主题与个人资料','主题'],
-  ['modules', '首页模块','模块'],
-  ['collections', '专题合集','专题'],
-  ['links', '导航与链接','导航'],
-  ['projects', '项目作品','作品'],
+  ['appearance', '主题与个人资料', '主题'],
+  ['modules', '首页模块', '模块'],
+  ['collections', '专题合集', '专题'],
+  ['links', '导航与链接', '导航'],
+  ['projects', '项目作品', '作品'],
 ];
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -116,10 +143,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
     <div class="blog-section-title">
       <div>
         <span class="blog-eyebrow">主页设计</span>
-        <h2>装修主页</h2>
+        <h2 id="blog-design-title">装修主页</h2>
         <p>选择主题、编排内容，预览你的下一版主页。</p>
       </div>
       <div class="blog-studio-heading-actions">
+        <slot />
         <span
           class="blog-badge"
           :class="{ changes: dirty || state.designState?.hasUnpublishedChanges }"
@@ -158,11 +186,25 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
       正在读取装修配置，当前修改会保留…
     </p>
     <div v-if="state.design" class="blog-studio-switch" role="group" aria-label="装修工作区">
-      <button type="button" :aria-pressed="pane==='edit'" aria-controls="blog-design-fields" @click="switchPane('edit')">编辑</button>
-      <button type="button" :aria-pressed="pane==='preview'" aria-controls="blog-design-view" @click="switchPane('preview')">预览</button>
+      <button
+        type="button"
+        :aria-pressed="pane === 'edit'"
+        aria-controls="blog-design-fields"
+        @click="switchPane('edit')"
+      >
+        编辑
+      </button>
+      <button
+        type="button"
+        :aria-pressed="pane === 'preview'"
+        aria-controls="blog-design-view"
+        @click="switchPane('preview')"
+      >
+        预览
+      </button>
     </div>
     <div v-if="state.design" class="blog-studio-layout" ref="panes" @scroll.passive="trackPane">
-      <div class="blog-studio-editor" id="blog-design-fields">
+      <div ref="editor" class="blog-studio-editor" id="blog-design-fields">
         <nav class="blog-studio-tabs" aria-label="装修设置">
           <button
             v-for="[id, label, shortLabel] in tabs"
@@ -173,10 +215,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
             :aria-pressed="tab === id"
             :aria-label="label"
             :title="label"
-            @click="tab = id"
+            @click="chooseTab(id)"
           >
             <span class="blog-tab-full">{{ label }}</span>
-            <span class="blog-tab-short">{{shortLabel}}</span>
+            <span class="blog-tab-short">{{ shortLabel }}</span>
           </button>
         </nav>
         <form

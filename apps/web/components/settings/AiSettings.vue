@@ -4,6 +4,7 @@ import { Button as AButton, Alert as AAlert, Popconfirm as APopconfirm } from 'a
 import {
   aiJobs,
   aiRoles,
+  type AiRole,
   modelOptions,
   type AiConnection,
   type AiState,
@@ -14,7 +15,7 @@ import Icon from '../Icon.vue';
 import AiConnectionEditor from './AiConnectionEditor.vue';
 import SettingsTabs from './SettingsTabs.vue';
 
-const emit=defineEmits<{'open-thread':[id:string]}>();
+const emit = defineEmits<{ 'open-thread': [id: string] }>();
 const tabs = [
   { key: 'models', label: '模型连接' },
   { key: 'policy', label: '用途与隐私' },
@@ -31,6 +32,7 @@ const draft = ref<{ initial?: AiConnection; provider: AiVendor; refresh: boolean
   baseline = ref('');
 const tests = ref<Record<string, string>>({});
 const presets = [
+  { provider: 'ollama', label: 'Ollama', icon: 'shield', detail: '本机模型' },
   { provider: 'responses', label: 'OpenAI', icon: 'sparkles', detail: 'Responses API' },
   { provider: 'deepseek', label: 'DeepSeek', icon: 'graph', detail: '对话与推理' },
   { provider: 'qwen', label: '通义千问', icon: 'book', detail: '阿里云百炼' },
@@ -41,7 +43,6 @@ const presets = [
   { provider: 'ark', label: '豆包', icon: 'sparkles', detail: '火山方舟' },
   { provider: 'siliconflow', label: '硅基流动', icon: 'plug', detail: 'SiliconCloud' },
   { provider: 'openrouter', label: 'OpenRouter', icon: 'graph', detail: '聚合模型' },
-  { provider: 'ollama', label: 'Ollama', icon: 'shield', detail: '本机模型' },
 ] as const;
 const options = computed(() => modelOptions(state.value?.connections ?? []));
 const local = computed(() => options.value.filter((v) => v.local));
@@ -51,6 +52,37 @@ const dirty = computed(
 );
 const total = computed(() => state.value?.usage.reduce((sum, v) => sum + v.cost, 0) ?? 0);
 const graphManaged = computed(() => prefs.value?.roles.graph);
+const vendorQuery = ref(''),
+  showPresets = ref(false);
+const needle = computed(() => vendorQuery.value.trim().toLocaleLowerCase());
+const vendors = computed(() =>
+  presets.filter((item) =>
+    [item.label, item.provider, item.detail, item.provider === 'ollama' ? '本地 离线' : ''].some(
+      (name) => name.toLocaleLowerCase().includes(needle.value),
+    ),
+  ),
+);
+const configured = computed(() =>
+  (state.value?.connections ?? []).filter(
+    (c) =>
+      [
+        c.name,
+        c.provider,
+        c.local ? '本地 本机' : '',
+        ...c.models.flatMap((m) => [m.name, m.label || '']),
+      ].some((s) => s.toLocaleLowerCase().includes(needle.value)) ||
+      vendors.value.some((v) => v.provider === c.provider),
+  ),
+);
+function rolesFor(c: AiConnection) {
+  const prefix = c.id + '/';
+  return (Object.keys(aiRoles) as AiRole[]).flatMap((key) => {
+    const value = prefs.value?.roles[key];
+    return value?.startsWith(prefix)
+      ? [(key === 'chat' ? '默认问答' : '默认' + aiRoles[key]) + ' · ' + value.slice(prefix.length)]
+      : [];
+  });
+}
 function receive(value: AiState) {
   state.value = value;
   folders.value = value.preferences.privateFolders.join('\n');
@@ -81,6 +113,8 @@ function startPreset(provider: AiVendor) {
 }
 function saved(result: AiState) {
   tests.value = {};
+  vendorQuery.value = '';
+  showPresets.value = false;
   draft.value = undefined;
   receive(result);
   message.value = '已保存连接。可在知识助手中使用已启用的模型。';
@@ -140,9 +174,9 @@ function runSchedule(id: string) {
         { timeoutMs: 150000 },
       );
     } finally {
-      const latest=await api<AiState>('/api/ai/settings');
-      state.value!.usage=latest.usage;
-      state.value!.runs=latest.runs;
+      const latest = await api<AiState>('/api/ai/settings');
+      state.value!.usage = latest.usage;
+      state.value!.runs = latest.runs;
     }
     message.value = '已生成一次，结果可在助手的会话历史中查看。定时计划未改变。';
   });
@@ -190,31 +224,20 @@ function save() {
               ><template #icon><Icon name="plus" :size="16" /></template>添加连接</AButton
             >
           </div>
-          <template v-if="!state.connections.length">
-            <p>选择服务商，粘贴 API Key 后自动获取模型。首个启用的模型将用于问答。</p>
-            <div class="ai-presets">
-              <button
-                v-for="v in presets"
-                :key="v.provider"
-                :disabled="busy || dirty"
-                type="button"
-                @click="startPreset(v.provider)"
-              >
-                <span class="vendor-symbol" :data-provider="v.provider"
-                  ><Icon :name="v.icon" :size="20"
-                /></span>
-                <span
-                  ><strong>{{ v.label }}</strong
-                  ><small>{{ v.detail }}</small></span
-                >
-                <Icon name="forward" :size="15" />
-              </button>
-            </div>
-            <AButton type="link" :disabled="busy || dirty" @click="startPreset('compatible')"
+          <div class="provider-tools">
+            <input
+              v-model="vendorQuery"
+              type="search"
+              aria-label="搜索服务商、连接或模型"
+              placeholder="搜索服务商、连接或模型"
+              autocomplete="off"
+              maxlength="200"
+            />
+            <AButton :disabled="busy || dirty" @click="startPreset('compatible')"
               >使用自定义兼容接口</AButton
             >
-          </template>
-          <div class="ai-row connection" v-for="c in state.connections" :key="c.id">
+          </div>
+          <div class="ai-row connection" v-for="c in configured" :key="c.id">
             <span class="vendor-symbol" :data-provider="c.provider"
               ><Icon
                 :name="presets.find((v) => v.provider === c.provider)?.icon || 'plug'"
@@ -227,9 +250,7 @@ function save() {
                 {{ c.keySet ? '已保存密钥' : '无密钥' }} · {{ c.models.length }} 个模型
               </p>
               <small>{{ c.baseUrl }}</small>
-              <small v-if="prefs.roles.chat.startsWith(c.id + '/')" class="active-model"
-                >默认问答 · {{ prefs.roles.chat.slice(c.id.length + 1) }}</small
-              >
+              <small v-for="role in rolesFor(c)" :key="role" class="active-model">{{ role }}</small>
             </div>
             <div class="ai-row">
               <select
@@ -252,6 +273,40 @@ function save() {
                 ><AButton danger :disabled="dirty || busy">删除</AButton></APopconfirm
               >
             </div>
+          </div>
+          <div v-if="!state.connections.length || needle || showPresets">
+            <p v-if="!state.connections.length && !needle">
+              选择服务商后配置连接，首个启用的模型将用于问答。
+            </p>
+            <p v-if="needle && !configured.length && !vendors.length" role="status">
+              没有匹配的服务商或模型，可使用自定义兼容接口。
+            </p>
+            <div v-if="vendors.length" class="ai-presets">
+              <button
+                v-for="v in vendors"
+                :key="v.provider"
+                :disabled="busy || dirty"
+                type="button"
+                @click="startPreset(v.provider)"
+              >
+                <span class="vendor-symbol" :data-provider="v.provider"
+                  ><Icon :name="v.icon" :size="20"
+                /></span>
+                <span
+                  ><strong>{{ v.label }}</strong
+                  ><small>{{ v.detail }}</small></span
+                >
+                <Icon name="forward" :size="15" />
+              </button>
+            </div>
+          </div>
+          <div v-if="state.connections.length && !needle" class="ai-row">
+            <AButton v-if="!showPresets" :disabled="dirty || busy" @click="startPreset('ollama')"
+              >添加本机 Ollama</AButton
+            >
+            <AButton :aria-expanded="showPresets" @click="showPresets = !showPresets">{{
+              showPresets ? '收起服务商' : '浏览全部服务商'
+            }}</AButton>
           </div>
           <p>测试使用合成问题，可能产生费用。密钥仅在服务端加密保存，不写入知识库。</p>
         </template>
@@ -350,7 +405,13 @@ function save() {
             </div>
             <p v-for="run in state.runs.filter((r) => r.id === s.id).slice(0, 1)" :key="run.day">
               {{ run.day }} · {{ run.status }}
-              <AButton v-if="run.threadId" type="link" :disabled="dirty || busy" @click="emit('open-thread',run.threadId)">打开结果</AButton>
+              <AButton
+                v-if="run.threadId"
+                type="link"
+                :disabled="dirty || busy"
+                @click="emit('open-thread', run.threadId)"
+                >打开结果</AButton
+              >
             </p>
           </div>
         </template>
@@ -552,6 +613,54 @@ function save() {
   }
   .ai-prefs :deep(.settings-tab-bar button) {
     flex: 1 1 40%;
+  }
+}
+.provider-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+.provider-tools input {
+  flex: 1 1 200px;
+}
+.ai-presets button {
+  min-width: 0;
+}
+.ai-presets button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width:550px) {
+  .provider-tools > * {
+    flex: 1 1 100%;
+    min-height: 42px;
+  }
+  .ai-presets {
+    gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 12px;
+  }
+  .ai-presets button {
+    align-items: start;
+    flex-direction: column;
+    padding: 10px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+  .ai-presets button .vendor-symbol {
+    width: 32px;
+    height: 32px;
+  }
+  .ai-presets button > svg {
+    display: none;
+  }
+  .ai-presets strong {
+    font-size: 14px;
+  }
+  .ai-prefs .provider-tools input {
+    font-size: 16px;
   }
 }
 </style>

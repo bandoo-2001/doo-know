@@ -146,3 +146,31 @@ it('preserves all 24 pins without losing sight of a newly opened document', () =
   state.togglePin(state.tabs.value[0]);
   expect(JSON.parse(saved.get('one')!)).toEqual([...original.slice(1), { id: 'b', pin: false }]);
 });
+
+it('restores a recently closed note only after navigation and distinguishes duplicate names by directory', async () => {
+  const session = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => session.get(key) ?? null,
+    setItem: (key: string, value: string) => session.set(key, value),
+  });
+  const { props, state, emit } = mount();
+  expect(state.disambiguate.value.has('较长的文件名.MD')).toBe(true);
+  state.query.value = 'a/';
+  expect(state.openedMatches.value.map((row: any) => row.id)).toEqual(['a']);
+  state.close(1);
+  expect(state.closedMatches.value).toHaveLength(0);
+  state.close(0);
+  expect(state.closedMatches.value).toEqual([
+    { id: 'a', name: '较长的文件名.MD', path: 'a/较长的文件名.MD' },
+  ]);
+  state.choose('a');
+  expect(emit).toHaveBeenCalledWith('open', 'a');
+  expect(state.closedMatches.value).toHaveLength(1);
+  props.current = 'a';
+  await Vue.nextTick();
+  expect(state.closedNotes.value).toEqual([]);
+  state.close(0);
+  props.scope = 'another-library';
+  await Vue.nextTick();
+  expect(state.closedNotes.value).toEqual([]);
+});

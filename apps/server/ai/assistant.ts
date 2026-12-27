@@ -59,6 +59,7 @@ type Prepared = {
   sent?: AiSource[];
   conversation?: string;
   projectRevision?: string;
+  binding?: string;
   priorSources: Map<number, AiTurn['sources']>;
 };
 const instructions: Record<AiJob, string> = {
@@ -275,6 +276,7 @@ export function assistant(
       const context = hash(
         JSON.stringify([
           input.model,
+          studioBinding?.(),
           project?.revision,
           revision,
           input.scope,
@@ -338,6 +340,7 @@ export function assistant(
         owner,
         priorSources,
         projectRevision: project?.revision,
+        binding: studioBinding?.(),
         version,
         input,
         preview,
@@ -371,6 +374,7 @@ export function assistant(
     )
       fail(400, 'AI_SOURCE', '请核对勾选的片段');
     function validate() {
+      if (entry.binding!==studioBinding?.())fail(409,'AI_CHANGED','知识库已切换，请重新预览');
       const current = models.config(owner);
       if (current.version !== version) fail(409, 'AI_CHANGED', '模型或授权设置已变化，请重新核对');
       if (

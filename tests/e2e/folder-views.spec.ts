@@ -65,6 +65,7 @@ test('structured note views preserve Markdown and publishing remains opt-in', as
       await visitor.close();
     }
     await modal.getByRole('button', { name: '停止发布' }).click();
+    await page.getByRole('button', { name: '确认停止发布' }).click();
     await expect(link).toHaveCount(0);
     expect((await request.get(url!)).status()).toBe(404);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -157,6 +158,7 @@ test('only real landing pages can be copied and file links stay searchable', asy
     const url = await links.first().getAttribute('href');
     expect(await (await request.get(url!)).text()).toBe('contents');
     await modal.getByRole('button', { name: '停止发布' }).click();
+    await page.getByRole('button', { name: '确认停止发布' }).click();
     await expect(modal.locator('.publication')).toHaveCount(0);
     expect((await request.get(url!)).status()).toBe(404);
   } finally {

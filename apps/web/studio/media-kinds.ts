@@ -56,3 +56,59 @@ export function attributedText(text: string, source: MediaSource | undefined, fo
   } else if (source.assetId) url = '/api/assets/' + encodeURIComponent(source.assetId);
   return url ? text + '\n\n来源 · [' + name + '](' + url + ')\n' : text;
 }
+
+export type PlaybackMark = {
+  version: string;
+  seconds: number;
+  stamps: number[];
+  noteId?: string;
+};
+export function playbackTime(seconds: number) {
+  return [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), Math.floor(seconds % 60)]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':');
+}
+export function playbackStamps(text: string) {
+  const values = new Set<number>();
+  for (const match of text.matchAll(/\[(\d{2,6}):([0-5]\d):([0-5]\d)\]/g)) {
+    values.add(+match[1] * 3600 + +match[2] * 60 + +match[3]);
+    if (values.size >= 128) break;
+  }
+  return [...values];
+}
+export function restoredPlayback(
+  raw: string | null,
+  version: string,
+): { mark: PlaybackMark; replaced: boolean } {
+  const empty = { version, seconds: 0, stamps: [] };
+  try {
+    if (!raw) return { mark: empty, replaced: false };
+    const saved = JSON.parse(raw);
+    if (saved?.version !== version) return { mark: empty, replaced: true };
+    const valid = (n: unknown): n is number =>
+      typeof n === 'number' && Number.isFinite(n) && n >= 0;
+    return {
+      mark: {
+        version,
+        seconds: valid(saved.seconds) ? saved.seconds : 0,
+        stamps: Array.isArray(saved.stamps) ? saved.stamps.filter(valid).slice(-128) : [],
+        noteId: typeof saved.noteId === 'string' ? saved.noteId : undefined,
+      },
+      replaced: false,
+    };
+  } catch {
+    return { mark: empty, replaced: false };
+  }
+}
+
+// Hash bounded chunks so even a large device file need not be copied into memory.
+export async function mediaVersion(file: Blob, active: () => boolean) {
+  const { sha256 } = await import('@noble/hashes/sha2.js');
+  const hash = sha256.create();
+  const chunk = 2 * 1024 * 1024;
+  for (let start = 0; start < file.size; start += chunk) {
+    if (!active()) return;
+    hash.update(new Uint8Array(await file.slice(start, start + chunk).arrayBuffer()));
+  }
+  return Array.from(hash.digest(), (n) => n.toString(16).padStart(2, '0')).join('');
+}

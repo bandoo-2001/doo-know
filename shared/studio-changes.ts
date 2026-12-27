@@ -90,14 +90,16 @@ export function applyChanges(data: Studio, edits: Delta): Studio {
   return studioSchema.parse(next);
 }
 
-export type StudioConflict = { path: string; local: string; remote: string };
+export type StudioConflict = { path: string; local: string; remote: string; editable: boolean };
+export type StudioChoice = 'local' | 'remote' | { text: string };
+export type StudioResolution = 'local' | 'remote' | StudioChoice[];
 // Rebase unit-by-unit, including row cells. A concurrent delete and edit of the
 // same object is a conflict. Never resurrect an object without an explicit choice.
 export function rebaseStudio(
   base: Studio,
   local: Studio,
   remote: Studio,
-  prefer: 'local' | 'remote' = 'local',
+  prefer: StudioResolution = 'local',
 ) {
   const conflicts: StudioConflict[] = [];
   const labels: Record<string, string> = {
@@ -115,29 +117,50 @@ export function rebaseStudio(
     name: '名称',
     progress: '进度',
     fields: '字段',
+    text: '正文',
+    comment: '批注',
+    relation: '关系',
+    at: '记录时间',
   };
-  function conflict(l: any, r: any, path: string) {
-    const view = (v: any) =>
-      v === undefined
-        ? '已移除'
-        : typeof v === 'string'
-          ? v.slice(0, 160)
-          : JSON.stringify(v).slice(0, 160);
-    conflicts.push({ path, local: view(l), remote: view(r) });
-    return prefer === 'local' ? l : r;
+  function view(v: unknown): string {
+    if (v === undefined) return '已移除';
+    if (Array.isArray(v)) return v.length ? v.map(view).join('\n\n') : '（空列表）';
+    if (v && typeof v === 'object')
+      return Object.entries(v)
+        .map(([k, value]) => (labels[k] || k) + '　' + view(value))
+        .join('\n');
+    return String(v);
+  }
+  function conflict(l: unknown, r: unknown, path: string, field: string) {
+    const editable =
+      typeof l === 'string' &&
+      typeof r === 'string' &&
+      ['text', 'comment', 'name', 'relation'].includes(field);
+    const choice = Array.isArray(prefer) ? prefer[conflicts.length] : prefer;
+    conflicts.push({ path, local: view(l), remote: view(r), editable });
+    if (choice === 'remote') return r;
+    if (choice === 'local') return l;
+    if (!choice || !editable || typeof choice.text !== 'string') fail();
+    return choice.text;
   }
   function merge(b: any, l: any, r: any, path: string, field: string): any {
     if (same(l, r) || same(r, b)) return l;
     if (same(l, b)) return r;
     const all = [b, l, r];
     if (all.every(Array.isArray)) {
-      if (
-        field === 'journal' &&
-        all.slice(1).every((v) => v.length >= b.length && same(v.slice(v.length - b.length), b))
-      ) {
-        return [...l.slice(0, l.length - b.length), ...r.slice(0, r.length - b.length), ...b].sort(
-          (a, z) => z.at.localeCompare(a.at),
-        );
+      if (field === 'journal') {
+        // Editing a log preserves its timestamp. Ambiguous legacy timestamps must
+        // stay together, never collapse two entries into a single map key.
+        type Log = Studio['projects'][number]['journal'][number];
+        const logs = [b, l, r].map((items: Log[]) => new Map(items.map((item) => [item.at, item])));
+        if (logs.every((items, i) => items.size === all[i].length)) {
+          const [old, left, right] = logs;
+          return [...new Set([...left.keys(), ...right.keys()])]
+            .sort()
+            .reverse()
+            .map((at) => merge(old.get(at), left.get(at), right.get(at), path + ' / ' + at, field))
+            .filter((item) => item !== undefined);
+        }
       }
       if (
         ['notes', 'tasks', 'files', 'calendar'].includes(field) &&
@@ -183,7 +206,14 @@ export function rebaseStudio(
       }
       return Object.fromEntries(pairs);
     }
-    return conflict(l, r, path);
+    return conflict(l, r, path, field);
   }
-  return { data: structuredClone(merge(base, local, remote, '', '') as Studio), conflicts };
+  const data = structuredClone(merge(base, local, remote, '', '') as Studio);
+  if (Array.isArray(prefer)) {
+    if (prefer.length !== conflicts.length) fail();
+    const result = studioSchema.safeParse(data);
+    if (!result.success) throw Error('合并内容不符合字段长度或格式要求，请检查名称及正文。');
+    return { data: result.data, conflicts };
+  }
+  return { data, conflicts };
 }

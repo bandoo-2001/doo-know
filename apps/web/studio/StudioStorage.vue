@@ -2,10 +2,10 @@
 import { computed } from 'vue';
 import { Popover as APopover } from 'ant-design-vue';
 import Icon from '../components/Icon.vue';
-import type { Studio } from '../../../shared/studio';
+import type { DeferredTables, Studio } from '../../../shared/studio';
 import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
-const props = defineProps<{ data: Studio }>();
-const usage = computed(() => studioUsage(props.data));
+const props = defineProps<{ data: Studio; deferred?: DeferredTables }>();
+const usage = computed(() => studioUsage(props.data, props.deferred));
 const names = {
   projects: '项目',
   databases: '数据库与工具',
@@ -30,6 +30,7 @@ const size = (v: number) =>
           ><b>{{ size(item.bytes) }}</b>
         </div>
         <p>仅计算当前知识库的工作台数据，包含待提交的修改。笔记原文和附件另行统计。</p>
+        <p v-if="deferred">已计入 {{ Object.keys(deferred).length }} 张按需载入的数据表。</p>
       </div>
     </template>
     <button

@@ -19,8 +19,9 @@ test('Mini 数据库保留小数、公式和日期，视图可跨刷新使用', 
   const click = async (title: string) =>
     app.getByRole('button', { name: title, exact: true }).click();
   const synced = () => expect(app.getByText('已同步', { exact: true })).toBeVisible();
-  page.once('dialog', (d) => d.accept(name));
   await click('新建数据库');
+  await page.getByRole('dialog', { name: '数据库名称' }).getByLabel('名称', {exact:true}).fill(name);
+  await page.getByRole('dialog', { name: '数据库名称' }).getByRole('button', {name:'确定'}).click();
   await synced();
   await app.locator('summary', { hasText: '字段与导入导出' }).click();
   async function field(title: string, kind: string, options?: string) {
@@ -64,8 +65,9 @@ test('Mini 数据库保留小数、公式和日期，视图可跨刷新使用', 
   await app.getByLabel('展示形式').selectOption({ label: '看板' });
   await expect(app.getByRole('heading', { name: '准备 · 1' })).toBeVisible();
   await expect(app.getByRole('heading', { name: '完成 · 0' })).toBeVisible();
-  page.once('dialog', (d) => d.accept('交付进度'));
   await click('保存当前视图');
+  await page.getByRole('dialog', { name: '保存视图名称' }).getByLabel('名称', {exact:true}).fill('交付进度');
+  await page.getByRole('dialog', { name: '保存视图名称' }).getByRole('button', {name:'确定'}).click();
   await synced();
   await expect(page).toHaveURL((url) =>
     /^[a-f0-9]{64}$/.test(url.searchParams.get('savedView') || ''),
@@ -154,8 +156,9 @@ test('导入逐行校验，CSV 预览、确认追加和 Excel 往返都保持标
   const click = (label: string) => app.getByRole('button', { name: label, exact: true }).click();
   const currentRows = async () =>
     (await state(page)).data.databases.find((d) => d.name === title)!.tables[0].rows;
-  page.once('dialog', (d) => d.accept(title));
   await click('新建数据库');
+  await page.getByRole('dialog', { name: '数据库名称' }).getByLabel('名称', {exact:true}).fill(title);
+  await page.getByRole('dialog', { name: '数据库名称' }).getByRole('button', {name:'确定'}).click();
   await expect(app.getByText('已同步', { exact: true })).toBeVisible();
   await app.locator('summary', { hasText: '字段与导入导出' }).click();
   await app.getByLabel('字段名', { exact: true }).fill('成本');

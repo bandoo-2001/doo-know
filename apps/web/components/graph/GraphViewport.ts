@@ -51,9 +51,15 @@ export function graphNeighbourhood(result: Graph, anchor?: string) {
 }
 
 /** Space labels on the sides, leaving the centre free for the origin. */
-export function neighbourPosition(index: number, total: number) {
+export function neighbourPosition(index: number, total: number, landscape = false) {
   if (!index || total < 2) return { x: 0, y: 0 };
   const count = total - 1;
+  // Use the horizontal space of a short canvas. A portrait-sized orbit would
+  // force the renderer to shrink all labels together to a few pixels.
+  if (landscape) {
+    const angle = (2 * Math.PI * (index - 1)) / count + (count === 4 ? Math.PI / 4 : 0);
+    return { x: Math.cos(angle) * 190, y: Math.sin(angle) * (count === 4 ? 54 : 44) };
+  }
   const angle = (2 * Math.PI * (index - 1)) / count - Math.PI / 2;
   return { x: Math.cos(angle) * 112, y: Math.sin(angle) * (count > 4 ? 132 : 100) };
 }

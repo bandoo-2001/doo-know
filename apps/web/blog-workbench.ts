@@ -126,6 +126,11 @@ export function createBlogWorkbench(
   function dirty(id = state.selectedId) {
     return !!state.forms[id] && fingerprint(state.forms[id]) !== saved[id];
   }
+  function hasPendingEdits() {
+    return designDirty() || Object.keys(state.forms).some(id => dirty(id)) ||
+      !!(savedSettings && state.settings && fingerprint(state.settings) !== fingerprint(savedSettings)) ||
+      state.settingsBusy || state.creating || Object.values(state.busy).some(Boolean);
+  }
   function adoptPost(post: BlogPost) {
     if (state.dashboard) {
       const index = state.dashboard.posts.findIndex((item) => item.id === post.id);
@@ -533,6 +538,7 @@ export function createBlogWorkbench(
     restoreDesign,
     previewDesign,
     designDirty,
+    hasPendingEdits,
     uploadDesignMedia,
     noteAssets,
     uploadCover,

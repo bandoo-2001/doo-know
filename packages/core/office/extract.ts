@@ -1,3 +1,4 @@
+import type { PdfCoverage } from '../../../shared/office-audit.js';
 import { Worker } from 'node:worker_threads';
 import { HttpError } from '../errors.js';
 import { extractOoxmlText, type OfficeTextSegment } from './extract-ooxml.js';
@@ -9,6 +10,7 @@ export type IndexedOfficeText = {
   segments: OfficeTextSegment[];
   ocrPending?: boolean;
   ocrIncomplete?: boolean;
+  pdf?: PdfCoverage;
 };
 
 function pdfText(bytes: Buffer, signal?: AbortSignal): Promise<PdfPageText[]> {
@@ -73,14 +75,29 @@ function pdfText(bytes: Buffer, signal?: AbortSignal): Promise<PdfPageText[]> {
 export async function extractIndexedOfficeText(
   bytes: Buffer,
   fileType: OfficeFormat,
-  options: { signal?: AbortSignal; ocrConfiguration?: ReturnType<typeof pdfOcrConfiguration> } = {},
+  options: {
+    signal?: AbortSignal;
+    ocrConfiguration?: ReturnType<typeof pdfOcrConfiguration>;
+    trackPages?: boolean;
+    resumePdf?: PdfCoverage;
+    indexedPages?: ReadonlySet<number>;
+  } = {},
 ): Promise<IndexedOfficeText> {
   const { signal, ocrConfiguration } = options;
   signal?.throwIfAborted();
   if (fileType !== 'pdf') return { segments: extractOoxmlText(bytes, fileType) };
 
-  const pages = await pdfText(bytes, signal);
-  const missingTextPages = pages.filter(({ text }) => !text).map(({ page }) => page);
+  // resumePdf comes only from an exact digest + extractor profile match in the index.
+  // Previously indexed text stays in the database until publication succeeds.
+  const previous = options.resumePdf;
+  const pages: PdfPageText[] = previous
+    ? previous.pending.map((page) => ({ page, text: '' }))
+    : await pdfText(bytes, signal);
+  const missingTextPages = pages
+    .filter(({ page, text }) => !text && !options.indexedPages?.has(page))
+    .map(({ page }) => page);
+  const unresolved = new Set(missingTextPages);
+  const blank = new Set(previous?.blank || []);
   const missing = new Map<number, string>();
   let ocrPending = false;
   let ocrIncomplete = false;
@@ -88,9 +105,19 @@ export async function extractIndexedOfficeText(
     try {
       const result = await recognizePdfPages(
         bytes,
-        missingTextPages,
+        previous
+          ? missingTextPages.slice(0, (ocrConfiguration ?? pdfOcrConfiguration()).maxPages)
+          : missingTextPages,
         ocrConfiguration ?? pdfOcrConfiguration(),
-        { signal },
+        options.trackPages
+          ? {
+              signal,
+              onBlank: (page) => {
+                blank.add(page);
+                unresolved.delete(page);
+              },
+            }
+          : { signal },
       );
       signal?.throwIfAborted();
       ocrPending = result.unavailable;
@@ -103,6 +130,7 @@ export async function extractIndexedOfficeText(
           .replace(/[\ud800-\udbff]$/, '')
           .trim();
         if (kept) missing.set(page, kept);
+        if (text.length <= remaining) unresolved.delete(page);
         remaining -= kept.length;
       }
     } catch {
@@ -111,12 +139,24 @@ export async function extractIndexedOfficeText(
       ocrIncomplete = true;
     }
   }
+  const pending = Array.from(unresolved);
+  if (options.trackPages && pending.length && !ocrPending) ocrIncomplete = true;
+  // Rotate a failed first batch so one bad page cannot starve subsequent pages.
+  const size = ocrConfiguration?.maxPages || 32;
+  const attempted = new Set(missingTextPages.slice(0, size));
+  const remaining = [
+    ...pending.filter((n) => !attempted.has(n)),
+    ...pending.filter((n) => attempted.has(n)),
+  ];
   const segments = pages.flatMap(({ page, text }) => {
     const body = text || missing.get(page);
     return body ? [{ heading: `第 ${page} 页`, text: body }] : [];
   });
   return {
     segments,
+    ...(options.trackPages
+      ? { pdf: { pages: previous?.pages ?? pages.length, pending: remaining, blank: [...blank] } }
+      : {}),
     ...(ocrPending ? { ocrPending } : {}),
     ...(ocrIncomplete ? { ocrIncomplete } : {}),
   };

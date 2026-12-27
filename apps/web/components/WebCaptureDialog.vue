@@ -7,6 +7,7 @@ import DOMPurify from 'dompurify';
 import { api } from '../api';
 
 interface WebCapture {
+  fromQuotes?: boolean;
   title: string;
   sourceUrl: string;
   markdown: string;
@@ -78,7 +79,7 @@ async function submit() {
       previewHeading.value?.focus();
       return;
     }
-    const input = { ...capture.value, title: capture.value.title.trim() };
+    const input = { title: capture.value.title.trim(), sourceUrl:capture.value.sourceUrl, markdown:capture.value.markdown };
     if (
       !saveAttempt ||
       input.title !== saveAttempt.title ||
@@ -106,8 +107,8 @@ async function submit() {
     :show="true"
     preset="card"
     class="dialog-card web-capture-dialog"
-    title="保存网页"
-    aria-label="保存网页"
+    :title="props.initial?.fromQuotes ? '保存摘录笔记' : '保存网页'"
+    :aria-label="props.initial?.fromQuotes ? '保存摘录笔记' : '保存网页'"
     appear
     :mask-closable="false"
     :close-on-esc="!busy"
@@ -139,7 +140,7 @@ async function submit() {
           :maxlength="240"
           :disabled="busy"
         />
-        <div class="web-capture-source">
+        <div v-if="capture.sourceUrl" class="web-capture-source">
           <span>原网页</span>
           <a v-if="sourceUrl" :href="sourceUrl" target="_blank" rel="noopener noreferrer">{{
             capture.sourceUrl

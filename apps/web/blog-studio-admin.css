@@ -750,3 +750,111 @@
   .blog-workspace.blog-admin .blog-studio-savebar > div:last-child .blog-button {padding-inline:5px;font-size:13px!important}
   .blog-workspace.blog-admin .blog-studio-heading-actions .blog-badge {padding-inline:4px;font-size:11px}
 }
+
+/* Measure the actual editing surface after navigation, sidebars and insets. */
+.blog-workspace.blog-admin .blog-studio {
+  container: blog-design / inline-size;
+}
+.blog-workspace.blog-admin .blog-site-toggle {
+  display: none;
+}
+@container blog-design (min-width: 840px) {
+  .blog-workspace.blog-admin .blog-studio-switch {display:none}
+  .blog-workspace.blog-admin .blog-studio-layout {
+    grid-template-columns:minmax(0,1.15fr) minmax(310px,.85fr);
+    gap:var(--ui-gap);
+    scroll-snap-type:none;
+    overflow-x:hidden;
+    align-items:start;
+  }
+}
+@container blog-design (min-width: 840px) and (max-width: 1100px) {
+  .blog-workspace.blog-admin .blog-studio-layout {
+    height:max(310px, calc(100dvh - var(--workspace-topbar-height,56px) - var(--workspace-bottom-inset,0px) - 162px));
+    grid-template-rows:minmax(0,1fr);
+    align-items:stretch;
+  }
+  .blog-workspace.blog-admin .blog-studio-tabs {
+    display:grid;
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    padding:4px;
+  }
+  .blog-workspace.blog-admin .blog-studio-tabs .blog-text-button {padding:4px}
+  .blog-studio-tabs .blog-tab-short {display:inline}
+  .blog-studio-tabs .blog-tab-full {display:none}
+  .blog-workspace.blog-admin .blog-studio-layout > :is(.blog-studio-editor,.blog-studio-preview) {
+    overflow:auto;
+    min-height:0;
+    scroll-snap-align:none;
+  }
+  .blog-workspace.blog-admin .blog-studio-layout .blog-studio-preview {position:static}
+  .blog-workspace.blog-admin .blog-template-options {gap:6px}
+  .blog-workspace.blog-admin .blog-template-choice {padding:8px}
+  .blog-workspace.blog-admin .blog-studio-card {padding:var(--ui-pad)}
+  .blog-workspace.blog-admin .blog-studio-savebar {padding:9px;gap:6px;flex-wrap:wrap}
+  .blog-workspace.blog-admin .blog-studio-savebar .blog-studio-save-status span {display:none}
+  .blog-workspace.blog-admin .blog-studio-savebar > div:last-child {gap:6px}
+  .blog-workspace.blog-admin .blog-studio-savebar .blog-button {padding-inline:10px}
+}
+@media (max-width:1250px) {
+  .blog-workspace.blog-admin .blog-studio-tabs {
+    position: sticky;
+    top:0;
+    z-index:2;
+  }
+  .blog-workspace.blog-admin .blog-studio-editor {scroll-padding-top:64px}
+}
+@media (max-height:500px) {
+  .blog-workspace.blog-admin.blog-design-page {
+    padding-block:4px;
+  }
+  .blog-design-page:not(.blog-site-open) .blog-header {display:none}
+  .blog-workspace.blog-admin.blog-design-page .blog-site-toggle {display:inline-flex;align-items:center}
+  .blog-design-page .blog-studio {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:4px 8px;
+  }
+  .blog-design-page .blog-studio > * {grid-column:1 / -1}
+  .blog-workspace.blog-admin.blog-design-page .blog-studio > .blog-section-title {
+    grid-column:1;
+    grid-row:1;
+    margin:0;
+    gap:4px;
+  }
+  .blog-workspace.blog-admin.blog-design-page .blog-studio > .blog-section-title h2 {
+    font-size:16px;
+    white-space:nowrap;
+  }
+  .blog-workspace.blog-admin.blog-design-page .blog-studio > .blog-section-title p {display:none}
+  .blog-workspace.blog-admin .blog-studio-heading-actions {
+    gap:4px;
+    margin-inline-start:auto;
+  }
+  .blog-design-page .blog-studio > .blog-studio-switch {
+    grid-column:2;
+    grid-row:1;
+    margin:0;
+  }
+  .blog-design-page .blog-studio-switch button {min-width:54px}
+  .blog-workspace.blog-admin.blog-design-page .blog-studio-layout {
+    height:max(150px,calc(100dvh - var(--workspace-topbar-height,56px) - var(--workspace-bottom-inset,0px) - 60px));
+  }
+  .blog-workspace.blog-admin.blog-design-page .blog-studio-editor .blog-studio-savebar {
+    padding:3px 8px;
+    gap:6px;
+  }
+  .blog-workspace.blog-admin.blog-design-page .blog-studio-tabs {
+    padding:2px;
+    margin:0 0 4px;
+  }
+  .blog-workspace.blog-admin.blog-design-page .blog-studio-editor {scroll-padding-top:48px}
+}
+@media (max-height:500px) and (max-width:560px) {
+  .blog-workspace.blog-admin.blog-design-page .blog-studio > .blog-section-title {grid-column:1 / -1}
+  .blog-design-page .blog-studio > .blog-studio-switch {grid-row:2;grid-column:1 / -1}
+  .blog-design-page .blog-studio > .blog-section-title h2 {display:none}
+  .blog-workspace.blog-admin.blog-design-page .blog-studio-layout {
+    height:max(126px,calc(100dvh - var(--workspace-topbar-height,56px) - var(--workspace-bottom-inset,0px) - 106px));
+  }
+}

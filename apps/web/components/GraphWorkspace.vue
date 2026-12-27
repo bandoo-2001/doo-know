@@ -47,10 +47,11 @@ import { graphLabels as labels, graphTaskErrorLabel } from './graph/labels';
 import { centeredPan, graphCore, graphNeighbourhood, neighbourPosition } from './graph/GraphViewport';
 import { graphApi } from '../graph-request';
 import { createGraphWorkbench } from '../graph-workbench';
+import { graphNavigation } from './graph/graph-navigation';
 import { useWorkspaceMainMenu } from '../workspace-main-menu';
 import '../graph.css';
-const props = defineProps<{ tree: TreeEntry[]; noteId?:string }>();
-const emit = defineEmits<{ back: []; relations: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
+const props = defineProps<{ tree: TreeEntry[]; noteId?:string; initialFocus?:string; initialPanel?:string }>();
+const emit = defineEmits<{ back: []; relations: [id?:string]; ready: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
 const model = createGraphWorkbench(graphApi),
   { state } = model;
 const canvas = ref<HTMLElement>();
@@ -112,6 +113,26 @@ const edge = computed(() => state.result?.edges.find((e) => e.id === state.selec
 const canvasHint=computed(()=> node.value || localGraph.value?.root);
 const pinnedEvidence=computed(()=>node.value?.evidence[0] || edge.value?.evidence[0]);
 
+const expandedTools = ref(false);
+const anchorNote = computed(() => {
+  if (node.value?.kind === 'note') return node.value.id;
+  if (pinnedEvidence.value?.noteId) return pinnedEvidence.value.noteId;
+  if (loadedNote.value) return loadedNote.value.id;
+  if (canvasHint.value?.kind === 'note') return canvasHint.value.id;
+  return undefined;
+});
+function openMap() {
+  emit('relations', anchorNote.value);
+}
+const provenance = computed(() => {
+  const labels = {reference:'引用', mentions:'概念', cooccurs:'概念共现', similarity:'相似度', semantic:'语义', manual:'手工'};
+  const counts = new Map<string, number>();
+  for (const edge of state.result?.edges || []) {
+    const label = labels[edge.kind];
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts].map(([label,count]) => label + ' ' + count).join(' · ');
+});
 const similarityThreshold = computed({
   get: () => state.query.similarityThreshold ?? 0.65,
   set: (value: number) => {
@@ -146,7 +167,7 @@ async function requestLeave(): Promise<boolean> {
   return (await overlayRef.value?.requestClose()) ?? false;
 }
 async function selectHostedMenu(id: string) {
-  if (id === 'relations') return emit('relations');
+  if (id === 'relations') return openMap();
   if (id === 'knowledge' || id === 'notes') {
     if (!await requestLeave() || disposed) return;
     panel.value = '';
@@ -154,23 +175,9 @@ async function selectHostedMenu(id: string) {
   } else if (!await openPanel(id)) return;
   emit('menu-select');
 }
-const hostedNavigation = useWorkspaceMainMenu(computed(() => ({
-  id: 'graph',
-  label: '知识图谱',
-  icon: 'share',
-  activeId: panel.value || state.query.view || 'knowledge',
-  items: [
-    { id: 'knowledge', label: '知识图谱', icon: 'share', disabled: state.busy },
-    { id: 'notes', label: '笔记图谱', icon: 'file', disabled: state.busy },
-    { id: 'review', label: '关系审核', icon: 'check', badge: state.status?.suggested, disabled: state.busy },
-    { id: 'tasks', label: '后台分析', icon: 'task', badge: state.status?.pending, disabled: state.busy },
-    { id: 'relations', label: '关系地图', icon: 'graph', disabled: state.busy },
-    { id: 'ask', label: '图谱问答', icon: 'help', disabled: state.busy },
-    { id: 'views', label: '视图与导出', icon: 'star', disabled: state.busy },
-  ],
-  utilities: [{ id: 'model', label: '模型设置', icon: 'settings', disabled: state.busy }],
-  onSelect: selectHostedMenu,
-})));
+const hostedNavigation = useWorkspaceMainMenu(computed(() =>
+  graphNavigation(panel.value || state.query.view || 'knowledge', selectHostedMenu, state.status, state.busy)
+));
 defineExpose({ hasUnsavedChanges, requestLeave });
 const title = computed(
   () =>
@@ -287,9 +294,23 @@ let hasLaidOut = false;
 let localLayout = false, layoutKey = '', resultKey = '';
 let previousSize = {width:0,height:0};
 let frame = 0;
+let landscapeLayout = false;
+function layoutNeighbours(force = false) {
+  const local = localGraph.value;
+  const box = canvas.value;
+  if (!local || !cy || !box?.clientWidth) return;
+  const landscape = box.clientWidth >= 400 && box.clientWidth > box.clientHeight * 2;
+  if (force || landscape !== landscapeLayout) {
+    landscapeLayout = landscape;
+    local.nodes.forEach((n, i) =>
+      cy!.getElementById(n.id).position(neighbourPosition(i, local.nodes.length, landscape)),
+    );
+  }
+}
 function fit() {
   if (!cy || !cy.nodes().length || !canvas.value?.clientWidth || view.value !== 'graph') return;
-  cy.fit(undefined, localGraph.value ? 16 : 32);
+  layoutNeighbours();
+  cy.fit(undefined, localGraph.value ? (landscapeLayout ? 5 : 16) : 32);
   if (cy.zoom() > 1.5) {
     cy.zoom(1.5);
     cy.center();
@@ -583,7 +604,7 @@ async function renderGraph() {
       if (local) cy!.getElementById(local.root.id).addClass('origin');
     });
     if (local) {
-      if (changed) local.nodes.forEach((n,i)=>cy!.getElementById(n.id).position(neighbourPosition(i,local.nodes.length)));
+      layoutNeighbours(changed);
     } else if (!hasLaidOut && cy.nodes().length) {
       cy.layout({ name: 'cose', animate: false, fit:false, nodeDimensionsIncludeLabels:true,
         idealEdgeLength:()=>90,componentSpacing:70, padding: 36 }).run();
@@ -673,7 +694,15 @@ onMounted(() => {
   screen();
   resizeCanvas();
   window.addEventListener('resize', screen);
-  void model.initialize().then(() => model.startPolling());
+  const startPanel = props.initialPanel;
+  if (props.initialFocus) state.query.focus = props.initialFocus;
+  if (startPanel === 'notes') state.query.view = 'notes';
+  emit('ready');
+  void model.initialize().then(() => {
+    if (disposed) return;
+    model.startPolling();
+    if (startPanel && !['knowledge','notes'].includes(startPanel)) void selectHostedMenu(startPanel);
+  });
   resize = new ResizeObserver(scheduleResize);
   if (canvas.value) resize.observe(canvas.value);
   theme = new MutationObserver(() => void renderGraph());
@@ -693,7 +722,7 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <section class="graph-workspace" aria-label="知识图谱" :class="{'graph-hosted':hostedNavigation}">
+  <section class="graph-workspace" aria-label="知识图谱" :class="{'graph-hosted':hostedNavigation,'graph-tools-open':expandedTools}">
     <header class="graph-header">
       <ASpace :size="12" align="center">
         <AButton type="text" class="graph-back" @click="emit('back')"
@@ -722,6 +751,13 @@ onBeforeUnmount(() => {
         ><Icon name="forward" :size="12" />
       </AButton>
     </header>
+    <div class="graph-compact-controls">
+      <button type="button" :aria-expanded="expandedTools" @click="expandedTools = !expandedTools">
+        <Icon name="filter" :size="16" />{{ expandedTools ? '收起工具' : '更多工具' }}
+      </button>
+      <span v-if="!expandedTools">{{state.result?.nodes.length || 0}} 个节点 · {{state.result?.edges.length || 0}} 条关系</span>
+      <button type="button" @click="openMap" :disabled="state.busy">打开关系地图</button>
+    </div>
     <nav class="graph-toolbar" aria-label="图谱工具栏">
       <ASegmented
         :value="state.query.view || 'knowledge'"
@@ -802,6 +838,10 @@ onBeforeUnmount(() => {
           ></ATooltip
         ></ASpace
       >
+    </div>
+    <div v-if="provenance" class="graph-provenance">
+      <span>本次加载 · {{ provenance }}</span>
+      <button type="button" :disabled="state.busy" @click="openMap">{{ anchorNote ? '从这篇笔记探索关系' : '进入关系地图' }}</button>
     </div>
     <details v-if="state.result?.truncated && view==='list'" class="graph-explanation">
       <summary>有限子图的显示范围</summary>

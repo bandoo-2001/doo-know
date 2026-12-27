@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { studioLimit } from '../../../shared/studio-integrity.js';
+import { countRowReferences } from '../../../shared/mini-batch.js';
+import { registerBatch } from './studio-batches.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { AppDatabase } from '../../../packages/core/db.js';
@@ -29,6 +32,7 @@ import {
   type RecordResult,
 } from '../../../shared/personal-tools.js';
 import { miniDataIssue, validateCell } from '../../../shared/mini-fields.js';
+import { readToolViews, registerPresentation, rememberDesign } from './tool-presentation.js';
 import type { publicationScope } from './publication-scope.js';
 
 const identity = z.strictObject({
@@ -61,7 +65,7 @@ const invalid = () => new HttpError(409, '应用授权或表结构已变化，�
 const missing = () => new HttpError(404, '工具不存在或不属于当前知识库');
 const encode = (data: Studio) => {
   const payload = JSON.stringify(data);
-  if (Buffer.byteLength(payload) > 1800000)
+  if (Buffer.byteLength(payload) > studioLimit)
     throw new HttpError(413, '工作台容量不足，请精简数据后重试');
   return payload;
 };
@@ -161,6 +165,8 @@ export function registerPersonalTools(
     const fields = formFields(table, { ...spec, fields: ownerColumns(spec) });
     return { data, studioVersion, spec, version: config.version, table, fields };
   }
+
+  registerPresentation(app, db, scope, open, designRevision, changeDesign);
 
   // Install both objects or neither. No model-selected IDs, scripts, grants or initial records.
   app.post('/api/studio/tools', { bodyLimit: 128000 }, async (req) => {
@@ -278,6 +284,7 @@ export function registerPersonalTools(
         const studioVersion = schemaChanged ? version + 1 : version;
         if (schemaChanged) update(key, version, data);
         if (prior) {
+          rememberDesign(db, key, body.id, prior.version, source!.app!.designVersion, prior.spec, table, '调整前');
           const designVersion = changeDesign(
             db,
             key,
@@ -286,6 +293,7 @@ export function registerPersonalTools(
             source!.app!.designVersion,
             spec,
           );
+          rememberDesign(db, key, body.id, prior.version, designVersion, spec, table, '调整方案');
           return { id: body.id, studioVersion, designVersion };
         }
         if (
@@ -302,6 +310,7 @@ export function registerPersonalTools(
         )
           throw conflict();
         db.prepare('INSERT INTO light_app_grants(id,stamp) VALUES(?,?)').run(body.id, epoch.stamp);
+        rememberDesign(db, key, body.id, 1, 0, spec, table, '创建工具');
         return { id: body.id, studioVersion };
       })
       .immediate();
@@ -315,8 +324,10 @@ export function registerPersonalTools(
       id,
       title: spec.title,
       profile: spec.tool ?? defaultProfile(fields),
+      views: readToolViews(db, key, id, table.id),
       fields,
       rows: table.rows.map((row) => project(fields, row)),
+      references: countRowReferences(data.databases, table.rows),
       table: table.id,
       database: database.id,
       version,
@@ -327,6 +338,7 @@ export function registerPersonalTools(
       ),
     } satisfies ToolData;
   });
+  registerBatch(app, db, scope, 'tools', open, update);
   app.post<{ Params: { id: string } }>(
     '/api/studio/tools/:id/records',
     { bodyLimit: 256000 },
