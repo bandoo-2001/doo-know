@@ -1,5 +1,9 @@
 import { PASSWORD_POLICY_MESSAGE } from '../../shared/password-policy';
 
+// Capture before client-side navigation replaces the query string.
+export const inDesk = typeof window !== 'undefined' && window.self !== window.top &&
+  new URLSearchParams(window.location.search).get('workspace') === '1';
+const deskHeaders: Record<string,string> = inDesk ? {'x-dooknow-workspace':'1'} : {};
 let csrfToken = '';
 export class ApiError extends Error {
   constructor(
@@ -21,6 +25,7 @@ export class ApiError extends Error {
 }
 export async function refreshCsrf() {
   const r = await fetch('/api/security/csrf', {
+    headers: deskHeaders,
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
   });
@@ -33,7 +38,7 @@ export async function api<T = any>(
   body?: unknown,
   options: { treeTag?: string; onTreeTag?:(value:string)=>void; studioTables?: string; studioWindow?: boolean; transcriptionOrigin?:string; notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = url.startsWith('/api/auth/') ? { ...deskHeaders } : {};
   if (url === '/api/tree' && method === 'GET' && options.treeTag)
     headers['If-None-Match'] = options.treeTag;
   if (options.studioTables && url === '/api/studio' && method === 'GET')

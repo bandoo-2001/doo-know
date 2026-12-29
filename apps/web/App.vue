@@ -8,7 +8,7 @@ import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { antTheme } from './ant-design';
 import { platformAntTokens, platformNaiveOverrides, applyPlatformCssVariables } from './platform-theme';
 import type { PlatformStatus } from '../../shared/platform-contracts';
-import { api, ApiError, refreshCsrf, resetCsrf } from './api';
+import { api, ApiError, refreshCsrf, resetCsrf, inDesk } from './api';
 import { clearMcpSettings, hasUnsavedMcpSettings } from './mcp-settings-draft';
 import { clearFeatures } from './features';
 import { hasUnsavedGitSettings } from './git/settings-draft';
@@ -188,6 +188,7 @@ async function logoutPlatform() {
   }
 }
 function completeLogout() {
+  deskChannel?.postMessage('signed-out');
   clearOffline();
   discardEditorSettingsDraft();
   clearMcpSettings();
@@ -230,10 +231,13 @@ async function acceptSession(
   expired.value = false;
   await completePlatformRead(preparedPlatform);
 }
+// A sibling pane must verify the actual cookie itself. No token is broadcast.
+let deskChannel: BroadcastChannel | undefined;
 async function login() {
   const session = await api('/api/auth/get-session');
   if (!session?.user?.id) return false;
   await acceptSession(session);
+  deskChannel?.postMessage('signed-in');
   return true;
 }
 async function checkInitialSession() {
@@ -285,12 +289,22 @@ function protectFeatureDrafts(event: BeforeUnloadEvent) {
 onMounted(async () => {
   window.addEventListener('beforeunload', protectFeatureDrafts);
   if (!token) {
+    if (inDesk && typeof BroadcastChannel !== 'undefined') {
+      try {
+        deskChannel = new BroadcastChannel('dooknow-desk-session');
+        deskChannel.onmessage = ({data}) => {
+          if (data === 'signed-out') sessionExpired();
+          if (data === 'signed-in' && (!loggedIn.value || expired.value)) void checkInitialSession();
+        };
+      } catch { /* Storage isolation can disable browser channels. */ }
+    }
     window.addEventListener('dooknow-session-expired', sessionExpired);
     window.addEventListener('dooknow-source-unavailable', sourceUnavailable);
     await checkInitialSession();
   } else ready.value = true;
 });
 onBeforeUnmount(() => {
+  deskChannel?.close();
   window.removeEventListener('dooknow-session-expired', sessionExpired);
   window.removeEventListener('dooknow-source-unavailable', sourceUnavailable);
   window.removeEventListener('beforeunload', protectFeatureDrafts);

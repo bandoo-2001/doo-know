@@ -80,6 +80,8 @@ if (shell)
     if (url.origin !== self.location.origin) return;
     const navigation = request.mode === 'navigate';
     if (navigation) {
+      // A standalone response has a different frame-ancestors policy.
+      if (url.searchParams.get('workspace') === '1') return;
       if (url.pathname !== '/' && url.pathname !== '/index.html') return;
     } else if (url.search || !files.has(url.pathname) || url.pathname === '/index.html') return;
 

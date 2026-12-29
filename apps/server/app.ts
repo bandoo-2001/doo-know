@@ -1,3 +1,4 @@
+import { cookieForDesk, deskCookie, deskFrameConfig } from './desk-frame.js';
 import {registerStudioPlanning} from './to-doo/studio-planning.js';
 import {registerTranscription} from './ai/transcribe.js';
 import {registerDav} from './to-doo/caldav.js';
@@ -89,6 +90,7 @@ import { registerNoteProperties } from './knowledge/note-properties.js';
 import { registerReferenceReview } from './knowledge/reference-review.js';
 import { registerOfficeRoutes } from './office/routes.js';
 export async function createApp(config: HostConfig, dependencies: { gitExec?: (db: ReturnType<typeof openDatabase>) => GitExec } = {}) {
+  const desk = deskFrameConfig(process.env.DOOKNOW_DESK_ORIGIN, process.env.DOOKNOW_DESK_ANCESTORS);
   const app = Fastify({ logger: false, bodyLimit: 2 * 1024 * 1024 });
   const db = openDatabase(config.dataRoot, 'server');
   const auth = await createAuth(config, db);
@@ -154,13 +156,21 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
     const peer = req.raw.socket.remoteAddress;
     const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
     const secure = req.protocol === 'https' || (loopback && req.headers['x-forwarded-proto'] === 'https');
+    const deskHost = desk && secure && req.headers.host === desk.host;
+    if (deskHost && ['/', '/workspace', '/index.html', '/login', '/oauth/consent'].includes(req.url.split('?')[0])) {
+      const url = new URL(req.url, desk.origin);
+      const allow = (url.pathname === '/' || url.pathname === '/workspace') && url.searchParams.get('workspace') === '1';
+      reply.header('Content-Security-Policy', "frame-ancestors 'self'" + (allow ? ' ' + desk.ancestors : ''));
+    }
     if (header && typeof header !== 'number' && secure) {
+      const partitioned = deskHost && deskCookie(req, desk.origin);
       const cookies = Array.isArray(header) ? header : [header];
       reply.removeHeader('set-cookie').header(
         'set-cookie',
-        cookies.map((value) =>
-          /;\s*secure(?:\s*;|\s*$)/i.test(value) ? value : value + '; Secure',
-        ),
+        cookies.map((value) => {
+          const secureCookie = /;\s*secure(?:\s*;|\s*$)/i.test(value) ? value : value + '; Secure';
+          return partitioned ? cookieForDesk(secureCookie) : secureCookie;
+        }),
       );
     }
     return payload;
@@ -729,6 +739,13 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   });
   if (config.staticRoot) {
     app.get('/', async (_req, reply) => reply.sendFile('index.html'));
+    // Old service workers map both root paths to the standalone cached HTML,
+    // including its narrower frame policy. Give trusted embeds a distinct path.
+    if (desk) app.get('/workspace', async (req, reply) => {
+      if (req.headers.host !== desk.host || new URL(req.url, desk.origin).searchParams.get('workspace') !== '1')
+        return reply.code(404).send({ error: '页面不存在' });
+      return reply.sendFile('index.html');
+    });
     for (const path of ['/login', '/oauth/consent'])
       app.get(path, async (_req, reply) => reply.sendFile('index.html'));
     const staticRoot = config.staticRoot;

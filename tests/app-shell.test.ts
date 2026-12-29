@@ -87,6 +87,26 @@ async function openShell(page: Page) {
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 }
 
+it('does not serve the cached standalone page for embedded navigation', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await openShell(page);
+    const ordinary = await page.goto(origin + '/?view=apps&app=to-doo');
+    expect(ordinary?.fromServiceWorker()).toBe(true);
+    for (const path of ['/?workspace=1', '/index.html?workspace=1', '/workspace?workspace=1']) {
+      const response = await page.goto(origin + path);
+      expect(response?.fromServiceWorker()).toBe(false);
+      if (path.startsWith('/workspace')) {
+        // This fixture has not opted into the dedicated HTTPS entry.
+        expect(response?.status()).toBe(404);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 it('passes Chromium install checks and reopens offline without caching any account or share URL', async () => {
   const context = await chromium.launchPersistentContext('', { channel: 'chromium' });
   try {

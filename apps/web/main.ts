@@ -29,6 +29,7 @@ if (root) app.onUnmount(bindImageRequests(root));
 // Keep the existing root scope and push subscription. No permission prompt on startup.
 if (
   import.meta.env.PROD &&
+  window.self === window.top &&
   window.isSecureContext &&
   'serviceWorker' in navigator &&
   (location.pathname === '/' || location.pathname === '/index.html')
