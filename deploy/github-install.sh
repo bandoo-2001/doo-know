@@ -230,12 +230,12 @@ github_fetch() (
   }
   printf -v cleanup_path '%q' "$work"
   trap "rm -rf -- $cleanup_path" EXIT
-  github_fetch 'bandoo-2001/doo-know' '938148565' "$work/install.sh" "" 'https://github.com/bandoo-2001/doo-know/releases/download/v1.1.0-rc.79/install.sh' || {
-    echo '未能取得 DooKnow v1.1.0-rc.79 的安装脚本。请修复上方错误后重跑原安装命令。' >&2
+  github_fetch 'bandoo-2001/doo-know' '971292653' "$work/install.sh" "" 'https://github.com/bandoo-2001/doo-know/releases/download/v1.1.0-rc.80/install.sh' || {
+    echo '未能取得 DooKnow v1.1.0-rc.80 的安装脚本。请修复上方错误后重跑原安装命令。' >&2
     return 1
   }
-  if ! printf '%s  %s\n' '193f781303a8a590d349a090cf0d9f8ab9006e70177be51d45298906249538d3' "$work/install.sh" | sha256sum --status -c -; then
-    echo 'DooKnow v1.1.0-rc.79 安装脚本的 SHA-256 校验失败。请从项目 README 重新获取安装命令，并检查代理缓存或发行制品是否异常。' >&2
+  if ! printf '%s  %s\n' '7afbd861e72ae3aca83384a4005245f03992d84d402ba9469fdbf8f9531953fb' "$work/install.sh" | sha256sum --status -c -; then
+    echo 'DooKnow v1.1.0-rc.80 安装脚本的 SHA-256 校验失败。请从项目 README 重新获取安装命令，并检查代理缓存或发行制品是否异常。' >&2
     return 1
   fi
   bash "$work/install.sh" "$@"
