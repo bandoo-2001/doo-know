@@ -82,6 +82,7 @@ function mount(saved?: string, blocked = false) {
   async function fire(name: string, extra: Record<string, unknown> = {}) {
     const event = {
       button: 0,
+      isPrimary: true,
       pointerId: 1,
       clientX: 256,
       currentTarget: { setPointerCapture },
@@ -104,6 +105,7 @@ it('captures a drag, previews changes live, commits on release and discards a ca
   expect(view.attr('aria-controls')).toBe('test-directory');
   expect(view.attr('aria-valuenow')).toBe(200);
   await view.fire('onPointerdown', { button: 2 });
+  await view.fire('onPointerdown', { isPrimary: false });
   expect(view.setPointerCapture).not.toHaveBeenCalled();
   await view.fire('onPointerdown');
   expect(view.setPointerCapture).toHaveBeenCalledWith(1);

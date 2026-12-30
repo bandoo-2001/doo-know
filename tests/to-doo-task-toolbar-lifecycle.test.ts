@@ -5,6 +5,7 @@ import ts from 'typescript';
 import * as Vue from 'vue';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as workbench from '../apps/web/to-doo-workbench';
+import * as descriptionText from '../apps/web/to-doo-description-text';
 import * as presentation from '../apps/web/to-doo-presentation';
 import * as groups from '../apps/web/to-doo-task-groups';
 import * as controls from '../apps/web/to-doo-controls';
@@ -47,6 +48,7 @@ function fixture(section: 'tasks' | 'board' = 'tasks') {
     new Function('require', 'module', 'exports', source)((id: string) => {
       if (id === 'vue') return { ...Vue, vModelText: {}, vModelSelect: {}, vModelCheckbox: {} };
       if (id.endsWith('/to-doo-workbench')) return workbench;
+      if (id.endsWith('/to-doo-description-text')) return descriptionText;
       if (id.endsWith('/to-doo-presentation')) return presentation;
       if (id.endsWith('/to-doo-task-groups')) return groups;
       if (id.endsWith('/to-doo-controls')) return controls;

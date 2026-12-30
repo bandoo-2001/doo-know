@@ -32,6 +32,7 @@ async function mount() {
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
       if (id === 'vue') return Vue;
+      if (id === './CompareText.vue') return { default: Vue.defineComponent(() => () => null) };
       if (id === '../api') return { api, ApiError };
       if (id === '../offline-notes') return offline;
       throw Error(id);
@@ -154,7 +155,7 @@ it('retains the last request identity if remote save succeeded but persisting it
     identity = note.requestId;
   let rejectReceipt = true;
   api.mockImplementation(async (url: string, method: string) => {
-    if (url === '/api/studio') return { scope: 'test-scope' };
+    if (url === '/api/studio/revision') return { scope: 'test-scope' };
     if (method === 'PUT') return { content: note.content, modifiedAt: 'b' };
     if (rejectReceipt) {
       rejectReceipt = false;
@@ -224,7 +225,7 @@ it('syncs only selected eligible notes and keeps conflicting and failed copies e
     state.notes.value.push({ ...first, id, content: '本机 ' + id, requestId: crypto.randomUUID() });
   }
   api.mockImplementation(async (url: string, method: string) => {
-    if (url === '/api/studio') return { scope: 'test-scope' };
+    if (url === '/api/studio/revision') return { scope: 'test-scope' };
     if (method === 'PUT' && url.endsWith('note-2'))
       throw new ApiError(409, { code: 'VERSION_CONFLICT' });
     if (method === 'PUT' && url.endsWith('note-3')) throw new TypeError('disconnect');

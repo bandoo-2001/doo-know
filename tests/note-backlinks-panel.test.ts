@@ -57,10 +57,12 @@ it('waits for explicit continuation, appends results, reports skipped notes and 
   const panel = mount();
   await vi.waitFor(() => expect(panel.text()).toContain('继续查找'));
   expect(fetchPage).toHaveBeenCalledTimes(1);
-  expect(panel.text()).toContain('查找尚未完成');
+  expect(panel.text()).toContain('还有未检查的笔记');
   panel.click('继续查找');
-  await vi.waitFor(() => expect(panel.text()).toContain('当前笔记清单已查完'));
-  expect(panel.text()).toContain('跳过 1 篇');
+  await vi.waitFor(() => expect(panel.text()).toContain('已检查 52 篇'));
+  expect(panel.text()).not.toContain('还有未检查的笔记');
+  expect(panel.text()).not.toContain('继续查找');
+  expect(panel.text()).toContain('有 1 篇过大或无法读取，已跳过');
   expect(panel.text()).toContain('first'); expect(panel.text()).toContain('second');
   expect(fetchPage.mock.calls[1][0]).toContain('cursor=next-position');
   panel.click('second00-Inbox/second.md');

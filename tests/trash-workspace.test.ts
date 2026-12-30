@@ -36,6 +36,7 @@ async function mount() {
     (id: string) =>
       id === 'vue'
         ? Vue
+        : id === './Icon.vue' ? { default: Vue.defineComponent(() => () => null) }
         : id === '../workspace-layout' ? workspaceLayout
         : id === '../diagrams/operation-previews'
           ? operationPreviews
