@@ -98,6 +98,8 @@ it('uses workbook order and joins cell references, rich strings, cached values a
       '<c r="A5" t="s"><v>0</v></c><c r="B5"><f>SUM(B1:B4)</f><v>42</v></c>',
     ),
   });
+  const {extractOoxmlText}=await import('../packages/core/office/extract-ooxml');
+  expect(extractOoxmlText(file,'xlsx',true)[0].cells).toEqual([['A5','恢复预算'],['B5','=SUM(B1:B4) → 42']]);
   await expect(extractOfficeText(file, 'xlsx')).resolves.toEqual([
     { heading: '预算', text: 'A5: 恢复预算 | B5: =SUM(B1:B4) → 42' },
     { heading: '核对', text: 'A1: 确认 | B1: TRUE' },

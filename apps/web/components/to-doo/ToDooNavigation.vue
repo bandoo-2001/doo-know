@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, useId, watch } from 'vue';
-import { useSessionStorage } from '@vueuse/core';
+import { useLocalStorage, useResizeObserver, useSessionStorage } from '@vueuse/core';
 import {
   Button as AButton,
   Checkbox as ACheckbox,
@@ -13,18 +13,24 @@ import type { ToDooAppSection } from '../../navigation';
 import { TO_DOO_LIST_MAX_DEPTH, type ToDooEntityMap } from '../../../../shared/to-doo-contracts';
 import { toDooQuickViews, type ToDooQuickFilter } from '../../to-doo-presentation';
 import { toDooListRows } from '../../to-doo-list-tree';
+import { useRowDrag } from '../../row-drag';
+import { listDrop, type ListDrop, type ListPlacement, type ListRow } from '../../to-doo-list-move';
+import { toDooListSubtreeDepth } from '../../to-doo-list-select-tree';
 import '../../to-doo-list-tree.css';
 import ToDooIcon from './ToDooIcon.vue';
 import ToDooListIcon from './ToDooListIcon.vue';
+import SidebarResizer from '../SidebarResizer.vue';
 
 const props = defineProps<{
   section: ToDooAppSection;
   quickView: ToDooQuickFilter;
   listId?: string;
   lists: ToDooEntityMap['list'][];
+  pendingCounts?: Record<string, number>;
   items: [ToDooAppSection, string, string][];
   listLoading: boolean;
   listError: boolean;
+  listMoveDisabled?: boolean;
   hasMoreLists: boolean;
   unread?: number;
   hostedNavigation?: boolean;
@@ -39,6 +45,7 @@ const emit = defineEmits<{
   quick: [view: ToDooQuickFilter];
   list: [id: string];
   'new-list': [];
+  'move-list': [id: string, move: ListPlacement];
   'edit-list': [list: ToDooEntityMap['list']];
   'delete-list': [list: ToDooEntityMap['list']];
   'new-child-list': [parentId: string];
@@ -56,7 +63,7 @@ const taskScopeOptions = [
   { id: 'blocked', name: '受阻', icon: 'tasks' },
 ] as const;
 const availablePins = new Set<string>([...availableTools, ...taskScopeOptions.map((scope) => scope.id)]);
-const defaultPins = ['calendar', 'habits', 'focus'];
+const defaultPins = ['calendar', 'stats'];
 const pinKey = 'to-doo.navigation-pins.v1';
 function readPins(): string[] {
   try {
@@ -75,6 +82,65 @@ const moduleMoreOpen = ref(false), scopeMoreOpen = ref(false);
 const moduleMoreTrigger = ref<any>(), scopeMoreTrigger = ref<any>();
 const split = computed(() => props.layout === 'split');
 const listsExpanded = useSessionStorage('to-doo.navigation-lists-expanded.v1', true, { writeDefaults: false });
+const scopeId = 'todo-directory-scopes-' + useId();
+const scopeItems = ref<HTMLElement>(), scopeContent = ref<HTMLElement>(), listItems = ref<HTMLElement>();
+const scopePreference = useLocalStorage('to-doo.navigation-scope-height.v1', 0, { writeDefaults: false });
+const scopePreview = ref<number>();
+const scopeSpace = ref(0), scopeNatural = ref(0), scopeDefault = ref(0);
+const moreAbove = ref(false), moreBelow = ref(false);
+const resizable = computed(() => split.value && listsExpanded.value);
+// The space shared by the two scroll areas excludes their headings and footer.
+// Restrict the displayed size in short windows without rewriting the saved preference.
+const scopeMax = computed(() => Math.max(0, Math.min(scopeNatural.value,
+  scopeSpace.value - Math.min(96, Math.max(44, Math.floor(scopeSpace.value / 3))))));
+const scopeMin = computed(() => Math.min(84, scopeMax.value));
+const scopeHeight = computed(() => Math.max(scopeMin.value, Math.min(scopeMax.value,
+  scopePreview.value ?? (scopePreference.value || scopeDefault.value))));
+function updateScopeShadow() {
+  const el = scopeItems.value;
+  if (!el || !split.value) return;
+  moreAbove.value = el.scrollTop > 1;
+  moreBelow.value = el.scrollHeight - el.clientHeight - el.scrollTop > 1;
+}
+function measureScopes() {
+  const el = scopeItems.value, content = scopeContent.value, lists = listItems.value;
+  if (!split.value || !el?.clientWidth || !content || !lists) return;
+  if (resizable.value) {
+    scopeSpace.value = el.clientHeight + lists.clientHeight;
+    scopeNatural.value = content.offsetHeight;
+    scopeDefault.value = Math.min(content.firstElementChild?.clientHeight || scopeNatural.value,
+      Math.round(scopeSpace.value * 0.5));
+  }
+  updateScopeShadow();
+}
+// Applying a height inside the observer would resize both observed panes again during delivery.
+let scopeFrame = 0;
+useResizeObserver([scopeItems, scopeContent, listItems], () => {
+  cancelAnimationFrame(scopeFrame);
+  scopeFrame = requestAnimationFrame(measureScopes);
+});
+watch(resizable, () => { scopePreview.value = undefined; }, { flush: 'post' });
+// Reposition only on a navigation or a change of pane size, never during manual scrolling.
+function revealActiveScope() {
+  const el = scopeItems.value;
+  if (!split.value || !el?.clientHeight) return;
+  const active = el.querySelector<HTMLElement>('[aria-current="page"]');
+  if (!active) return;
+  const pane = el.getBoundingClientRect(), row = active.getBoundingClientRect();
+  if (row.bottom > pane.bottom) el.scrollTop += row.bottom - pane.bottom;
+  else if (row.top < pane.top) el.scrollTop += row.top - pane.top;
+}
+watch([scopeItems, () => props.quickView, () => props.listId, () => props.directoryCollapsed,
+  scopeHeight, resizable, () => props.layout], revealActiveScope, { flush: 'post' });
+function commitScopeHeight() {
+  if (scopePreview.value !== undefined && scopePreview.value !== (scopePreference.value || scopeDefault.value))
+    scopePreference.value = scopePreview.value;
+  scopePreview.value = undefined;
+}
+function resetScopeHeight() {
+  scopePreview.value = undefined;
+  scopePreference.value = 0;
+}
 const collapsedLists = useSessionStorage<string[]>('to-doo.navigation-collapsed-lists.v1', [], { writeDefaults: false });
 const collapsedListIds = computed(() => Array.isArray(collapsedLists.value)
   ? collapsedLists.value.filter((id): id is string => typeof id === 'string') : []);
@@ -113,11 +179,66 @@ function setListMenu(id: string, open: boolean) {
   menuPlacement.value = below < 180 && above > below ? 'topRight' : 'bottomRight';
   menuList.value = id;
 }
-function listMenuKey(event: KeyboardEvent, id: string) {
+const startDrag = useRowDrag<ListDrop>();
+function canMoveList() {
+  return !props.listMoveDisabled && !props.listLoading && !props.listError && !props.hasMoreLists && !menuList.value;
+}
+function expandList(id?: string | null) {
+  if (id && collapsedListIds.value.includes(id)) toggleList(id);
+}
+function placeList(row: ListRow, drop?: ListDrop) {
+  if (!drop || drop.kind === 'blocked' || !canMoveList()) return;
+  expandList(drop.parentId);
+  emit('move-list', row.list.id, drop);
+}
+function dragList(event: PointerEvent, row: ListRow) {
+  if (!canMoveList() || (event.target as Element).closest('.todo-nav-list-toggle, .todo-nav-list-more')) return;
+  const el = event.currentTarget as HTMLElement;
+  const group = el.closest('.todo-navigation-lists')!;
+  const lists = props.lists;
+  let depth: number | undefined;
+  startDrag(event, el, {
+    enabled: () => canMoveList() && lists === props.lists,
+    targets: '.todo-nav-list-row, .todo-navigation-lists .todo-nav-section-heading',
+    scroller: split.value ? '.todo-navigation-list-items' : '.todo-navigation-content nav',
+    marker: 'listDrop',
+    hintClass: 'todo-list-drag-hint',
+    resolve(node, ratio) {
+      if (!group.contains(node)) return;
+      const id = node.dataset.listId;
+      const target = id ? allListRows.value.find(item => item.list.id === id) : null;
+      if (target === undefined) return;
+      depth ??= toDooListSubtreeDepth(lists, row.list.id);
+      return listDrop(row.list, target, ratio, depth);
+    },
+    describe(drop) {
+      if (!drop) return '拖到行间排序，拖到清单中间移入';
+      if (drop.kind === 'blocked') return drop.reason;
+      if (!drop.target) return '移到顶层';
+      if (drop.kind === 'inside') return '移入「' + drop.target.name + '」';
+      return '排在「' + drop.target.name + '」' + (drop.kind === 'before' ? '之前' : '之后');
+    },
+    expand(drop) {
+      if (drop.kind === 'inside') expandList(drop.parentId);
+    },
+    apply: drop => placeList(row, drop),
+  });
+}
+function listMenuKey(event: KeyboardEvent, row: ListRow) {
   if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
     event.preventDefault();
-    setListMenu(id, true);
+    setListMenu(row.list.id, true);
+    return;
   }
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+    !['ArrowUp', 'ArrowDown'].includes(event.key) || !canMoveList() ||
+    !(event.target as Element).closest('.todo-nav-list-select')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const siblings = allListRows.value.filter(item => item.list.parentId === row.list.parentId);
+  const after = event.key === 'ArrowDown';
+  const target = siblings[siblings.findIndex(item => item.list.id === row.list.id) + (after ? 1 : -1)];
+  if (target) placeList(row, listDrop(row.list, target, after ? 1 : 0, toDooListSubtreeDepth(props.lists, row.list.id)));
 }
 function menuContainer(trigger: HTMLElement) {
   return trigger.closest<HTMLElement>('[role="dialog"]') || document.body;
@@ -224,6 +345,7 @@ onMounted(() => {
   window.addEventListener('resize', resizeNavigation);
 });
 onBeforeUnmount(() => {
+  if (scopeFrame) cancelAnimationFrame(scopeFrame);
   hideRailHint();
   window.removeEventListener('keydown', dismissRailHint, true);
   window.removeEventListener('storage', syncPins);
@@ -308,30 +430,42 @@ const moreActive = computed(
         <AButton type="text" class="todo-directory-toggle" aria-label="折叠清单导航" title="折叠清单导航" :aria-expanded="true"
           @click="emit('toggle-directory', $event)"><ToDooIcon name="sidebar" :size="18" /></AButton>
       </div>
-      <div :class="{ 'todo-task-scope-items': split }">
-      <section class="todo-navigation-group" aria-label="我的待办">
-        <AButton
-          v-for="view in toDooQuickViews"
-          :key="view.id"
-          type="text"
-          block
-          :class="{ active: taskSection && !listId && quickView === view.id }"
-          :data-scope="view.id"
-          :aria-label="view.name"
-          :title="view.name"
-          :aria-current="taskSection && !listId && quickView === view.id ? 'page' : undefined"
-          @click="emit('quick', view.id)"
-          ><ToDooIcon :name="view.id === 'done' ? 'completed' : view.icon" :size="18" /><span>{{ view.name }}</span></AButton
-        >
-      </section>
-      <section v-if="split && pinnedTaskScopes.length" class="todo-navigation-group todo-pinned-task-scopes" aria-label="固定任务范围">
-        <AButton v-for="view in pinnedTaskScopes" :key="view.id" type="text" block
-          :class="{ active: !listId && quickView === view.id }" :aria-label="view.name" :title="view.name"
-          :aria-current="!listId && quickView === view.id ? 'page' : undefined" @click="chooseScope(view.id)">
-          <ToDooIcon :name="view.icon" :size="18" /><span>{{ view.name }}</span>
-        </AButton>
-      </section>
+      <div :class="{ 'todo-scope-pane': split, 'has-above': split && moreAbove, 'has-below': split && moreBelow }"
+        :style="resizable && scopeSpace ? { height: scopeHeight + 'px' } : undefined">
+        <div :id="scopeId" ref="scopeItems" :class="{ 'todo-task-scope-items': split }" @scroll.passive="updateScopeShadow">
+          <div ref="scopeContent" :class="{ 'todo-scope-content': split }">
+            <section class="todo-navigation-group" aria-label="我的待办">
+              <AButton
+                v-for="view in toDooQuickViews"
+                :key="view.id"
+                type="text"
+                block
+                :class="{ active: taskSection && !listId && quickView === view.id }"
+                :data-scope="view.id"
+                :aria-label="view.name"
+                :title="view.name"
+                :aria-current="taskSection && !listId && quickView === view.id ? 'page' : undefined"
+                @click="emit('quick', view.id)"
+                ><ToDooIcon :name="view.id === 'done' ? 'completed' : view.icon" :size="18" /><span>{{ view.name }}</span></AButton
+              >
+            </section>
+            <section v-if="split && pinnedTaskScopes.length" class="todo-navigation-group todo-pinned-task-scopes" aria-label="固定任务范围">
+              <AButton v-for="view in pinnedTaskScopes" :key="view.id" type="text" block
+                :class="{ active: !listId && quickView === view.id }" :aria-label="view.name" :title="view.name"
+                :aria-current="!listId && quickView === view.id ? 'page' : undefined" @click="chooseScope(view.id)">
+                <ToDooIcon :name="view.icon" :size="18" /><span>{{ view.name }}</span>
+              </AButton>
+            </section>
+          </div>
+        </div>
       </div>
+      <SidebarResizer v-if="resizable" side="top" class="todo-scope-resizer"
+        label="调整任务范围高度" :controls="scopeId" :min="scopeMin" :max="scopeMax"
+        :default-size="scopeDefault" :model-value="scopeHeight" :aria-valuetext="scopeHeight + ' 像素'"
+        title="上下拖动或使用上下方向键调整高度，双击或按回车恢复默认"
+        @update:model-value="scopePreview = $event" @commit="commitScopeHeight"
+        @pointercancel.capture="scopePreview = undefined" @lostpointercapture.capture="scopePreview = undefined"
+        @dblclick.capture="resetScopeHeight" @keydown.enter.prevent="resetScopeHeight" />
       <section class="todo-navigation-group todo-navigation-lists" aria-label="我的清单">
         <div class="todo-nav-section-heading">
           <AButton type="text" class="todo-list-disclosure" aria-label="我的清单" :aria-expanded="listsExpanded"
@@ -342,9 +476,10 @@ const moreActive = computed(
             ><ToDooIcon name="plus" :size="16"
           /></AButton>
         </div>
-        <div :id="listItemsId" class="todo-navigation-list-items" :hidden="!listsExpanded">
+        <div :id="listItemsId" ref="listItems" class="todo-navigation-list-items" :hidden="!listsExpanded">
           <div v-for="row in listRows" :key="row.list.id" class="todo-nav-list-row"
-              @contextmenu.prevent="setListMenu(row.list.id, true)" @keydown="listMenuKey($event, row.list.id)"
+              @pointerdown="dragList($event, row)"
+              @contextmenu.prevent="setListMenu(row.list.id, true)" @keydown="listMenuKey($event, row)"
               :class="{ active: taskSection && listId === row.list.id }"
               :style="{ '--todo-list-depth': Math.min(row.depth, 7) }"
               :data-list-id="row.list.id">
@@ -359,14 +494,19 @@ const moreActive = computed(
                 type="text"
                 block
                 class="todo-nav-list-select"
+                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                 :class="{ active: taskSection && listId === row.list.id }"
                 :aria-label="row.list.name"
+                :aria-description="pendingCounts?.[row.list.id] ? pendingCounts[row.list.id] + ' 项待办' : undefined"
                 aria-haspopup="menu"
                 :title="row.list.name"
                 :aria-current="taskSection && listId === row.list.id ? 'page' : undefined"
                 @click="emit('list', row.list.id)"
-                ><ToDooListIcon :list="row.list" :size="18" />
-                <span class="todo-nav-list-name">{{ row.list.name }}</span></AButton>
+                ><ToDooListIcon class="row-drag-icon" :list="row.list" :size="18" />
+                <span class="todo-nav-list-name">{{ row.list.name }}</span>
+                <small v-if="pendingCounts?.[row.list.id]" class="todo-list-count" aria-hidden="true"
+                  :title="pendingCounts[row.list.id] + ' 项待办'">{{ pendingCounts[row.list.id] }}</small>
+              </AButton>
               <ADropdown :trigger="['click']" :placement="menuList === row.list.id ? menuPlacement : 'bottomRight'"
                 :open="menuList === row.list.id" :get-popup-container="menuContainer" :overlay-style="{ zIndex: 1450 }"
                 overlay-class-name="todo-ant-popup todo-list-menu-popup" @open-change="setListMenu(row.list.id, $event)">

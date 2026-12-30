@@ -1,14 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { mergeParts } from '../apps/web/note-merge';
 import { smartNames } from '../apps/web/smart-filename';
-import {
-  newTable,
-  newField,
-  importRows,
-  evaluate,
-  summary,
-  validateCell,
-} from '../apps/web/studio/mini';
 import { emptyStudio, studioSchema } from '../shared/studio';
 describe('personal workspace', () => {
   it('keeps exact bytes for either merge selection including line endings', () => {
@@ -29,25 +21,7 @@ describe('personal workspace', () => {
       expect(smartNames(files, q, 10)).toHaveLength(1);
     expect(smartNames(files, '"xmjh"', 10)).toHaveLength(0);
   });
-  it('validates fields, computes from stable IDs and rejects invalid imports before writing', () => {
-    const fields = [
-      newField('数量', '数字'),
-      newField('价格', '数字'),
-      newField('金额', '公式', '乘(数量,价格)'),
-    ];
-    const t = newTable('测试', fields);
-    const [r] = importRows(t, [
-      ['价格', '数量'],
-      ['2.1', '3'],
-    ]);
-    expect(evaluate(t, r, fields[2])).toBe('6.3');
-    expect(summary(['1', '', '3'])).toContain('平均 2');
-    expect(() => importRows(t, [['价格'], ['1'], ['x']])).toThrow('第 3 行');
-    expect(t.rows).toHaveLength(0);
-    expect(validateCell(newField('时间', '日期'), '2026-02-29')).toBeTruthy();
-    expect(validateCell(newField('网址', '网址'), 'javascript:alert(1)')).toBeTruthy();
-    fields[2].options = '乘(金额,价格)';
-    expect(evaluate(t, r, fields[2])).toMatch(/^#/);
+  it('rejects unknown workspace fields', () => {
     expect(studioSchema.safeParse({ ...emptyStudio(), authorization: true }).success).toBe(false);
   });
 });
@@ -55,7 +29,8 @@ import { parseClip } from '../apps/web/incoming-clip';
 import { unlockOffline } from '../apps/web/offline-notes';
 import { changeCheck, mismatches } from '../apps/web/task-checks';
 import { syncGuard } from '../apps/web/studio/sync';
-import { habitTrend, suggest, focusMinutes } from '../apps/web/studio/planning';
+import { habitTrend } from '../apps/web/to-doo-habit-insights';
+import { suggest, focusMinutes } from '../apps/web/studio/planning';
 import type { ToDooSnapshot } from '../shared/to-doo-contracts';
 import type { GitRemoteStatus } from '../shared/git-contracts';
 import type { NoteTask } from '../shared/note-tasks';
@@ -138,5 +113,5 @@ it('avoids occupied time and accounts for dependent tasks and focus sessions', (
   } as unknown as ToDooSnapshot;
   expect(suggest(data, day, 540)).toMatchObject([{ occurrenceId: 'c', start: { time: '09:30' } }]);
   expect(focusMinutes(data, 'c')).toBe(25);
-  expect(habitTrend(data, 'h', day).streak).toBe(2);
+  expect(habitTrend(data.habitEntries, 'h', day).streak).toBe(2);
 });

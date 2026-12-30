@@ -33,16 +33,17 @@ async function clearFilter() {
 <template>
   <div class="folder-header-path breadcrumb" :class="{ filtering: canFilter && (expanded || !!filter) }">
     <nav aria-label="文件夹路径">
-      <button class="folder-path-root" type="button" aria-label="返回笔记本" @click="emit('root')">
+      <button class="folder-path-root" data-library-folder="" type="button" aria-label="返回笔记本" @click="emit('root')">
         <Icon name="book" :size="16" /><span>笔记本</span>
       </button>
       <template v-for="crumb in crumbs" :key="crumb.path">
         <Icon name="chevron" :size="12" />
-        <span v-if="crumb.path === folder" aria-current="page">{{ crumb.name }}</span>
+        <span v-if="crumb.path === folder" :data-library-folder="crumb.path" aria-current="page">{{ crumb.name }}</span>
         <button
           v-else
           type="button"
           :title="crumb.path"
+          :data-library-folder="crumb.path"
           :aria-label="'打开目录 ' + crumb.path"
           @click="emit('folder', { type: 'folder', ...crumb })"
         >

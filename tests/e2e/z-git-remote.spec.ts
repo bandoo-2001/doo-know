@@ -138,7 +138,7 @@ test('connects an existing library, previews and pushes, then checks and pulls a
   await expect(
     page.locator('.tree-scroll').getByRole('button', { name: removedName, exact: true }),
   ).toBeVisible();
-  await page.getByRole('button', { name: '云端同步', exact: true }).click();
+  await page.getByRole('button', { name: '同步与提交', exact: true }).click();
   await expect(panel).toBeVisible();
   expect(git('--git-dir', fixture.gitRemoteRoot, 'show', 'main:' + note.relativePath)).toBe(
     original.trim(),
@@ -176,10 +176,10 @@ test('connects an existing library, previews and pushes, then checks and pulls a
   await expect(
     page.locator('.tree-scroll').getByRole('button', { name: removedName, exact: true }),
   ).toHaveCount(0);
-  await page.getByRole('button', { name: '云端同步', exact: true }).click();
+  await page.getByRole('button', { name: '同步与提交', exact: true }).click();
   await expect(page.getByRole('region', { name: '云端同步面板', exact: true })).toBeVisible();
   await expect(
-    page.locator('.sidebar-tools').getByText('提交全部变更', { exact: true }),
+    page.getByRole('tab', { name: '提交全部变更', exact: true }),
   ).toBeAttached();
 });
 
@@ -249,7 +249,7 @@ test('@git-onboarding imports from the initial page into a fresh knowledge libra
   await page.getByRole('button', { name: '进入工作区', exact: true }).click();
   await expect(page.locator('.workspace')).toBeVisible();
   await showSidebar(page);
-  await expect(page.getByRole('button', { name: '云端同步', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '同步与提交', exact: true })).toBeVisible();
   await expandFolderPath(page, '00-Inbox');
   await page.getByRole('button', { name: '远端导入示例.md', exact: true }).click();
   await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();

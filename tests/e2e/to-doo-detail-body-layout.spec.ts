@@ -94,7 +94,8 @@ test('task detail aligns priority, groups shortcuts and keeps long child icons r
     expect(
       await detail.locator('.todo-detail-body').evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
-    await expect(detail.getByRole('button', { name: '关闭', exact: true })).toBeInViewport();
+    await expect(detail.getByRole('button', { name: '关闭任务详情', exact: true })).toBeInViewport();
+    await expect(detail.getByRole('button', { name: '关闭', exact: true })).toHaveCount(0);
     await expect(detail.getByRole('button', { name: '保存任务', exact: true })).toBeDisabled();
     await page.screenshot({
       path: info.outputPath('detail-body-' + size.width + '.png'),

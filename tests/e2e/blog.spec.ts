@@ -1,3 +1,4 @@
+import { openSecondary } from '../support/settings-navigation';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 import { showMainMenu, closeSidebar } from '../support/settings-navigation';
@@ -46,7 +47,7 @@ test('blog manual publication keeps the original and public snapshots independen
   const note = await create.json();
   const original = note.content;
   await page.goto('/?view=apps');
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
+  await expect(page.locator('.navigation-tools')).toBeVisible();
   await page.screenshot({
     path: `.local/browser-evidence/blog-feature-20261026/web/${info.project.name}-apps.jpg`,
     type: 'jpeg',
@@ -54,10 +55,10 @@ test('blog manual publication keeps the original and public snapshots independen
     fullPage: true,
     animations: 'disabled',
   });
-  const publishing = page.getByRole('button', { name: '打开发布中心', exact: true });
+  const publishing = page.getByRole('button', { name: '分享与发布', exact: true });
   await publishing.click();
   await page
-    .getByRole('navigation', { name: '发布中心功能', exact: true })
+    .getByRole('navigation', { name: '分享与发布功能', exact: true })
     .getByRole('button', { name: '博客', exact: true })
     .click();
   await expect(page.getByRole('heading', { name: '博客', exact: true })).toBeVisible();
@@ -129,13 +130,7 @@ test('blog manual publication keeps the original and public snapshots independen
   await page
     .locator('.cm-content')
     .fill('# Private edited title\n\nSecond source body, explicitly updated.');
-  await showMainMenu(page);
-  await page
-    .locator('.workspace-footer')
-    .getByRole('button', { name: '应用', exact: true })
-    .click();
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await publishing.click();
+  await openSecondary(page,'分享与发布');
   await selectBlogSection(page, '文章');
   await expect(page.locator('.blog-article-detail')).toBeVisible();
   await page.getByRole('button', { name: '编辑原稿', exact: true }).click();
@@ -143,13 +138,7 @@ test('blog manual publication keeps the original and public snapshots independen
   await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.locator('.save-state')).toContainText('已保存');
-  await showMainMenu(page);
-  await page
-    .locator('.workspace-footer')
-    .getByRole('button', { name: '应用', exact: true })
-    .click();
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await publishing.click();
+  await openSecondary(page,'分享与发布');
   await selectBlogSection(page, '文章');
   await expect(page.locator('.blog-article-detail .blog-badge')).toHaveText('有更新待发布');
   await visitor.reload();

@@ -95,6 +95,56 @@ it('moves a directory with empty descendants and managed attachments keeping ide
   expect(existsSync(join(f.config.knowledgeRoot, 'Topic/Moved/Empty'))).toBe(true);
   expect(existsSync(join(f.config.knowledgeRoot, '00-Inbox'))).toBe(false);
 });
+it.each([true, false])('moves and undoes a folder with cross-library links (updateReferences=%s)', async (updateReferences) => {
+  const f = fixture();
+  const before = 'Topic/Source', after = 'Topic/Group/Source';
+  mkdirSync(join(f.config.knowledgeRoot, before));
+  mkdirSync(join(f.config.knowledgeRoot, 'Topic/Group'));
+  const input = '[doc](../../../../projects/docs/验收记录.md#一)\n![pic](../../../Other/a.png)\n';
+  const n = f.create(before + '/a.md', input);
+  f.create('Topic/index.md', '[a](Source/a.md)');
+  const d = f.directory(before);
+  const op = await execute(f, [{
+    type: 'move_directory', directoryId: d.id, toDirectoryId: f.directory('Topic/Group').id,
+    name: 'Source', expectedSubtreeRevision: d.subtreeRevision, updateReferences,
+  }]);
+  expect(op.status).toBe('succeeded');
+  expect(f.notes.row(n.noteId).path).toBe(after + '/a.md');
+  expect(readFileSync(join(f.config.knowledgeRoot, after, 'a.md'), 'utf8')).toBe(
+    '[doc](../../../../../projects/docs/验收记录.md#一)\n![pic](../../../../Other/a.png)\n',
+  );
+  expect(readFileSync(join(f.config.knowledgeRoot, 'Topic/index.md'), 'utf8')).toBe(
+    updateReferences ? '[a](Group/Source/a.md)' : '[a](Source/a.md)',
+  );
+  const undo = await f.s.undo(f.p, { operationId: op.operationId, requestId: 'undo-cross-library' });
+  await f.s.drain();
+  expect(f.s.operation(f.p, { operationId: undo.operation.operationId }).status).toBe('succeeded');
+  expect(readFileSync(join(f.config.knowledgeRoot, before, 'a.md'), 'utf8')).toBe(input);
+  expect(readFileSync(join(f.config.knowledgeRoot, 'Topic/index.md'), 'utf8')).toBe('[a](Source/a.md)');
+});
+it('keeps reference failure locations in history and rechecks permissions before showing them', async () => {
+  const f = fixture();
+  const n = f.create('00-Inbox/a.md', '# a');
+  f.create('Topic/private.md', '# bad\n\n[bad](..%ZZ.md?private-token=hidden)');
+  const op = await execute(f, [
+    { type: 'move_note', ...n, toDirectoryId: f.directory('00-Inbox').id, fileName: 'renamed.md' },
+  ]);
+  expect(op).toMatchObject({
+    status: 'failed',
+    error: {
+      code: 'UNSUPPORTED_REFERENCE', retryable: false,
+      reference: { sourcePath: 'Topic/private.md', line: 3, reason: expect.stringContaining('百分号') },
+    },
+  });
+  expect(f.s.history(f.p).items[0].error).toEqual(op.error);
+  expect(JSON.stringify(op)).not.toContain('private-token');
+  expect(readFileSync(join(f.config.knowledgeRoot, '00-Inbox/a.md'), 'utf8')).toBe('# a');
+  expect(existsSync(join(f.config.knowledgeRoot, '00-Inbox/renamed.md'))).toBe(false);
+  const scoped = { ...f.p, knowledgeAll: false, allowedPrefixes: ['00-Inbox'] };
+  expect(f.s.operation(scoped, { operationId: op.operationId }).error)
+    .toEqual({ code: 'UNSUPPORTED_REFERENCE', retryable: false });
+  expect(JSON.stringify(f.s.history(scoped))).not.toContain('private.md');
+});
 it('succeeds for bounded no-op without changing structure revision', async () => {
   const f = fixture(),
     n = f.create('00-Inbox/a.md', '# a'),

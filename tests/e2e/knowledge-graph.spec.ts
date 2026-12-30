@@ -33,7 +33,7 @@ test('keeps explicit note exploration available in the calm graph workspace', as
     )
     .toBe(4);
   await page.goto('/?view=apps&app=graph&appSection=overview');
-  await expect(page.getByRole('heading', { name: '知识图谱', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '知识图谱', exact: true })).toBeVisible();
   await chooseGraphMode(page, '图谱类型', '笔记');
   await page.getByRole('searchbox', { name: '搜索图谱' }).fill(prefix.toUpperCase());
   await chooseGraphMode(page, '显示方式', '列表');
@@ -75,7 +75,7 @@ test('keeps explicit note exploration available in the calm graph workspace', as
   await expect(page).toHaveURL(new RegExp('note=' + source.id));
   await expect(page.locator('.cm-content').first()).toContainText('原文保持完整。');
   await page.goBack();
-  await expect(page.getByRole('heading', { name: '知识图谱', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '知识图谱', exact: true })).toBeVisible();
   await page.reload();
   await chooseGraphMode(page, '显示方式', '画布');
   const canvas = page.getByRole('region', { name: /知识关系画布/ });

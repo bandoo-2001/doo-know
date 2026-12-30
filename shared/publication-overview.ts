@@ -1,4 +1,4 @@
-/** Owner-only status lists. Never include article bodies, comments, scripts or form data. */
+/** Owner-only status lists. Never include article bodies or comments. */
 export type SiteOverview = {
   id: string;
   title: string;
@@ -13,11 +13,4 @@ export type SiteOverview = {
     end: number | null;
   }[];
   nextExpiry: number | null;
-};
-
-export type FormOverview = {
-  id: string;
-  title: string;
-  published: boolean;
-  changed: boolean;
 };

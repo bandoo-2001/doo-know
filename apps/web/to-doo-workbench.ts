@@ -692,6 +692,7 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
     collapsedTaskGroups: [] as string[],
     taskAncestors: {} as Record<string, ToDooTask>,
     listCatalog: [] as ToDooEntityMap['list'][],
+    listProgress: {} as ToDooSnapshot['statistics']['byList'],
     filter: {} as ToDooFilter,
     externalDirty: {} as Record<string, boolean>,
     sort: 'manual',
@@ -1813,7 +1814,10 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
       leaves.clear();
     }
     if (changedDataset || state.snapshot?.version !== data.version) state.taskAncestors = {};
-    if (changedDataset) state.listCatalog = [];
+    if (changedDataset) {
+      state.listCatalog = [];
+      state.listProgress = {};
+    }
     if (changedDataset) {
       statusConfirmationGraphs.clear();
       persistRecovery();
@@ -1956,6 +1960,7 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
     if (!data.workspace || !data.collectionPages?.list || data.collectionPages.list.truncated ||
       state.query.listIds || filter?.listIds || filter?.group || filter?.includeArchived || filter?.includeDeleted) return;
     state.listCatalog = data.lists;
+    state.listProgress = data.statistics.byList;
     catalogVersion = data.datasetId + ':' + data.version;
     state.catalogError = false;
   }
@@ -1971,6 +1976,7 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
     const dataset = state.snapshot?.datasetId;
     catalogRead = (async () => {
       const lists: ToDooEntityMap['list'][] = [];
+      let progress: ToDooSnapshot['statistics']['byList'] = {};
       const seen = new Set<string>();
       let cursor: string | undefined, version: string | undefined;
       do {
@@ -1980,6 +1986,7 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
         if (state.snapshot?.datasetId !== dataset) return;
         version ??= page.version;
         if (version !== page.version) throw Error('清单有更新，请重新打开菜单');
+        progress = page.statistics?.byList ?? {};
         lists.push(...page.lists);
         cursor = page.page?.nextCursor || undefined;
         if (cursor && (seen.has(cursor) || seen.size >= 20))
@@ -1988,6 +1995,7 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
       } while (cursor);
       if (state.snapshot?.version !== version) return;
       state.listCatalog = lists;
+      state.listProgress = progress;
       state.catalogError = false;
       catalogVersion = dataset + ':' + version;
     })()

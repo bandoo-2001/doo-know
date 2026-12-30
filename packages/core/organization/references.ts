@@ -3,7 +3,16 @@ import { posix } from 'node:path';
 import { markdown } from '../render.js';
 import { frontmatterRange } from '../../../shared/frontmatter-range.js';
 import { markdownDestinationSpans } from '../../../shared/markdown-destinations.js';
-import { fail } from '../knowledge/errors.js';
+import type { ReferenceIssue } from '../../../shared/organization-contracts.js';
+import { KnowledgeError } from '../knowledge/errors.js';
+
+// A scan can visit notes outside the caller's scope. Keep locations out of
+// generic error messages/details until the response checks read access.
+export class ReferenceRewriteError extends KnowledgeError {
+  constructor(readonly reference: ReferenceIssue) {
+    super(409, 'UNSUPPORTED_REFERENCE', reference.reason);
+  }
+}
 
 type Move = { from: string; to: string };
 type Edit = { start: number; end: number; text: string };
@@ -64,7 +73,16 @@ export function rewriteLibraryReferences(
     return { content, changed: false };
   const ordered = [...moves].sort((a, b) => b.from.length - a.from.length);
   const edits: Edit[] = [];
-  const rewrite = (url: string, wiki = false) => {
+  const unsupported = (reason: string, offset?: number): never => {
+    let line = 1;
+    if (offset !== undefined) {
+      for (let i = 0; i < offset; i++)
+        if (content[i] === '\n' || (content[i] === '\r' && content[i + 1] !== '\n')) line++;
+    }
+    throw new ReferenceRewriteError({ sourcePath, reason, ...(offset === undefined ? {} : { line }) });
+  };
+  const sourceDir = posix.dirname(sourcePath), targetDir = posix.dirname(targetPath);
+  const rewrite = (url: string, offset?: number, wiki = false) => {
     if (origin && !wiki && /^(?:\/api\/library-files\/|https?:\/\/)/i.test(url)) {
       try {
         const link = new URL(whiteboard ? url : unescapeUrl(url).value, origin);
@@ -88,26 +106,36 @@ export function rewriteLibraryReferences(
     try {
       decoded = decodeURIComponent(rawPath);
     } catch {
-      if (sourcePath !== targetPath || ordered.length) fail(409, 'UNSUPPORTED_REFERENCE');
+      if (sourcePath !== targetPath || ordered.length)
+        unsupported('链接中的百分号编码无效。请检查编码，普通百分号请写成 %25。', offset);
       return url;
     }
-    if (!decoded || decoded.includes('\\') || /[\u0000-\u001f]/.test(decoded)) {
-      if (sourcePath !== targetPath) fail(409, 'UNSUPPORTED_REFERENCE');
+    if (!decoded || decoded.startsWith('/') || decoded.includes('\\') || /[\u0000-\u001f]/.test(decoded)) {
+      if (sourcePath !== targetPath)
+        unsupported('链接路径为空或含有无效字符。请使用正斜杠分隔的相对路径。', offset);
       return url;
+    }
+    const oldPath = posix.join(sourceDir, decoded);
+    if (oldPath === '..' || oldPath.startsWith('../')) {
+      // A cross-library target is opaque. Change only the climb to the library
+      // root, never resolve against the server's cwd or apply in-library moves.
+      const depth = (dir: string) => (dir === '.' ? 0 : dir.split('/').length);
+      const from = depth(sourceDir), to = depth(targetDir);
+      if (from === to) return url;
+      if (to > from) return '../'.repeat(to - from) + url;
+      const remove = '../'.repeat(from - to);
+      if (url.startsWith(remove + '../')) return url.slice(remove.length);
+      // Encoded or non-canonical parent segments cannot be sliced by byte count.
+      return '../'.repeat(to) + (wiki ? oldPath : encodePath(oldPath)) + suffix;
     }
     const omittedExtension = wiki && !/\.[a-z\d]+$/i.test(decoded);
-    if (omittedExtension) decoded += '.md';
-    const old = posix.normalize(posix.join(posix.dirname(sourcePath), decoded));
-    if (old === '..' || old.startsWith('../')) {
-      if (sourcePath !== targetPath) fail(409, 'UNSUPPORTED_REFERENCE');
-      return url;
-    }
+    const old = omittedExtension ? posix.join(sourceDir, decoded + '.md') : oldPath;
     const mapping = ordered.find((move) => old === move.from || old.startsWith(move.from + '/'));
     const next = mapping ? mapping.to + old.slice(mapping.from.length) : old;
-    let relative = posix.relative(posix.dirname(targetPath), next);
-    if (next === old && posix.dirname(sourcePath) === posix.dirname(targetPath)) return url;
-    if (!relative) fail(409, 'UNSUPPORTED_REFERENCE');
-    if (relative === decoded) return url;
+    let relative = posix.relative(targetDir, next);
+    if (next === old && sourceDir === targetDir) return url;
+    if (!relative) unsupported('链接指向移动后的所在目录。请改为指向具体文件的链接。', offset);
+    if (relative === (omittedExtension ? decoded + '.md' : decoded)) return url;
     if (omittedExtension && relative.endsWith('.md')) relative = relative.slice(0, -3);
     return (wiki ? relative : encodePath(relative)) + suffix;
   };
@@ -115,8 +143,9 @@ export function rewriteLibraryReferences(
   if (whiteboard) {
     try {
       JSON.parse(content);
-    } catch {
-      fail(409, 'UNSUPPORTED_REFERENCE');
+    } catch (error) {
+      const position = /position (\d+)/.exec((error as Error).message);
+      unsupported('白板数据格式有误。请检查白板源文件的 JSON 格式。', position ? Number(position[1]) : undefined);
     }
     let at = 0;
     const whitespace = () => {
@@ -132,7 +161,7 @@ export function rewriteLibraryReferences(
         if (content[at++] === '"')
           return { start, end: at, value: JSON.parse(content.slice(start, at)) as string };
       }
-      return fail(409, 'UNSUPPORTED_REFERENCE');
+      return unsupported('白板中的字符串不完整。请检查引号和转义字符。', start);
     };
     const value = (path: (string | number)[]) => {
       whitespace();
@@ -145,7 +174,7 @@ export function rewriteLibraryReferences(
           path[2] === 'link'
         ) {
           observeNativeLink?.(token.value);
-          const next = rewrite(token.value);
+          const next = rewrite(token.value, token.start);
           if (next !== token.value)
             edits.push({ start: token.start, end: token.end, text: JSON.stringify(next) });
         }
@@ -192,17 +221,17 @@ export function rewriteLibraryReferences(
       : content;
     const env: { references?: Record<string, { href: string; title: string }> } = {};
     const tokens = markdown.parse(source, env);
-    const urls = new Set<string>();
-    const visit = (list: typeof tokens) => {
+    const urls = new Map<string, number | undefined>();
+    const visit = (list: typeof tokens, parentOffset?: number) => {
       for (const token of list) {
         if (token.type === 'fence' && token.info.trim() === 'excalidraw' && token.map) {
           const ref = whiteboardReference(token.content);
           if (ref && !whiteboardId(ref)) {
-            const next = rewrite(ref),
-              from = lineStarts[token.map[0] + 1],
+            const from = lineStarts[token.map[0] + 1],
               to = lineStarts[token.map[1] - 1] ?? content.length;
             const raw = content.slice(from, to),
-              offset = raw.indexOf(ref);
+              offset = raw.indexOf(ref),
+              next = rewrite(ref, from + Math.max(0, offset));
             if (next !== ref && offset >= 0)
               edits.push({ start: from + offset, end: from + offset + ref.length, text: next });
           }
@@ -213,9 +242,11 @@ export function rewriteLibraryReferences(
           token.map
         )
           mark(lineStarts[token.map[0]] || 0, lineStarts[token.map[1]] ?? content.length);
-        if (token.type === 'link_open') urls.add(String(token.attrGet('href') || ''));
-        if (token.type === 'image') urls.add(String(token.attrGet('src') || ''));
-        if (token.children) visit(token.children);
+        const offset = token.map && token.map[1] === token.map[0] + 1
+          ? lineStarts[token.map[0]] : parentOffset;
+        if (token.type === 'link_open') urls.set(String(token.attrGet('href') || ''), offset);
+        if (token.type === 'image') urls.set(String(token.attrGet('src') || ''), offset);
+        if (token.children) visit(token.children, offset);
       }
     };
     visit(tokens);
@@ -270,7 +301,7 @@ export function rewriteLibraryReferences(
       }
       if (!force && !urls.has(normalized)) return;
       covered.add(normalized);
-      const next = rewrite(raw, wiki);
+      const next = rewrite(raw, start, wiki);
       if (next !== raw) edits.push({ start, end, text: next });
     };
     // Definitions use the same destination parser as rendering. Duplicate definitions are not rewritten.
@@ -328,9 +359,10 @@ export function rewriteLibraryReferences(
       // A link may contain an image in its label; scan that label separately via its own iteration.
       mark(labelEnd + 1, end + 1);
     }
-    for (const url of urls) {
+    for (const [url, offset] of urls) {
       if (covered.has(url)) continue;
-      if (rewrite(url) !== url) fail(409, 'UNSUPPORTED_REFERENCE');
+      if (rewrite(url, offset) !== url)
+        unsupported('无法在源码中定位链接。请改用标准 Markdown 链接后重试。', offset);
     }
     if (origin)
       for (const span of markdownDestinationSpans(content))
@@ -339,7 +371,7 @@ export function rewriteLibraryReferences(
   let output = content;
   let nextStart = content.length;
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    if (edit.end > nextStart) fail(409, 'UNSUPPORTED_REFERENCE');
+    if (edit.end > nextStart) unsupported('多个链接的范围重叠。请拆分这些链接后重试。', edit.start);
     output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
     nextStart = edit.start;
   }

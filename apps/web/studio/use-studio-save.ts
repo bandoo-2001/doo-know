@@ -8,7 +8,6 @@ import {
   type StudioConflict,
   type StudioResolution,
 } from '../../../shared/studio-changes';
-import { fillDeferred } from '../../../shared/studio-lazy';
 import { pageMemory } from './page-memory';
 import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
 
@@ -16,23 +15,8 @@ const key = (scope: string) => 'dooknow.studio.pending.v1:' + scope;
 const copy = (value: Studio): Studio => JSON.parse(JSON.stringify(value));
 const changed = (a: Studio, b: Studio) => JSON.stringify(a) !== JSON.stringify(b);
 
-export async function readStudio(tables = 'none') {
-  const snapshot = await api<StudioSnapshot>('/api/studio', 'GET', undefined, {
-    studioTables: tables,
-    studioWindow: true,
-  });
-  if (!snapshot.deferred) return snapshot;
-  let pending = false;
-  try {
-    pending = !!sessionStorage.getItem(key(snapshot.scope));
-  } catch {
-    /* online only */
-  }
-  if (!pending) return snapshot;
-  // A draft from another view may include rows this view did not request.
-  const full = await api<StudioSnapshot>('/api/studio');
-  if (full.scope !== snapshot.scope || full.deferred) throw Error('工作台已变化，请重新载入草稿');
-  return full;
+export function readStudio() {
+  return api<StudioSnapshot>('/api/studio');
 }
 
 export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
@@ -44,25 +28,6 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
   const unreadableDraft = ref('');
   let baseline: Studio;
   let competing: StudioSnapshot | undefined;
-  async function hydrate(table?: string) {
-    const target = model.value;
-    if (!target?.deferred || (table && !target.deferred[table])) return;
-    if (dirty.value || saving.value) throw Error('请等待保存完成后再载入');
-    const version = target.version;
-    const loaded = await api<StudioSnapshot>('/api/studio', 'GET', undefined, {
-      studioTables: table,
-    });
-    if (
-      model.value !== target ||
-      target.version !== version ||
-      loaded.version !== version ||
-      dirty.value ||
-      saving.value ||
-      (table ? loaded.deferred?.[table] : loaded.deferred)
-    )
-      throw Error('资料已更新，请先刷新再核对');
-    fillDeferred(baseline, target, loaded);
-  }
   function pendingCopy() {
     const snapshot = model.value;
     if (!snapshot) return '';
@@ -89,10 +54,6 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
   function reconcile(server: StudioSnapshot, prefer?: StudioResolution) {
     const snapshot = model.value!;
     if (snapshot.scope !== server.scope) throw Error('知识库已切换，请回到原知识库核对修改。');
-    if (snapshot.deferred) {
-      if (server.deferred) throw Error('请完整载入服务器数据后核对。');
-      fillDeferred(baseline, snapshot, server);
-    }
     const result = rebaseStudio(baseline, copy(snapshot.data), server.data, prefer);
     if (prefer && JSON.stringify(result.conflicts) !== JSON.stringify(conflicts.value)) {
       conflicts.value = result.conflicts;
@@ -137,13 +98,12 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
     }
     if (!raw) return;
     try {
-      const { original, draft, version, deferred } = restorePending(snapshot.scope, fresh, raw);
+      const { original, draft, version } = restorePending(snapshot.scope, fresh, raw);
       baseline = original;
       model.value = {
         scope: snapshot.scope,
         version,
         data: draft,
-        deferred,
       };
       if (reconcile(snapshot) && dirty.value)
         problem.value = '已恢复当前标签页未提交的编辑，请核对后保存。';
@@ -200,12 +160,11 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
         dirty.value = false;
         if (!changes.length) break;
         remember();
-        if (studioUsage(sent, current.deferred).total > studioLimit)
-          throw Error('超过 ' + studioLimit / 1_000_000 + ' MB 工作台容量，请精简本次修改后重试。');
+        if (studioUsage(sent).total > studioLimit)
+          throw Error('超过 ' + studioLimit / 1_000_000 + ' MB 资料容量，请精简本次修改后重试。');
         try {
-          const payload = current.deferred
-            ? { changes, deferred: Object.keys(current.deferred) }
-            : changes.length > 1000 || JSON.stringify(changes).length > JSON.stringify(sent).length
+          const payload =
+            JSON.stringify(changes).length > JSON.stringify(sent).length
               ? { data: sent }
               : { changes };
           const response = await api<{ version: number; scope: string }>('/api/studio', 'PUT', {
@@ -218,7 +177,7 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
           dirty.value = changed(sent, current.data);
         } catch (e) {
           if (!(e instanceof ApiError) || e.status !== 409 || attempts++ >= 3) throw e;
-          const latest = await api<StudioSnapshot>('/api/studio');
+          const latest = await readStudio();
           if (latest.scope !== current.scope || latest.version === current.version) throw e;
           if (!reconcile(latest)) break;
         }
@@ -255,7 +214,6 @@ export function useStudioSave(model: Ref<StudioSnapshot | undefined>) {
   }
   return {
     initialize,
-    hydrate,
     saving,
     dirty,
     problem,

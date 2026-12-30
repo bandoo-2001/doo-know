@@ -59,13 +59,18 @@ export type OrganizationResult = {
   indexState: 'pending' | 'ready';
   undoAvailable: boolean;
 };
+export type ReferenceIssue = { sourcePath: string; line?: number; reason: string };
+export function referenceIssueMessage(issue?: ReferenceIssue) {
+  if (!issue) return '无法自动更新部分引用。请检查文档中的相对链接，保存后重试。';
+  return `「${issue.sourcePath}」${issue.line ? `第 ${issue.line} 行` : ''}的引用无法更新。${issue.reason}`;
+}
 export type OrganizationOperation = {
   operationId: string;
   requestId: string;
   kind: string;
   status: string;
   result?: OrganizationResult;
-  error?: { code: string; retryable: boolean };
+  error?: { code: string; retryable: boolean; reference?: ReferenceIssue };
   previewRequired?: {
     planId: string;
     operationId?: string;

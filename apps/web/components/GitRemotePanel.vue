@@ -931,7 +931,7 @@ onMounted(() => {
       <div>
         <h2 class="settings-section-title">
           <Icon name="cloud" :size="18" />{{
-            mode === 'import' ? '从 GitHub／Gitee 导入' : '云端同步'
+            mode === 'import' ? '从 GitHub／Gitee 导入' : inline ? '仓库状态' : '云端同步'
           }}
         </h2>
         <p v-if="mode === 'import'">将云端仓库下载到服务器上的新文件夹。</p>

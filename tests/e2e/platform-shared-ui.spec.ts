@@ -74,7 +74,7 @@ test('owner chrome keeps context and content aligned while navigation and resize
     const trigger = page.getByRole('button', { name: '打开侧栏', exact: true });
     await trigger.click();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    await insideWindow(page, page.getByPlaceholder('搜索笔记与目录'));
+    await insideWindow(page, page.locator('.global-search-trigger'));
     if (viewport.height === 390)
       await expect(page.locator('#notebook-navigation')).toHaveCSS('padding-top', '8px');
     const close = page.getByRole('button', { name: '关闭侧栏', exact: true });

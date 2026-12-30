@@ -39,6 +39,7 @@ const props = defineProps<{
   occurrenceId?: string;
   context?: string;
   contextualNavigation?: boolean;
+  paneTarget?: HTMLElement;
   listId?: string;
   habitId?: string;
   anniversaryId?: string;
@@ -798,6 +799,7 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       :occurrence-id="occurrenceId"
       :context="context"
       :contextual-navigation="contextualNavigation"
+      :pane-target="paneTarget"
       @context-change="emit('context-change', $event)"
       :history-request="historyRequest"
       :history-range="historyRange"
@@ -807,16 +809,17 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       @task-context-consumed="emit('task-context-consumed')"
   /></KeepAlive>
   <template v-if="section === 'habits'"
-    ><ToDooPageToolbar class="todo-calendar-toolbar todo-life-toolbar" aria-controls="to-doo-habit-results">
-      <ASegmented
-        v-if="!contextualNavigation"
-        v-model:value="habitPane"
-        aria-label="习惯视图"
-        :options="[
-          { label: '今天', value: 'today' },
-          { label: '历史', value: 'history' },
-        ]"
-      />
+    ><ToDooPageToolbar :class="{ 'todo-habit-tabs-moved': paneTarget && habitPane !== 'history' }" class="todo-calendar-toolbar todo-life-toolbar" aria-controls="to-doo-habit-results">
+      <Teleport v-if="!contextualNavigation && clockActive" :to="paneTarget" :disabled="!paneTarget">
+        <ASegmented
+          v-model:value="habitPane"
+          aria-label="习惯视图"
+          :options="[
+            { label: '今天', value: 'today' },
+            { label: '历史', value: 'history' },
+          ]"
+        />
+      </Teleport>
       <div v-if="habitPane === 'history'" class="todo-actions">
         <AButton type="text" class="todo-icon-button" aria-label="上一周" @click="weekOffset--">
           <ToDooIcon name="back" :size="16" />
@@ -1069,7 +1072,6 @@ function distance(date: string, a: ToDooEntityMap['anniversary']) {
       ref="rhythmRoot"
       class="todo-anniversary-collection"
       :class="{ 'has-single-date': filteredAnniversaries.length === 1 }"
-      :style="{ '--todo-date-columns': Math.min(5, filteredAnniversaries.length) }"
     >
     <section v-for="group in anniversaryGroups" :key="group.id" class="todo-anniversary-group">
       <ToDooSectionHeader v-if="group.label" :title="group.label" />

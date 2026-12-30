@@ -526,7 +526,7 @@ defineExpose({
         :lists="model.taskLists()"
       />
       <template v-if="kind === 'anniversary'">
-        <div class="todo-form-grid">
+        <div class="todo-form-grid" :class="{ 'todo-paired-fields todo-date-time-fields': form.calendar !== 'lunar' }">
           <div
             v-if="form.calendar === 'lunar'"
             class="todo-lunar-fields"
@@ -599,12 +599,15 @@ defineExpose({
             >农历闰月</ACheckbox
           >
         </div>
+        <details class="todo-anniversary-options" :open="appearanceEditing || undefined">
+          <summary>自定义纪念日卡片</summary>
         <ToDooAnniversaryAppearance v-model="form.appearance" :entity="form" :today="today"
           :upload="uploadAnniversaryImage" @busy-change="appearanceBusy = $event"
           @editing-change="appearanceEditing = $event" />
+        </details>
       </template>
       <template v-if="kind === 'review'">
-        <div class="todo-form-grid">
+        <div class="todo-form-grid todo-review-dates">
           <label>开始日期<ToDooDateField v-model="form.from" type="date" required /></label
           ><label>结束日期<ToDooDateField v-model="form.to" type="date" required /></label>
         </div>

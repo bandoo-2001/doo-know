@@ -898,8 +898,6 @@ html[data-theme='dark'] {
 .create-menu section button svg { flex:none; width:17px }
 .create-menu section:nth-child(3) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-column:1/-1; border-top:1px solid var(--border); padding-top:6px }
 .create-menu section:nth-child(3) strong { grid-column:1/-1 }
-.create-menu .open-publications { grid-column:1/-1; font-size:13px; color:var(--muted); border-top:1px solid var(--border); border-radius:0 }
-.create-menu .open-publications svg:last-child {margin-left:auto}
 @media (max-width:460px), (pointer:coarse) {
  .create-menu section button {min-height:44px}
 }
@@ -922,3 +920,11 @@ html[data-theme='dark'] {
 .image-pick button {display:flex;align-items:center;text-align:left;gap:12px;padding:9px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:inherit;overflow-wrap:anywhere;cursor:pointer}
 .image-pick button:hover {border-color:var(--blue)}
 .image-pick img {width:56px;height:48px;object-fit:contain;flex:none}
+
+.sidebar-actions .global-search-trigger {
+ display:flex; width:100%; min-width:0; align-items:center; gap:8px; color:var(--muted);
+ font-size:13px; min-height:38px; padding:7px 10px; border-radius:var(--ui-radius); background:var(--panel);
+ border:1px solid var(--border);cursor:pointer
+}
+.global-search-trigger .search-shortcut {margin-left:auto}
+.sidebar-actions .global-search-trigger:hover,.sidebar-actions .global-search-trigger:focus-visible{border-color:var(--blue);color:var(--blue)}

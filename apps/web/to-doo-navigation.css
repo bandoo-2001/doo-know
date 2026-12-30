@@ -180,6 +180,7 @@
   line-height: var(--todo-caption-line-height);
 }
 .to-doo-workspace .todo-navigation-split > .todo-task-directory {
+  --todo-directory-paper: color-mix(in srgb, var(--todo-soft) 74%, var(--todo-paper));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -187,7 +188,7 @@
   min-height: 0;
   overflow: hidden;
   padding: var(--todo-space-8);
-  background: color-mix(in srgb, var(--todo-soft) 74%, var(--todo-paper));
+  background: var(--todo-directory-paper);
 }
 .todo-directory-heading {
   display: flex;
@@ -208,15 +209,15 @@
   padding: 0;
   color: var(--todo-muted);
 }
-.to-doo-workspace .todo-task-directory .todo-navigation-group .ant-btn-block,
+.to-doo-workspace .todo-task-directory .todo-navigation-group > .ant-btn-block,
 .to-doo-workspace .todo-task-directory-footer .ant-btn {
   gap: var(--todo-space-12);
   padding-inline: var(--todo-space-12);
 }
-.to-doo-workspace .todo-task-directory .todo-navigation-group .ant-btn-block:not(.active):hover {
+.to-doo-workspace .todo-task-directory .todo-navigation-group > .ant-btn-block:not(.active):hover {
   background: color-mix(in srgb, var(--todo-ink) 5%, transparent);
 }
-.to-doo-workspace .todo-task-directory .todo-navigation-group .ant-btn-block.active,
+.to-doo-workspace .todo-task-directory .todo-navigation-group > .ant-btn-block.active,
 .to-doo-workspace .todo-task-directory-footer .ant-btn.active {
   background: color-mix(in srgb, var(--todo-accent) 10%, var(--todo-paper));
   color: var(--todo-accent);
@@ -226,20 +227,71 @@
   margin-bottom: var(--todo-space-8);
   gap: 2px;
 }
-.todo-task-scope-items {
-  flex: 0 1 auto;
+.todo-scope-pane {
+  position: relative;
+  flex: none;
+  height: min(208px, 36dvh);
   min-height: 0;
-  max-height: 40dvh;
+}
+.todo-task-scope-items {
+  height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+}
+.todo-scope-content { display: flow-root; }
+.to-doo-workspace .todo-task-directory .todo-scope-content > :last-child { margin-bottom: 0; }
+.todo-scope-pane::before,
+.todo-scope-pane::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  inset-inline: 0;
+  height: 14px;
+  opacity: 0;
+  transition: opacity var(--todo-motion-fast);
+  background:
+    radial-gradient(ellipse at bottom, color-mix(in srgb, var(--todo-ink) 14%, transparent), transparent 74%),
+    linear-gradient(transparent, var(--todo-directory-paper));
+}
+.todo-scope-pane::before { top: 0; transform: rotate(180deg); }
+.todo-scope-pane::after { bottom: 0; }
+.todo-scope-pane.has-above::before,
+.todo-scope-pane.has-below::after { opacity: 1; }
+.todo-scope-resizer {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 16px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.todo-scope-resizer::before,
+.todo-scope-resizer::after {
+  content: '';
+  grid-area: 1 / 1;
+  border-radius: 3px;
+  background: var(--todo-line);
+  width: 100%;
+  height: 1px;
+}
+.todo-scope-resizer::after {
+  width: 32px;
+  height: 3px;
+  background: color-mix(in srgb, var(--todo-muted) 45%, var(--todo-line));
+}
+.todo-scope-resizer:is(:hover, :focus-visible, .dragging)::after { background: var(--todo-accent); }
+.todo-scope-resizer:focus-visible { outline: 1px solid var(--todo-accent); }
+.todo-task-directory:has(.todo-scope-resizer.dragging) { user-select: none; }
+@media (pointer: coarse) {
+  .todo-scope-resizer { height: 24px; }
 }
 .to-doo-workspace .todo-task-directory .todo-navigation-lists {
   flex: 1 1 0;
   min-height: 0;
   overflow: hidden;
-  border-top: 1px solid var(--todo-line);
-  padding-top: var(--todo-space-4);
 }
 .to-doo-workspace .todo-task-directory .todo-nav-section-heading {
   flex: 0 0 auto;
@@ -283,9 +335,12 @@
 }
 .to-doo-workspace .todo-task-directory.todo-list-group-folded .todo-navigation-lists {
   flex: 0 0 auto;
+  border-top: 1px solid var(--todo-line);
+  margin-top: var(--todo-space-8);
 }
-.todo-task-directory.todo-list-group-folded .todo-task-scope-items {
-  max-height: none;
+.todo-task-directory.todo-list-group-folded .todo-scope-pane {
+  flex: 0 1 auto;
+  height: auto;
 }
 .to-doo-workspace .todo-task-directory .todo-navigation-list-items {
   flex: 1 1 0;

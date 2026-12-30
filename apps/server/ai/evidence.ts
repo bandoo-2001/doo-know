@@ -9,6 +9,8 @@ import type { AiInput, AiSource, AiPreferences, AiCitation } from '../../../shar
 import type { platformRuntime } from '../platform/runtime.js';
 import { cells } from './citations.js';
 import { calendarDay } from './models.js';
+import { focusReport } from './focus.js';
+import { reportDates } from '../../../shared/assistant-study.js';
 
 export type Runtime = ReturnType<ReturnType<typeof platformRuntime>['get']>;
 export const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -76,9 +78,23 @@ export function checkSources(
   }
 }
 function terms(query: string) {
-  const chars = Array.from(
+  const words = Array.from(
     new Intl.Segmenter('zh', { granularity: 'word' }).segment(query.toLowerCase()),
-  )
+  );
+  // Some technical terms are split into consecutive single Han characters.
+  // Keep short uninterrupted runs so those terms remain searchable without an index.
+  const joined: string[] = [];
+  let run = '';
+  for (const token of words) {
+    if (token.isWordLike && /^\p{Script=Han}$/u.test(token.segment)) {
+      run += token.segment;
+      continue;
+    }
+    if (run.length >= 2 && run.length <= 4) joined.push(run);
+    run = '';
+  }
+  if (run.length >= 2 && run.length <= 4) joined.push(run);
+  const chars = words
     .filter(
       (x) =>
         x.isWordLike &&
@@ -88,20 +104,26 @@ function terms(query: string) {
         ),
     )
     .map((x) => x.segment);
-  return [...new Set([query.slice(0, 100).toLowerCase(), ...chars])].slice(0, 18);
+  return [...new Set([query.slice(0, 100).toLowerCase(), ...chars, ...joined])].slice(0, 18);
 }
 function score(value: string, keys: string[]) {
   const lower = value.toLowerCase();
   return keys.reduce((n, k) => n + (k && lower.includes(k) ? Math.min(12, k.length) : 0), 0);
 }
-function sections(content: string, keys: string[], match?: number) {
+export function sections(content: string, keys: string[], match?: number) {
   const output: { line: number; score: number; text: string }[] = [];
   let line = 1;
   for (let start = 0; start < content.length; ) {
     let end = Math.min(start + 3200, content.length);
     if (end < content.length) {
-      const stop = content.lastIndexOf('\n', end - 1);
-      if (stop > start + 1600) end = stop + 1;
+      // Prefer a heading or paragraph boundary over cutting a paragraph,
+      // table or list in half. A single very long line still has a hard cap.
+      const fragment = content.slice(start, end);
+      let boundary = 0;
+      for (const m of fragment.matchAll(/\n(?= {0,3}#{1,6}[ \t]|[ \t]*\r?\n)/g))
+        if (m.index! >= 1600) boundary = m.index! + 1;
+      if (!boundary) boundary = fragment.lastIndexOf('\n') + 1;
+      if (boundary > 1600) end = start + boundary;
       if (/[\uD800-\uDBFF]/.test(content[end - 1])) end--;
     }
     const text = content.slice(start, end);
@@ -110,7 +132,10 @@ function sections(content: string, keys: string[], match?: number) {
       output.push({
         text,
         line,
-        score: score(text, keys) + (match && match >= line && match <= next ? 20 : 0),
+        score:
+          score(text, keys) +
+          (match && match >= line && match <= next ? 20 : 0) +
+          Math.min(10, score(text.match(/^ {0,3}#{1,6} .+$/gm)?.join(' ') || '', keys)),
       });
     start = end;
     line = next;
@@ -125,8 +150,14 @@ export async function collectNotes(
   local: boolean,
 ) {
   const sources: AiSource[] = [];
+  const coverage: NonNullable<import('../../../shared/ai-contracts.js').AiPreview['coverage']> = [];
   const warnings = new Set<string>();
-  if (input.scope === 'none') return { sources, warnings };
+  if (
+    input.passage &&
+    (!['picked', 'note'].includes(input.scope) || !currentScope('', input.passage.id, input))
+  )
+    fail(400, 'AI_PASSAGE', '请先明确选择要补读的资料');
+  if (input.scope === 'none') return { sources, warnings, coverage };
   if (input.scope === 'folder' && !input.folder) fail(400, 'AI_FOLDER', '请指定目录');
   const single = input.scope === 'note' || input.scope === 'selection';
   const picked = input.scope === 'picked';
@@ -163,18 +194,24 @@ export async function collectNotes(
   else {
     const candidates = db
       .prepare(
-        "SELECT n.id,n.path,d.title,d.content_hash FROM notes n LEFT JOIN document_state d ON d.note_id=n.id AND d.active=1 AND d.conflict=0 WHERE n.active=1 AND lower(n.path) LIKE '%.md' AND substr(n.path,1,length(?))=? ORDER BY cast(d.mtime_ns as integer) DESC,n.rowid DESC LIMIT 2001",
+        "SELECT n.id,n.path,d.title,d.content_hash,d.mtime_ns FROM notes n LEFT JOIN document_state d ON d.note_id=n.id AND d.active=1 AND d.conflict=0 WHERE n.active=1 AND lower(n.path) LIKE '%.md' AND substr(n.path,1,length(?))=? ORDER BY cast(d.mtime_ns as integer) DESC,n.rowid DESC LIMIT 2001",
       )
       .all(folder ? folder + '/' : '', folder ? folder + '/' : '') as {
       id: string;
       path: string;
       title: string | null;
       content_hash: string | null;
+      mtime_ns: string | null;
     }[];
     const duplicateCandidates = new Map<string, string>();
     let scanned = 0;
     for (const r of candidates) {
       if (!allowed(r.path, p, local)) continue;
+      // Index times may be stale. Prioritize matches, then verify file mtimes below.
+      if (input.report && r.mtime_ns) {
+        const modified = calendarDay(new Date(Number(r.mtime_ns) / 1e6));
+        if (modified >= input.report.first && modified <= input.report.last) rank.set(r.id, 100);
+      }
       const relevance = score(r.path + ' ' + (r.title || ''), keys);
       if (scanned++ < 40 || relevance > 0) rank.set(r.id, (rank.get(r.id) || 0) + relevance * 2);
       // Use the index only to shortlist duplicates. Compare the actual files below.
@@ -254,7 +291,10 @@ export async function collectNotes(
         warnings.add('部分大文件未读取');
         continue;
       }
-      if (
+      if (!picked && !single && input.report) {
+        const modified = calendarDay(info.mtime);
+        if (modified < input.report.first || modified > input.report.last) continue;
+      } else if (
         !picked &&
         !single &&
         ['plan', 'weekly'].includes(input.job) &&
@@ -296,11 +336,40 @@ export async function collectNotes(
       }
   }
   docs.sort((a, b) => b.weight - a.weight);
+  if (input.passage) {
+    const { id, hash: expected, part } = input.passage;
+    const d = docs.find((entry) => entry.id === id);
+    if (!d || d.hash !== expected) fail(409, 'AI_PASSAGE', '要补读的原文已变化，请重新选择。');
+    const byLocation = d.parts
+      .slice()
+      .sort((a, b) => (a.segment ?? 0) - (b.segment ?? 0) || a.line - b.line);
+    const focus = byLocation[part - 1];
+    if (!focus) fail(400, 'AI_PASSAGE', '片段超出原文范围。');
+    d.parts = [focus, ...d.parts.filter((p) => p !== focus)];
+    docs.splice(docs.indexOf(d), 1);
+    docs.unshift(d);
+    warnings.add('已将指定片段置顶，发送前请核对原文。');
+  }
+  const positions = new Map(
+    docs.map((d) => [
+      d,
+      d.parts.slice().sort((a, b) => (a.segment ?? 0) - (b.segment ?? 0) || a.line - b.line),
+    ]),
+  );
   let remaining = 24000;
+  const seenParts = new Set<string>();
   for (let depth = 0; depth < 8; depth++) {
     for (const d of docs) {
       const part = d.parts[depth];
       if (!part) continue;
+      if (!single && !picked && !broad) {
+        const key = hash(part.text.trim());
+        if (seenParts.has(key)) {
+          warnings.add('已合并重复的原文片段');
+          continue;
+        }
+        seenParts.add(key);
+      }
       if (depth === 0 && picked && part.text.length > Math.floor(24000 / docs.length)) {
         const max = Math.floor(24000 / docs.length);
         part.text = part.text.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
@@ -311,6 +380,14 @@ export async function collectNotes(
         continue;
       }
       remaining -= part.text.length;
+      if (input.scope !== 'selection') {
+        let row = coverage.find((v) => v.id === d.id);
+        if (!row) {
+          row = { id: d.id, title: d.title, hash: d.hash, total: d.parts.length, parts: [] };
+          coverage.push(row);
+        }
+        row.parts.push(positions.get(d)!.indexOf(part) + 1);
+      }
       let bestLine = part.line;
       if (input.scope !== 'selection') {
         let best = 0;
@@ -340,13 +417,14 @@ export async function collectNotes(
         path: d.path,
         title: d.office && part.location ? d.title + ' · ' + part.location : d.title,
         text: part.text,
+        ...(d.office || input.scope === 'selection' ? {} : { startLine: part.line }),
         line: bestLine,
         hash: d.hash,
       });
     }
   }
   if (docs.some((d) => d.parts.length > 8)) warnings.add('仅选取部分原文');
-  return { sources, warnings };
+  return { sources, warnings, coverage };
 }
 
 // Only small, reviewable title/date projections leave To Doo. Skip references
@@ -354,17 +432,16 @@ export async function collectNotes(
 export function taskDigest(
   runtime: Runtime,
   db: AppDatabase,
-  job: AiInput['job'],
+  input: AiInput,
   p: AiPreferences,
   local: boolean,
 ) {
   const version = runtime.toDoo.getVersion!();
   const now = new Date(),
-    week = job === 'weekly';
-  const first = new Date(now);
-  first.setHours(0, 0, 0, 0);
-  if (week) first.setDate(first.getDate() - 6);
-  const today = calendarDay(now);
+    period = input.report ?? reportDates(input.job === 'weekly' ? 'seven' : 'today', now);
+  const first = new Date(period.first + 'T00:00:00'),
+    end = new Date(period.last + 'T00:00:00');
+  end.setDate(end.getDate() + 1);
   const safe = (raw: string | null) => {
     if (!raw || local || !p.privateFolders.length) return true;
     const task = JSON.parse(raw);
@@ -381,9 +458,24 @@ export function taskDigest(
   };
   const rows = db
     .prepare(
-      "SELECT t.data task, o.data occurrence FROM todo_entities o INNER JOIN todo_entities t ON t.id=json_extract(o.data,'$.taskId') AND t.kind='task' WHERE o.kind='occurrence' AND json_extract(o.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.archivedAt') IS NULL AND ((json_extract(o.data,'$.status')='done' AND json_extract(o.data,'$.completedAt')>=?) OR (json_extract(o.data,'$.status') IN ('todo','doing','blocked') AND coalesce(json_extract(o.data,'$.scheduledDate'),json_extract(o.data,'$.due.date'),'')<=?)) ORDER BY json_extract(o.data,'$.updatedAt') DESC LIMIT 100",
+      `SELECT t.data task, o.data occurrence FROM todo_entities o
+       INNER JOIN todo_entities t ON t.id=json_extract(o.data,'$.taskId') AND t.kind='task'
+       WHERE o.kind='occurrence' AND json_extract(o.data,'$.deletedAt') IS NULL
+       AND json_extract(t.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.archivedAt') IS NULL
+       AND ((json_extract(o.data,'$.status')='done' AND json_extract(o.data,'$.completedAt')>=@first AND json_extract(o.data,'$.completedAt')<@end)
+       OR (json_extract(o.data,'$.status') IN ('todo','doing','blocked') AND (
+         (@current AND coalesce(json_extract(o.data,'$.scheduledDate'),json_extract(o.data,'$.due.date'),'')<=@last)
+         OR json_extract(o.data,'$.scheduledDate') BETWEEN @start AND @last
+         OR json_extract(o.data,'$.due.date') BETWEEN @start AND @last
+       ))) ORDER BY json_extract(o.data,'$.updatedAt') DESC,o.id LIMIT 100`,
     )
-    .all(first.toISOString(), today) as { task: string; occurrence: string }[];
+    .all({
+      first: first.toISOString(),
+      end: end.toISOString(),
+      start: period.first,
+      last: period.last,
+      current: Number(period.first <= calendarDay(now) && period.last >= calendarDay(now)),
+    }) as { task: string; occurrence: string }[];
   const lines: string[] = [];
   for (const row of rows) {
     if (!safe(row.task)) continue;
@@ -393,9 +485,10 @@ export function taskDigest(
       [
         o.status,
         o.titleOverride || t.title,
-        o.scheduledDate,
+        o.scheduledDate && '计划 ' + o.scheduledDate,
+        !o.completedAt && o.due?.date && o.due.date < calendarDay(now) && '目前已逾期',
         o.due?.date && '到期 ' + o.due.date,
-        o.completedAt && '完成 ' + o.completedAt.slice(0, 10),
+        o.completedAt && '完成 ' + calendarDay(new Date(o.completedAt)),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -405,20 +498,93 @@ export function taskDigest(
     .prepare(
       "SELECT b.data event,t.data task FROM todo_entities b LEFT JOIN todo_entities o ON o.kind='occurrence' AND o.id=json_extract(b.data,'$.occurrenceId') LEFT JOIN todo_entities t ON t.kind='task' AND t.id=json_extract(o.data,'$.taskId') WHERE b.kind IN ('timeBlock','calendarEvent') AND json_extract(b.data,'$.deletedAt') IS NULL AND json_extract(b.data,'$.start.date') BETWEEN ? AND ? ORDER BY json_extract(b.data,'$.start.date'),json_extract(b.data,'$.start.time') LIMIT 100",
     )
-    .all(calendarDay(first), today) as { event: string; task: string | null }[];
+    .all(period.first, period.last) as { event: string; task: string | null }[];
   for (const row of events) {
     const ev = JSON.parse(row.event);
     if (!safe(row.task) || !safe(row.event) || (ev.occurrenceId && !row.task)) continue;
     const t = row.task ? JSON.parse(row.task) : undefined;
     if (t?.deletedAt || t?.archivedAt) continue;
     lines.unshift(
-      ['日程', ev.start.date, ev.start.time, ev.title || t?.title].filter(Boolean).join(' · '),
+      [
+        '日程',
+        ev.start.date,
+        ev.start.time,
+        ev.title || t?.title,
+        ev.durationMinutes && '计划 ' + ev.durationMinutes + ' 分钟',
+      ]
+        .filter(Boolean)
+        .join(' · '),
     );
   }
+  if (input.includeFocus) {
+    const summary = focusReport(db, period, Intl.DateTimeFormat().resolvedOptions().timeZone, safe);
+    if (summary) lines.unshift(summary);
+  }
+  if (
+    lines.length &&
+    (rows.length === 100 || events.length === 100 || lines.join('\n').length > 6500)
+  )
+    lines.unshift('仅列出部分日程和任务，请勿据此推算全量完成率。');
   return {
     kind: 'tasks' as const,
-    title: 'To Doo · ' + calendarDay(first) + ' 至 ' + today + ' 的日程、完成及未完成任务',
+    title: 'To Doo · ' + period.first + ' 至 ' + period.last + ' 的日程、完成及未完成任务',
     text: lines.join('\n').slice(0, 6500),
+    hash: hash(version),
+  };
+}
+
+// Each selected occurrence is a separate citation and does not opt the user into a calendar digest.
+export function pickedTask(
+  runtime: Runtime,
+  db: AppDatabase,
+  id: string,
+  p: AiPreferences,
+  local: boolean,
+) {
+  const version = runtime.toDoo.getVersion!();
+  const row = db
+    .prepare(
+      `SELECT t.data task,o.data occurrence FROM todo_entities o
+ JOIN todo_entities t ON t.kind='task' AND t.id=json_extract(o.data,'$.taskId')
+ WHERE o.id=? AND o.kind='occurrence' AND json_extract(o.data,'$.deletedAt') IS NULL
+ AND json_extract(t.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.archivedAt') IS NULL`,
+    )
+    .get(id) as { task: string; occurrence: string } | undefined;
+  if (!row) fail(409, 'AI_TASK_CHANGED', '任务已删除或归档，请重新选择。');
+  const t = JSON.parse(row.task) as import('../../../shared/to-doo-contracts.js').ToDooTask;
+  const o = JSON.parse(
+    row.occurrence,
+  ) as import('../../../shared/to-doo-contracts.js').ToDooOccurrence;
+  if (!local) {
+    const refs = [t.source?.noteId, ...t.noteRefs.map((n) => n.noteId)];
+    for (const ref of refs)
+      if (ref) {
+        const path = db
+          .prepare('SELECT path FROM notes WHERE id=? AND active=1')
+          .pluck()
+          .get(ref) as string | undefined;
+        if (!path || !allowed(path, p, local))
+          fail(403, 'AI_PRIVATE', '所选任务关联了私人或失效笔记，请使用本机模型或移除。');
+      }
+  }
+  const title = o.titleOverride || t.title;
+  const text = [
+    title,
+    o.status,
+    '优先级 ' + t.priority,
+    t.estimateMinutes && '估时 ' + t.estimateMinutes + ' 分钟',
+    o.scheduledDate && '计划 ' + o.scheduledDate,
+    o.due?.date && '到期 ' + o.due.date,
+    o.completedAt && '完成 ' + calendarDay(new Date(o.completedAt)),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    kind: 'tasks' as const,
+    taskId: t.id,
+    occurrenceId: id,
+    title: 'To Doo · ' + title,
+    text,
     hash: hash(version),
   };
 }

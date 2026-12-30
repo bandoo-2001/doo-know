@@ -1,0 +1,325 @@
+/* Task descriptions share the detail pane's scroll, including on narrow screens. */
+.to-doo-workspace .todo-detail .todo-document-description.is-creating {
+  margin: 0;
+  gap: 4px;
+}
+.todo-description-heading {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.todo-description-heading > span {
+  flex: 1;
+  cursor: text;
+}
+.to-doo-workspace .todo-description-heading button,
+.todo-description-tools button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--todo-muted);
+  font:
+    500 13px/1.2 system-ui,
+    sans-serif;
+  cursor: pointer;
+  gap: 3px;
+}
+.todo-description-heading button:focus-visible,
+.todo-description-tools :is(button, input):focus-visible {
+  outline: 2px solid var(--todo-accent);
+  outline-offset: -1px;
+}
+.todo-description-heading button:hover,
+.todo-description-heading button[aria-expanded='true'],
+.todo-description-tools button:is(:hover, [aria-pressed='true'], [aria-checked='true']) {
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+}
+.todo-description-hint {
+  margin: 0;
+  font-size: var(--todo-caption-size);
+  color: var(--todo-muted);
+}
+.todo-description-host {
+  min-width: 0;
+}
+.todo-description-rich {
+  position: relative;
+  min-height: var(--todo-control-height);
+  padding: 4px 0;
+  outline: none;
+  color: var(--todo-ink);
+  font-family: inherit;
+  font-weight: 400;
+  font-size: var(--todo-font-size);
+  line-height: 1.68;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: pre-wrap;
+  cursor: text;
+}
+.todo-description-host.is-empty .todo-description-rich::before {
+  position: absolute;
+  pointer-events: none;
+  content: '添加说明，或记下下一步…';
+  color: var(--todo-muted);
+}
+.is-creating .todo-description-rich,
+.to-doo-workspace
+  .todo-detail
+  .todo-document-description:is(.is-source, .is-creating)
+  > textarea.ant-input {
+  padding: 7px 10px;
+  border: 1px solid var(--todo-line);
+  border-radius: var(--todo-control-radius);
+  background: var(--todo-paper);
+}
+.is-creating .todo-description-rich {
+  min-height: 78px;
+  max-height: min(32dvh, 220px);
+  overflow-y: auto;
+}
+.to-doo-workspace .todo-detail .todo-document-description.is-source > textarea.ant-input {
+  font:
+    13px/1.7 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.todo-description-rich:focus-visible {
+  border-radius: 4px;
+  outline: 1px solid var(--todo-line);
+  outline-offset: 3px;
+}
+.todo-description-host .todo-description-rich :is(p, ul, ol, pre, blockquote) {
+  margin: 0 0 0.58em;
+}
+.todo-description-host .todo-description-rich :is(h1, h2, h3) {
+  margin: 0.85em 0 0.4em;
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--todo-ink);
+  letter-spacing: 0;
+}
+.todo-description-host .todo-description-rich h1 {
+  font-size: 1.32em;
+}
+.todo-description-host .todo-description-rich h2 {
+  font-size: 1.2em;
+}
+.todo-description-host .todo-description-rich h3 {
+  font-size: 1.07em;
+}
+.todo-description-rich strong {
+  font-weight: 650;
+}
+.todo-description-rich :is(ul, ol) {
+  padding-inline-start: 1.45em;
+}
+.todo-description-rich li {
+  margin: 0.14em 0;
+  padding-inline-start: 0.1em;
+}
+.todo-description-rich li::marker {
+  color: var(--todo-muted);
+}
+.todo-description-host .todo-description-rich li > p {
+  margin: 0;
+}
+.todo-description-rich ul[data-type='taskList'] {
+  list-style: none;
+  padding: 0;
+}
+.todo-description-rich li[data-checked] {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+}
+.to-doo-workspace .todo-description-rich li[data-checked] > label {
+  display: flex;
+  flex-direction: row;
+  margin: 0;
+  align-items: center;
+  min-height: 1.68em;
+  cursor: pointer;
+}
+.todo-description-rich input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--todo-accent);
+  cursor: pointer;
+}
+.todo-description-rich li[data-checked='true'] > div > p {
+  color: var(--todo-muted);
+  text-decoration: line-through;
+}
+.todo-description-rich li > div {
+  min-width: 0;
+  flex: 1;
+}
+.todo-description-rich blockquote {
+  margin-inline: 0;
+  border-inline-start: 3px solid var(--todo-accent);
+  padding: 0.25em 0.75em;
+  color: var(--todo-muted);
+  background: var(--todo-soft);
+  border-radius: 0 5px 5px 0;
+}
+.todo-description-rich a {
+  color: var(--todo-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.todo-description-rich pre {
+  white-space: pre-wrap;
+}
+.todo-description-rich code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+  font:
+    0.91em/1.5 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+.todo-description-rich mark,
+.todo-description-tools .is-highlight {
+  background: #ffe991;
+  color: #483714;
+  border-radius: 2px;
+}
+.todo-description-host .todo-description-rich > :first-child {
+  margin-top: 0;
+}
+.todo-description-host .todo-description-rich > :last-child,
+.todo-description-host .todo-description-rich blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Teleported above the drawer. It never takes a row away from the document. */
+.todo-description-tools {
+  position: fixed;
+  z-index: 1500;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--todo-paper);
+  color: var(--todo-ink);
+  border: 1px solid var(--todo-line);
+  border-radius: 10px;
+  box-shadow:
+    0 5px 20px #15244b24,
+    0 1px 4px #15244b12;
+}
+.todo-description-tools button {
+  color: inherit;
+  font-size: 14px;
+  min-width: 30px;
+  min-height: 30px;
+}
+.todo-description-tools .is-bold {
+  font-weight: 750;
+}
+.todo-description-tools .is-italic {
+  font-family: Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+}
+.todo-description-tools .is-strike {
+  text-decoration: line-through;
+}
+.todo-description-tools .is-underline {
+  text-decoration: underline;
+}
+.todo-description-tools .is-highlight {
+  padding-inline: 2px;
+}
+.todo-description-tools .todo-description-paragraph {
+  margin-inline-end: 3px;
+  min-width: 36px;
+}
+.todo-description-paragraph svg {
+  transform: rotate(90deg);
+}
+.todo-description-tools[role='menu'] {
+  flex-direction: column;
+  align-items: stretch;
+  width: 168px;
+}
+.todo-description-tools[role='menu'] button {
+  flex-shrink: 0;
+  justify-content: flex-start;
+  padding: 0 9px;
+  gap: 9px;
+  font-size: 13px;
+}
+.todo-description-tools[role='menu'] button > span {
+  width: 15px;
+  text-align: center;
+  font-weight: 600;
+}
+.todo-description-tools[role='menu'] button > svg:last-child:not(:first-child) {
+  margin-inline-start: auto;
+}
+.todo-description-tools[role='dialog'] {
+  width: min(350px, calc(100vw - 16px));
+  display: block;
+}
+.todo-description-link {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.todo-description-link button {
+  flex: none;
+  color: var(--todo-accent);
+}
+.todo-description-link input {
+  min-width: 0;
+  flex: 1;
+  height: 32px;
+  border-radius: 5px;
+  border: 1px solid var(--todo-line);
+  background: var(--todo-soft);
+  color: inherit;
+  padding: 0 7px;
+}
+.todo-description-tools [role='alert'] {
+  display: block;
+  padding: 4px;
+  font-size: 12px;
+  color: var(--todo-danger);
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .todo-description-tools button {
+    min-width: 34px;
+    min-height: 36px;
+  }
+  .todo-description-heading button {
+    min-width: 34px;
+    min-height: 32px;
+  }
+  .todo-description-link input {
+    font-size: 16px;
+  }
+}
+@media (max-width: 480px), (max-height: 600px) {
+  .todo-description-tools[role='menu'] {
+    display: grid;
+    width: min(286px, calc(100vw - 16px));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { taskDescriptionExcerpt } from '../../to-doo-description-text';
 import { toDooAdditionalFilters, toDooFilterSummary, toDooTaskScopeIcon } from '../../to-doo-presentation';
 import ToDooDisclosure from './ToDooDisclosure.vue';
 import ToDooTaskOverviewSummary from './ToDooTaskOverviewSummary.vue';
@@ -1611,7 +1612,7 @@ function saveView() {
 
     </div>
     <template v-else-if="section === 'board'">
-      <nav ref="boardNavigation" class="todo-task-jumps todo-board-jumps" aria-label="看板列概览">
+      <nav ref="boardNavigation" class="todo-task-jumps todo-board-jumps" :data-grouping="boardBy" aria-label="看板列概览">
         <AButton
           v-for="(column, index) in boardWindows"
           :key="column.id"
@@ -1703,7 +1704,7 @@ function saveView() {
                   </template>
                 </ToDooTaskRow>
                 <p v-if="card.item.task.description" class="todo-board-description">
-                  {{ card.item.task.description.slice(0, 80) }}
+                  {{ taskDescriptionExcerpt(card.item.task.description) }}
                 </p>
                 <div v-if="card.children.length" class="todo-board-children">
                   <div v-for="part in childBlocks.get(JSON.stringify([column.id, card.item.key]))"
@@ -2316,7 +2317,7 @@ function saveView() {
 .todo-task-list-panel .todo-task-group-heading {
   background: var(--todo-soft);
   border-radius: 6px;
-  margin-top: 14px;
+  margin-top: 8px;
   border-bottom: 0;
 }
 @container (max-width: 850px) {
@@ -2380,10 +2381,25 @@ function saveView() {
   .todo-overview-action-list :deep(.todo-task-row),
   .todo-task-list-panel :deep(.todo-task-row) {
     grid-template-columns: var(--todo-icon-button-size) minmax(0, 1fr) var(--todo-icon-button-size);
-    gap: 4px 10px;
-    padding-inline-start: calc(8px + var(--depth, 0) * 15px);
-    padding-inline-end: 8px;
+    gap: 1px 5px;
+    padding-block: 4px;
+    padding-inline-start: calc(2px + var(--depth, 0) * 12px);
+    padding-inline-end: 2px;
     min-height: var(--todo-row-min-height);
+  }
+  .todo-task-list-panel :deep(.todo-task-row:has(.todo-task-dates) > :is(.todo-check, .ant-checkbox-wrapper, .todo-task-menu-trigger)) {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+  .todo-task-list-panel :deep(.todo-task-row:has(.todo-task-dates) .todo-task-body) {
+    min-height: var(--todo-body-line-height);
+  }
+  .todo-task-list-panel :deep(.todo-task-row:has(.todo-task-dates) > .todo-task-dates) {
+    grid-column: 2;
+    padding-bottom: 0;
+  }
+  .todo-task-list-panel :deep(.todo-task-row::after) {
+    inset-inline-start: calc(var(--todo-icon-button-size) + 7px + var(--depth, 0) * 12px);
   }
   .todo-overview-action-list :deep(.todo-task-meta),
   .todo-task-list-panel :deep(.todo-task-meta) {

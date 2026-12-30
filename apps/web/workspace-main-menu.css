@@ -137,3 +137,142 @@
     gap: 8px;
   }
 }
+
+/* The notes rail is separate from the phone sheet and app-owned navigation. */
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) {
+  padding: 12px 6px 10px;
+  gap: 10px;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) .rail-notes-navigation {
+  gap: 3px;
+  margin-block-start: 0;
+  padding-block: 2px;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button {
+  width: 46px;
+  min-height: 46px;
+  padding: 4px 0;
+  gap: 3px;
+  font-size: 11px;
+  line-height: 15px;
+  border-radius: 9px;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button > span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button[aria-current='page'] {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--blue) 12%, var(--panel));
+  color: var(--blue);
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button[aria-current='page']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 25%;
+  height: 50%;
+  width: 3px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button:focus-visible {
+  outline-offset: -2px;
+}
+.rail-notes-navigation .rail-divider {
+  display: grid;
+  place-items: center;
+  flex: 0 0 11px;
+  width: 46px;
+}
+.rail-notes-navigation .rail-divider::before {
+  content: '';
+  width: 24px;
+  height: 1px;
+  background: var(--border);
+}
+.rail-notes-navigation [data-rail-entry] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rail-notes-navigation [data-rail-entry][data-rail-drop='before'] {
+  box-shadow: inset 0 2px var(--blue) !important;
+}
+.rail-notes-navigation [data-rail-entry][data-rail-drop='after'] {
+  box-shadow: inset 0 -2px var(--blue) !important;
+}
+.workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) .footer-tools {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+  gap: 2px;
+}
+@media (max-height: 560px) {
+  .workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) {
+    padding-block: 6px;
+    gap: 5px;
+  }
+  .workspace-main-menu[data-menu-id='dooknow']:not([role='dialog']) nav > button {
+    min-height: 38px;
+    gap: 1px;
+    padding-block: 2px;
+  }
+}
+
+.workspace-main-menu:not([role='dialog']) .rail-notes-navigation {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)), transparent);
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 8px;
+}
+.workspace-main-menu:not([role='dialog']) .rail-notes-navigation.has-below {
+  --fade-end: 18px;
+  box-shadow: inset 0 -10px 10px -10px color-mix(in srgb, var(--text) 28%, transparent);
+}
+.workspace-main-menu:not([role='dialog']) .rail-notes-navigation.has-above { --fade-start: 18px; }
+.rail-notes-navigation .rail-divider.rail-group {
+  flex-basis: 30px;
+  gap: 3px;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: 5px 18px;
+  padding-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.rail-divider.rail-group > span {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.rail-divider:hover::before { background: var(--blue); }
+.rail-divider:focus-visible { outline: 1px solid var(--blue); outline-offset: -1px; }
+.rail-undo {
+  position: fixed;
+  z-index: 1400;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--panel);
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 10px;
+  padding: 4px 8px 4px 16px;
+  gap: 14px;
+  box-shadow: 0 4px 20px #15244926;
+}
+.rail-undo button {
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 8px;
+  font-weight: 600;
+  text-decoration: underline;
+}

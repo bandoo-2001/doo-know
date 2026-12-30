@@ -3,16 +3,15 @@ import PageState from '../components/PageState.vue';
 import QuoteLibrary from './QuoteLibrary.vue';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
 import { pageMemory } from './page-memory';
-import type { DeferredTables, Studio } from '../../../shared/studio';
+import type { Studio } from '../../../shared/studio';
 import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
 import type { TreeEntry } from '../../../shared/contracts';
-import { uuid, download } from './mini';
+import { uuid, download } from './browser';
 
 type Entry = Studio['reading'][number];
 type Quote = Entry['quotes'][number];
 const props = defineProps<{
   data: Studio;
-  deferred?: DeferredTables;
   scope?: string;
   entries: TreeEntry[];
   saving?: boolean;
@@ -231,9 +230,9 @@ function changed(item: Entry, stamp?: string) {
   return !!stamp && !!current && stamp !== current;
 }
 function apply(reading: Entry[]) {
-  if (studioUsage({ ...props.data, reading }, props.deferred).total > studioLimit) {
+  if (studioUsage({ ...props.data, reading }).total > studioLimit) {
     error.value =
-      '此次修改将超过工作台的 ' + studioLimit / 1000000 + ' MB 限制，请先精简其他资料。';
+      '此次修改将超过共享资料的 ' + studioLimit / 1000000 + ' MB 限制，请先精简其他资料。';
     return false;
   }
   props.data.reading = reading;

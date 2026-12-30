@@ -21,7 +21,9 @@ export async function openToDooDetailProperty(page: Page, panel: ToDooDetailProp
       repeat: '编辑重复规则', reminders: '编辑任务提醒', resources: '编辑关联资料',
     };
     if (direct[panel]) await detail.getByRole('button', { name: direct[panel], exact: true }).click();
-    else {
+    else if (await detail.locator(`[data-task-panel="${panel}"]`).isVisible()) {
+      await detail.locator(`[data-task-panel="${panel}"]`).click();
+    } else {
       await detail.getByRole('button', { name: '更多任务属性', exact: true }).click();
       await page.getByRole('menuitem', { name: titles[panel], exact: true }).click();
     }

@@ -423,6 +423,26 @@ async function add() {
   .todo-quick-add-line .ant-input {
     font-size: 16px;
   }
+  .todo-quick-add .todo-quick-add-hint {
+    padding: 2px 8px 6px;
+    gap: 4px 6px;
+  }
+  .todo-quick-add-hint .todo-capture-literal {
+    padding-inline: 4px;
+    font-size: var(--todo-caption-size);
+  }
+  .todo-quick-add .todo-composer-actions {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .todo-quick-add .todo-composer-date-button { padding-inline: 7px; }
+}
+@container (max-width: 360px) {
+  .todo-composer-date > svg { display: none; }
+  .todo-quick-add .todo-composer-date > .todo-ant-date { width: 144px; }
+  .todo-quick-add-hint .todo-quick-priority { width: 100px; }
+  .todo-quick-priority :deep(.todo-task-value-icon) { display: none; }
+  .todo-quick-add .todo-capture-chip .ant-btn { padding-inline: 5px; }
 }
 .todo-capture-shortcut {
   display: none;

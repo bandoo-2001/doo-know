@@ -7,7 +7,7 @@ test.setTimeout(120000);
 async function owner(page: Page) {
   await page.context().addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const headers = { origin: 'http://127.0.0.1:4179', 'x-csrf-token': csrf.token };
+  const headers = { origin: String(test.info().project.use.baseURL), 'x-csrf-token': csrf.token };
   const settings = await (await page.request.get('/api/blog/settings')).json();
   const updated = await page.request.patch('/api/blog/settings', {
     headers,
@@ -73,7 +73,7 @@ test('homepage studio previews privately, publishes all configured content and r
   const first = await seed(page, headers, marker + ' 让知识慢慢生长');
   const second = await seed(page, headers, marker + ' 记录正在创造的事情');
   const guest = await browser.newContext({
-    baseURL: 'http://127.0.0.1:4179',
+    baseURL: String(test.info().project.use.baseURL),
     viewport: page.viewportSize()!,
     isMobile: info.project.name === 'mobile',
     hasTouch: info.project.name === 'mobile',
@@ -129,17 +129,7 @@ test('homepage studio previews privately, publishes all configured content and r
     await expect.poll(() => preview.locator('html').evaluate(() => innerWidth)).toBe(375);
     await page.getByRole('button', { name: '桌面', exact: true }).click();
     await expect.poll(() => preview.locator('html').evaluate(() => innerWidth)).toBe(1100);
-    await page.getByRole('button', { name: '首页模块', exact: true }).click();
-    const latest = page
-      .locator('.blog-edit-list-item')
-      .filter({ has: page.locator('.blog-badge', { hasText: '最近更新' }) });
-    await latest.getByLabel('模块标题').fill('新近写作');
-    await latest.getByRole('button', { name: '上移模块 新近写作', exact: true }).click();
-    await page.getByRole('button', { name: '项目作品', exact: true }).click();
-    await page.getByRole('button', { name: '＋ 添加项目', exact: true }).click();
-    await page.getByLabel('项目名称').last().fill('DooKnow');
-    await page.getByLabel('项目地址').last().fill('https://example.com/dooknow');
-    await page.getByLabel('项目介绍').last().fill('让知识长在自己的土地上。');
+    await expect(page.locator('.blog-studio-tabs button')).toHaveCount(2);
     await page.getByRole('button', { name: '专题合集', exact: true }).click();
     await page.getByRole('button', { name: '＋ 添加专题', exact: true }).click();
     await page
@@ -167,8 +157,8 @@ test('homepage studio previews privately, publishes all configured content and r
     );
     await visitor.reload();
     await expect(visitor.getByRole('heading', { name: identity, exact: true })).toBeVisible();
-    await expect(visitor.getByRole('heading', { name: '新近写作', exact: true })).toBeVisible();
-    await expect(visitor.getByRole('link', { name: 'DooKnow', exact: true })).toBeVisible();
+    await expect(visitor.getByRole('heading', { name: '最近更新', exact: true })).toBeVisible();
+    await expect(visitor.getByRole('link', { name: 'DooKnow', exact: true })).toHaveCount(0);
     expect((await guest.request.get(publicImage)).status()).toBe(200);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
       true,
@@ -177,8 +167,8 @@ test('homepage studio previews privately, publishes all configured content and r
       await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
     ).toBe(true);
     await page.getByRole('button', { name: '主题与个人资料', exact: true }).click();
-    await expect(preview.getByRole('heading', { name: '新近写作', exact: true })).toBeVisible();
-    await expect(preview.getByRole('link', { name: 'DooKnow', exact: true })).toBeVisible();
+    await expect(preview.getByRole('heading', { name: '最近更新', exact: true })).toBeVisible();
+    await expect(preview.getByRole('link', { name: 'DooKnow', exact: true })).toHaveCount(0);
     await page
       .locator('.blog-studio')
       .evaluate((element) => element.scrollIntoView({ block: 'start' }));
@@ -219,7 +209,7 @@ test('all themes render public content and reader discovery, code copy and link 
   const second = await seed(page, headers, marker + ' 第二篇');
   const privatePost = await seed(page, headers, marker + ' 私有草稿', false);
   const guest = await browser.newContext({
-    baseURL: 'http://127.0.0.1:4179',
+    baseURL: String(test.info().project.use.baseURL),
     viewport: page.viewportSize()!,
     isMobile: info.project.name === 'mobile',
     hasTouch: info.project.name === 'mobile',

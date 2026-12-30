@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { NModal } from 'naive-ui';
-import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
-import MoveReferenceReview from './MoveReferenceReview.vue';
-import { Button as AButton, Input as AInput, Alert as AAlert } from 'ant-design-vue';
+import MoveLocationFields from './MoveLocationFields.vue';
+import { Button as AButton, Alert as AAlert } from 'ant-design-vue';
 import { api, ApiError } from '../api';
 import type { MoveNoteResult } from '../../../shared/knowledge-contracts';
 import {withOperationPreviews} from '../diagrams/operation-previews';
@@ -70,6 +69,7 @@ async function move() {
         '这篇笔记包含相对图片、附件或笔记链接。请先处理这些引用，再跨目录移动；也可以在原目录改名。',
       CROSS_DIRECTORY_MOVE_REQUIRES_REVIEW:
         '这篇较大的笔记无法安全核对全部引用，请先在原目录改名；跨目录整理需要进一步核对。',
+      WORKSPACE_BUSY: '知识库正在处理其他操作，请稍后重试。',
       NAME_CONFLICT: '目标位置已有同名文件，请换一个名称。',
       VERSION_CONFLICT: '原文刚刚发生变化，请关闭此窗口并重新打开笔记后再整理。',
       MOVE_CONFLICT: '文件或目录在整理期间发生变化，请保留当前文件并到“备份与恢复”检查。',
@@ -89,19 +89,28 @@ async function move() {
   <NModal
     :show="show"
     preset="card"
-    class="dialog-card"
+    class="dialog-card move-dialog"
     title="重命名或移动笔记"
+    aria-label="重命名或移动笔记"
     :mask-closable="!busy"
     :close-on-esc="!busy"
     :closable="!busy"
     @update:show="emit('update:show', $event)"
   >
     <AAlert v-if="error" type="error" :message="error" role="alert" />
-    <p class="muted">
-      保持笔记身份、历史版本和分享链接，不会覆盖已有文件。跨目录时会先核对相对引用。
-    </p>
-    <MoveReferenceReview v-if="show && relativePath" :path="relativePath" @ready="referencesReady = $event" />
-    <label><input v-model="updateReferences" type="checkbox" :disabled="busy" /> 同时更新引用链接</label>
+    <form id="move-note" @submit.prevent="move">
+      <MoveLocationFields
+        v-if="show && relativePath"
+        v-model:folder="folder"
+        v-model:name="name"
+        v-model:update-references="updateReferences"
+        note
+        :path="relativePath"
+        :folders="folders"
+        :busy="busy"
+        @ready="referencesReady = $event"
+      />
+    </form>
     <div v-if="referenceReview" class="move-reference-help">
       <p>本次没有移动笔记，下面的目标参数仍保留。</p>
       <ol>
@@ -114,8 +123,8 @@ async function move() {
           >，核对正文中的图片、附件和笔记链接。
         </li>
         <li>
-          相对地址会随目录变化失效。笔记链接可改用平台的笔记链接；图片和附件可通过“插入图片或
-          PDF”重新插入平台资源链接。仅调整相对路径仍会触发保护，不会自动重写链接。
+          检查相对路径的写法和编码。移动时会自动调整可识别的相对路径，包括指向其他知识库的链接。
+          图片和附件也可以通过“插入图片或 PDF”重新插入。
         </li>
         <li>
           保存处理后的笔记，再重新打开整理窗口核对版本并移动。较大笔记无法完整检查时，请联系部署者保留目录结构整理。
@@ -132,21 +141,12 @@ async function move() {
         >改为在原目录重命名</AButton
       >
     </div>
-    <form @submit.prevent="move">
-      <label>目标目录</label
-      ><DirectoryTreeSelect
-        v-model:value="folder"
-        :folders="folders"
-        label="目标目录"
-        :disabled="busy"
-      />
-      <label for="move-note-name">文件名</label
-      ><AInput id="move-note-name" v-model:value="name" :disabled="busy" autofocus />
-      <p v-if="!folder" class="muted">知识库根目录仅支持 README.md。</p>
+    <template #footer>
       <div class="dialog-actions">
         <AButton :disabled="busy" @click="emit('update:show', false)">取消</AButton
         ><AButton
           type="primary"
+          form="move-note"
           html-type="submit"
           aria-label="确认移动"
           :loading="busy"
@@ -154,7 +154,7 @@ async function move() {
           >确认移动</AButton
         >
       </div>
-    </form>
+    </template>
   </NModal>
 </template>
 

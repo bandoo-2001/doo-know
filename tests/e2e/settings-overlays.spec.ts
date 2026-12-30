@@ -445,8 +445,8 @@ test('工作区 Git 返回保存仅确认一次，取消保留凭据草稿，放
   await page.keyboard.press('ControlOrMeta+End');
   await page.keyboard.type('Unapplied note draft');
   await showSidebar(page);
-  await page.getByRole('button', { name: '云端同步', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '云端同步', exact: true });
+  await page.getByRole('button', { name: '同步与提交', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '同步与提交', exact: true });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: /^(管理同步|关联云端仓库)$/ }).click();
   await dialog
@@ -466,7 +466,7 @@ test('工作区 Git 返回保存仅确认一次，取消保留凭据草稿，放
   await expect(token).toHaveValue('disposable-unsaved-token');
   // Preserve an already-open parent discard prompt while the child workflow
   // confirms its own draft cleanup and requests return to the note.
-  await dialog.getByRole('button', { name: '关闭云端同步', exact: true }).click();
+  await dialog.getByRole('button', { name: '关闭同步与提交', exact: true }).click();
   await expect(dialog.locator('.settings-discard-prompt')).toBeVisible();
   await returnSave.click();
   await expect(prompt).toBeVisible();

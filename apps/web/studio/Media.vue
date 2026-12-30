@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
+import ProgressSync from '../components/ai/ProgressSync.vue';
 import type { MediaSource } from './media-source';
 import {
   libraryMime,
@@ -12,7 +13,7 @@ import {
 } from './media-kinds';
 import { sha256Hex } from '../../../shared/sha256';
 import { api, ApiError } from '../api';
-import { uuid } from './mini';
+import { uuid } from './browser';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 const props = defineProps<{
   entries: TreeEntry[];
@@ -20,7 +21,7 @@ const props = defineProps<{
   mode?: 'reading' | 'ocr';
   source?: MediaSource;
 }>();
-const emit = defineEmits<{ open: [id: string]; insert: [text: string] }>();
+const emit = defineEmits<{ ask:[value:import('../../../shared/ai-contracts').AiLaunch]; open: [id: string]; insert: [text: string] }>();
 const chapters = ref<{ title: string; text: string }[]>([]),
   chapter = ref(0),
   bookKey = ref(''),
@@ -173,6 +174,15 @@ onBeforeUnmount(() => {
   active = false;
   clear();
 });
+function askAtTime(){
+ const media=player.value;if(!media)return;
+ const at=playbackTime(media.currentTime);
+ const cues=Array.from(media.textTracks).flatMap(track=>Array.from(track.activeCues||[]).map(cue=>'text' in cue?String(cue.text):'')).filter(Boolean);
+ const material=prompt('核对 '+at+' 的字幕或补充你的笔记。仅这段文字和时间点会带到助手，不上传音视频。',cues.join(' '));
+ if(!material?.trim())return;
+ if(material.length>24000){playbackMessage.value='摘录过长，请缩小到 24000 字内。';return}
+ emit('ask',{job:'ask',noteIds:[],question:'请讲解这段摘录，说明尚未给出的上下文。',excerpt:{title:mediaName.value.slice(0,180),text:material.trim(),location:'音视频 · '+at}});
+}
 function stamp() {
   text.value += '\n- [' + playbackTime(player.value?.currentTime || 0) + '] ';
 }
@@ -575,30 +585,37 @@ function bookmark() {
         <track v-if="subtitle" :src="subtitle" kind="subtitles" default label="字幕" />
       </video>
       <p v-if="playbackMessage" role="status">{{ playbackMessage }}</p>
-      <div class="line playback-points" v-if="marks.length || playback?.seconds">
-        <button type="button" @click="seek(0)">从头播放</button>
-        <button
-          type="button"
-          v-for="n in marks"
-          :key="n"
-          :aria-label="'跳到摘录 ' + playbackTime(n)"
-          @click="seek(n)"
-        >
-          {{ playbackTime(n) }}
-        </button>
-        <button
-          type="button"
-          v-if="playback?.noteId && entries.some((e) => e.id === playback?.noteId)"
-          @click="emit('open', playback.noteId)"
-        >
-          打开上次摘录
-        </button>
-      </div>
       <div class="line">
-        <label>加载 VTT 字幕<input type="file" accept=".vtt" @change="caption" /></label
-        ><button @click="stamp">插入时间点</button
-        ><button :disabled="busy || !!transcript" @click="run(transcribe)">转录会议录音</button>
-      </div></template
+        <button @click="stamp">插入时间点</button>
+        <button @click="askAtTime">问这一段</button>
+        <ProgressSync v-if="playback" :key="playback.version" :identity="'media-'+playback.version" :position="playback.seconds" :stamps="marks" @restore="mark=>{if(playback){playback.stamps=[...new Set([...mark.stamps,...playback.stamps])].slice(-128);seek(mark.offset)}}"/>
+        <button :disabled="busy || !!transcript" @click="run(transcribe)">转录会议录音</button>
+        <label class="caption-control"
+          >加载 VTT 字幕<input type="file" accept=".vtt" @change="caption"
+        /></label>
+      </div>
+      <details v-if="marks.length || playback?.seconds">
+        <summary>播放进度与时间点（{{ marks.length }}）</summary>
+        <div class="line playback-points">
+          <button type="button" @click="seek(0)">从头播放</button>
+          <button
+            type="button"
+            v-for="n in marks"
+            :key="n"
+            :aria-label="'跳到摘录 ' + playbackTime(n)"
+            @click="seek(n)"
+          >
+            {{ playbackTime(n) }}
+          </button>
+          <button
+            type="button"
+            v-if="playback?.noteId && entries.some((e) => e.id === playback?.noteId)"
+            @click="emit('open', playback.noteId)"
+          >
+            打开上次摘录
+          </button>
+        </div>
+      </details></template
     >
     <div class="ui-panel media-draft" v-if="mediaName || manual || text || pending || lastSaved">
       <h3>

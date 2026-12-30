@@ -25,7 +25,7 @@ const props = defineProps<{
   item: ToDooItem;
   contextMenu?: boolean;
   label?: string;
-  parentDelete?: boolean;
+  inDetail?: boolean;
   removeTask?: () => Promise<unknown>;
 }>();
 const emit = defineEmits<{
@@ -118,6 +118,8 @@ const blocked = computed(
     !!props.model.state.pendingMutation,
 );
 const lists = computed(() => props.model.taskLists().filter((list) => !list.archivedAt));
+// A child inherits its list. Moving it out of its parent is a separate operation.
+const showMove = computed(() => !props.inDetail || !!props.item.task.parentTaskId);
 async function run(
   operation: 'copy' | 'move' | 'archive' | 'unarchive' | 'delete' | 'restore',
   listId?: string | null,
@@ -131,7 +133,7 @@ async function run(
     current: () => props.item.task.id === target.task.id,
   }))) return;
   if (operation === 'delete') {
-    if (props.parentDelete) {
+    if (props.inDetail) {
       return props.removeTask?.();
     }
     if (!(await confirm(`将「${target.title}」及其子任务移入回收站？`, { danger: true }))) return;
@@ -191,11 +193,12 @@ async function priority(value: string) {
 <template>
   <ADropdown
     v-model:open="menuOpen"
+    :destroy-popup-on-hide="true"
     :disabled="model.state.busy"
     :trigger="contextMenu ? ['contextmenu'] : ['click']"
-    placement="bottomRight"
-    overlay-class-name="todo-task-menu-popup todo-ant-popup"
-    @open-change="$event && !item.task.deletedAt && model.ensureListCatalog()"
+    :placement="inDetail ? 'topLeft' : 'bottomRight'"
+    :overlay-class-name="'todo-task-menu-popup todo-ant-popup' + (inDetail ? ' todo-detail-actions-menu' : '')"
+    @open-change="$event && showMove && !item.task.deletedAt && model.ensureListCatalog()"
   >
     <slot v-if="slots.default" />
     <AButton
@@ -208,8 +211,7 @@ async function priority(value: string) {
       :aria-controls="menuOpen ? menuId : undefined"
       :disabled="model.state.busy"
       @click.stop="triggerClick"
-      ><ToDooIcon name="more" :size="16"
-    /></AButton>
+      ><ToDooIcon name="more" :size="16" /><span v-if="inDetail">操作</span></AButton>
     <template #overlay
       ><AMenu :id="menuId" :selectable="false" trigger-sub-menu-action="click" @click="menuOpen = false">
         <AMenuItem v-if="blocked && !model.state.busy" disabled
@@ -220,6 +222,7 @@ async function priority(value: string) {
         >
         <template v-else>
           <AMenuItem
+            v-if="!inDetail"
             :disabled="blocked || !item.occurrence"
             @click="
               emit('edit', 'timeBlock', undefined, {
@@ -230,6 +233,7 @@ async function priority(value: string) {
             >安排时间</AMenuItem
           >
           <ASubMenu
+            v-if="!inDetail"
             key="priority"
             title="优先级"
             popup-class-name="todo-task-menu-popup todo-ant-popup"
@@ -245,15 +249,16 @@ async function priority(value: string) {
             >
           </ASubMenu>
           <AMenuItem
-            v-if="!parentDelete && !item.task.archivedAt && item.occurrence && toDooPending(item.status)"
+            v-if="!inDetail && !item.task.archivedAt && item.occurrence && toDooPending(item.status)"
             key="focus-task"
             :disabled="blocked"
             @click="emit('focusTask', item.occurrence.id)"
           ><ToDooIcon name="focus" :size="16" />转到专注</AMenuItem>
           <slot name="additional" />
-          <AMenuItem @click="emit('open', item)">打开任务详情</AMenuItem>
-          <AMenuItem @click="emit('child', item.task.id)">添加子任务</AMenuItem>
+          <AMenuItem v-if="!inDetail" @click="emit('open', item)">打开任务详情</AMenuItem>
+          <AMenuItem v-if="!inDetail" @click="emit('child', item.task.id)">添加子任务</AMenuItem>
           <ASubMenu
+            v-if="!inDetail || item.occurrence"
             key="status"
             title="状态"
             popup-class-name="todo-task-menu-popup todo-ant-popup"
@@ -267,8 +272,9 @@ async function priority(value: string) {
             >
           </ASubMenu>
           <ASubMenu
+            v-if="showMove"
             key="move"
-            title="移动到"
+            :title="inDetail ? '移出父任务' : '移动到'"
             popup-class-name="todo-task-menu-popup todo-ant-popup"
             :disabled="blocked"
           >
@@ -288,7 +294,7 @@ async function priority(value: string) {
             >{{ item.task.archivedAt ? '取消归档' : '归档任务' }}</AMenuItem
           >
           <AMenuItem :disabled="blocked" danger @click="run('delete')">{{
-            parentDelete ? '删除' : '删除任务'
+            inDetail ? '删除' : '删除任务'
           }}</AMenuItem>
         </template>
       </AMenu></template

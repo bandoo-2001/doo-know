@@ -1,6 +1,6 @@
 import { readFile, mkdir } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
-import { showMainMenu, closeSidebar } from '../support/settings-navigation';
+import { openSecondary, showMainMenu, closeSidebar } from '../support/settings-navigation';
 import { openDocumentNote } from '../support/document-editor';
 import { showSource } from '../support/editor-navigation';
 import { expandToDooGroup } from '../support/to-doo-ant-controls';
@@ -55,10 +55,6 @@ test('returning to DooKnow preserves the mounted note draft and reentering an ap
   page,
   context,
 }) => {
-  await page.goto('/?view=apps');
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  const pin = page.getByRole('button', { name: '将To Doo加入左侧菜单', exact: true });
-  if (await pin.isVisible()) await pin.click();
   const original = '# 应用导航\n\n原文保持不变。\n';
   const note = await openDocumentNote(page, context, original);
   await showSource(page);
@@ -150,14 +146,9 @@ test('cancelling browser back from unsaved app settings restores its URL and per
   await expect(page.getByRole('heading', { name: '所有任务', exact: true })).toBeVisible();
 });
 
-test('the default app hub remains reachable and unpinned app cards restore the last app page', async ({
-  page,
-}) => {
-  await page.goto('/?view=apps');
-  await page
-    .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: '发布中心', exact: true }) })
-    .click();
+test('more remains reachable and unpinned shortcuts restore the last page', async ({page})=>{
+  await page.goto('/');
+  await openSecondary(page,'分享与发布');
   await page.locator('.app-section-tabs').getByRole('button',{name:'博客',exact:true}).click();
   await showMainMenu(page);
   await page
@@ -172,17 +163,7 @@ test('the default app hub remains reachable and unpinned app cards restore the l
     .getByRole('button', { name: '返回 DooKnow', exact: true })
     .click();
   await closeSidebar(page);
-  await showMainMenu(page);
-  await page
-    .getByRole('navigation', { name: '工作区', exact: true })
-    .getByRole('button', { name: '应用', exact: true })
-    .click();
-  await closeSidebar(page);
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await page
-    .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: '发布中心', exact: true }) })
-    .click();
+  await openSecondary(page,'分享与发布');
   await expect(page).toHaveURL(/appSection=articles/);
 });
 
@@ -193,13 +174,7 @@ test('app return restores a DooKnow collection instead of losing its last locati
   await showMainMenu(page);
   await page
     .getByRole('navigation', { name: '工作区', exact: true })
-    .getByRole('button', { name: '应用', exact: true })
-    .click();
-  await closeSidebar(page);
-  await page
-    .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: 'To Doo', exact: true }) })
-    .click();
+    .getByRole('button', { name: 'To Doo', exact: true }).click();
   await returnFromToDoo(page);
   await expect(page).toHaveURL(/view=favorites/);
 });
@@ -208,17 +183,13 @@ test('an initial To Doo load failure still returns to the original note and pres
   page,
   context,
 }) => {
-  await page.goto('/?view=apps');
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  const pin = page.getByRole('button', { name: '将To Doo加入左侧菜单', exact: true });
-  if (await pin.isVisible()) await pin.click();
   const original = '# 应用加载恢复\n\n原文保持不变。\n';
   const note = await openDocumentNote(page, context, original);
   await showSource(page);
   const editor = page.locator('.cm-content');
   await editor.fill('# 应用加载恢复\n\n保留未保存的笔记内容。\n');
   const handle = await editor.elementHandle();
-  await page.route('**/components/ToDooWorkspace.vue*', (route) => route.abort('failed'));
+  await page.route(/\/(?:components\/ToDooWorkspace\.vue|assets\/ToDooWorkspace-[^/]+\.js)/, (route) => route.abort('failed'));
   await showMainMenu(page);
   await page
     .getByRole('navigation', { name: '工作区', exact: true })

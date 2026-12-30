@@ -60,12 +60,19 @@ test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
 
+async function expectListScope(page: Page, view: '列表' | '看板' | '时间线', listName: string) {
+  const header = page.locator('.todo-page-heading');
+  await expect(header.locator('h1')).toHaveText(view === '列表' ? listName : view);
+  if (view !== '列表')
+    await expect(header.getByRole('button', { name: '任务范围 · ' + listName, exact: true })).toBeVisible();
+}
+
 test('lean board cards retain the list context and group children without default fields', async ({
   page,
 }, info) => {
   const f = await fixture(page);
   await selectToDooTaskView(page, '看板');
-  await expect(page.locator('.todo-page h1')).toHaveText('系统架构师 ' + f.suffix);
+  await expectListScope(page, '看板', '系统架构师 ' + f.suffix);
   const card = page.getByRole('article', { name: '任务 ' + f.title, exact: true });
   await expect(card).toBeVisible();
   await expect(card).toContainText(f.childTitle);
@@ -119,13 +126,17 @@ test('task details retain subtasks and provide direct reminder editing', async (
   await expect(detail).not.toContainText('未关联');
   await expect(detail).not.toContainText('未设置');
   for (const theme of ['light', 'dark']) {
-    await page.evaluate(async (theme) => {
-      const modulePath = '/preferences.ts';
-      const preferences = await import(modulePath);
-      preferences.setEditorPreferences({ theme });
-      await document.fonts.ready;
-    }, theme);
+    if (theme === 'dark') {
+      const session = await (await page.request.get('/api/auth/get-session')).json();
+      await page.evaluate((ownerId: string) => {
+        const key = 'dooknow.preferences.v1:' + encodeURIComponent(ownerId);
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) || '{}'), theme: 'dark' }));
+      }, session.user.id);
+      await page.reload();
+      await expect(detail.getByLabel('任务标题', { exact: true })).toHaveValue(f.title);
+    }
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await page.evaluate(async () => { await document.fonts.ready; });
     await page.setViewportSize({ width: info.project.name === 'mobile' ? 320 : 1440, height: 960 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -203,7 +214,7 @@ test('group creation and view switching preserve the group, list and selected ta
   }
   for (const view of ['看板', '时间线', '列表'] as const) {
     await selectToDooTaskView(page, view);
-    await expect(page.locator('.todo-page h1')).toHaveText('系统架构师 ' + f.suffix);
+    await expectListScope(page, view, '系统架构师 ' + f.suffix);
     if (info.project.name === 'mobile') {
       await page.getByRole('button', { name: title, exact: true }).click();
       await expect(detail.getByLabel('任务标题', { exact: true })).toHaveValue(title);

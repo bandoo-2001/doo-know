@@ -6,6 +6,7 @@ const props = defineProps<{
   tabs: readonly { key: K; label: string; icon?: string }[];
   orientation?: 'horizontal' | 'vertical';
   hideNavigation?: boolean;
+  locked?: boolean;
   panelClass?: string;
 }>();
 const active = defineModel<K>({ required: true });
@@ -15,6 +16,7 @@ const visited = reactive(new Set<string>([active.value]));
 watch(active, (value) => visited.add(value), { flush: 'sync' });
 
 function selectTab(key: K) {
+  if (props.locked) return;
   active.value = key;
   const index = props.tabs.findIndex((tab) => tab.key === key);
   bar.value?.querySelectorAll?.<HTMLButtonElement>('[role="tab"]')[index]?.focus();
@@ -51,6 +53,7 @@ function navigate(event: KeyboardEvent, index: number) {
         :id="id + '-tab-' + tab.key"
         :aria-controls="id + '-panel-' + tab.key"
         :aria-selected="tab.key === active"
+        :disabled="locked && tab.key !== active"
         :tabindex="tab.key === active ? 0 : -1"
         @click="selectTab(tab.key)"
         @keydown="navigate($event, index)"

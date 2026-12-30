@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './studio.css';
 import OfficeAuditDetails from './OfficeAuditDetails.vue';
 import PageState from '../components/PageState.vue';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
@@ -11,21 +12,17 @@ import type { OfficeAudit } from '../../../shared/office-audit';
 import type { AuditReport } from '../../../shared/studio';
 import type { PublicationList } from '../../../shared/folder-views';
 import type { BlogDashboard } from '../../../shared/blog-contracts';
-import type { FormOverview, SiteOverview } from '../../../shared/publication-overview';
+import type { SiteOverview } from '../../../shared/publication-overview';
 import { enableSync, intervalMinutes, syncMessage, syncing } from './sync';
-import { download } from './mini';
+import { download } from './browser';
 import { withOperationPreviews } from '../diagrams/operation-previews';
 import { api, ApiError } from '../api';
-import type { MCPConnectionState } from '../../../shared/mcp-connection-contracts';
-import type { AiState } from '../../../shared/ai-contracts';
-import { describePermissionPolicy } from '../mcp-permissions';
 const props = defineProps<{
   scope?: string;
   entries?: TreeEntry[];
-  section?: '文件检查' | '公开范围' | '同步设置';
+  section: '文件检查' | '公开范围' | '同步设置';
 }>();
 const emit = defineEmits<{
-  settings: [id: string];
   recognize: [source: MediaSource];
   file: [id: string, page?: number];
   open: [id: string];
@@ -39,16 +36,8 @@ const report = ref<AuditReport>(),
   q = ref(''),
   mode = ref<'全部' | '内容重复' | '未发现直接引用' | '检查未完成'>('全部'),
   by = ref('目录');
-const sections = ['文件检查', '公开范围', '同步设置'] as const;
-const chosenSection = ref<(typeof sections)[number]>();
-const category = computed(
-  () =>
-    props.section ||
-    chosenSection.value ||
-    (shares.value.length || sites.value?.items.length ? '公开范围' : '文件检查'),
-);
+const category = computed(() => props.section);
 function checkFiles() {
-  chosenSection.value = '文件检查';
   void run(inspect);
 }
 async function run(fn: () => Promise<void>) {
@@ -63,11 +52,8 @@ async function run(fn: () => Promise<void>) {
     busy.value = false;
   }
 }
-const modelScope = ref<{ local: string[]; remote: string[]; privateFolders: string[] }>();
-const mcp = ref<MCPConnectionState>();
 const blog = ref<BlogDashboard>();
 const documents = ref<SiteOverview[]>([]);
-const forms = ref<FormOverview[]>([]);
 const failures = ref<string[]>([]);
 const publications = computed(() => {
   const dashboard = blog.value;
@@ -104,12 +90,6 @@ const publications = computed(() => {
       status: documents.value.filter((item) => item.enabled).length + ' 个公开',
       source: '文章副本 · 按时段公开',
     },
-    {
-      target: 'light-apps',
-      label: '公开表单',
-      status: forms.value.filter((item) => item.published).length + ' 个公开',
-      source: '仅可提交 · 无权读表',
-    },
   ];
   return cards;
 });
@@ -126,7 +106,6 @@ const exposed = computed(() =>
       directories: sites.value,
       blog: blog.value,
       sites: documents.value,
-      forms: forms.value,
     },
     today.value,
   ),
@@ -149,8 +128,6 @@ const matched = computed(() => {
     if (target.value && item.target !== target.value) return false;
     if (accessFilter.value === '当前公开' && !item.public) return false;
     if (accessFilter.value === '可编辑' && !(item.editable && item.public)) return false;
-    if (accessFilter.value === '仅提交' && !(item.target === 'light-apps' && item.public))
-      return false;
     if (accessFilter.value === '7 天内到期' && !expiring(item, today.value)) return false;
     if (accessFilter.value === '需核对' && !item.repair) return false;
     return (
@@ -188,7 +165,7 @@ async function readPublications() {
       failures.value.push(label);
     }
   }
-  const [links, directories, dashboard, siteList, apps] = await Promise.all([
+  const [links, directories, dashboard, siteList] = await Promise.all([
     read<typeof shares.value>('分享链接', '/api/studio/shares'),
     read<PublicationList>('目录发布', '/api/resource-sites'),
     listBlog().catch(() => {
@@ -196,7 +173,6 @@ async function readPublications() {
       return undefined;
     }),
     read<{ items: SiteOverview[] }>('文档站', '/api/studio/sites?overview=1'),
-    read<{ items: FormOverview[] }>('公开表单', '/api/studio/apps?overview=1'),
   ]);
   if (!active) return;
   today.value = Date.now();
@@ -204,46 +180,18 @@ async function readPublications() {
   sites.value = directories;
   blog.value = dashboard;
   documents.value = siteList?.items || [];
-  forms.value = apps?.items || [];
-}
-async function revokeClient(clientId: string) {
-  if (!confirm('确认撤回该客户端的 MCP 授权？')) return;
-  await run(async () => {
-    await api('/api/platform/mcp/clients/revoke', 'POST', { clientId });
-    await readAccess();
-  });
-}
-async function readAccess() {
-  if (props.section === '公开范围') return readPublications();
-  const [connection, settings] = await Promise.allSettled([
-    api<MCPConnectionState>('/api/platform/mcp/connection'),
-    api<AiState>('/api/ai/settings'),
-  ]);
-  mcp.value = connection.status === 'fulfilled' ? connection.value : undefined;
-  modelScope.value =
-    settings.status === 'fulfilled'
-      ? {
-          local: settings.value.connections.filter((c) => c.local).map((c) => c.name),
-          remote: settings.value.connections
-            .filter((c) => !c.local && c.remoteAllowed)
-            .map((c) => c.name),
-          privateFolders: settings.value.preferences.privateFolders,
-        }
-      : undefined;
-  shares.value = await api('/api/studio/shares');
-  sites.value = await api('/api/resource-sites');
 }
 function revoke(url: string, label: string) {
   if (
     confirm(
       '确认停止公开「' +
         label +
-        '」？仅关闭这个入口，其他分享、目录、博客、文档站和表单仍按各自设置生效。',
+        '」？仅关闭这个入口，其他分享、目录、博客和文档站仍按各自设置生效。',
     )
   )
     void run(async () => {
       await api(url, 'DELETE');
-      await readAccess();
+      await readPublications();
     });
 }
 type BatchAction = 'move' | 'cleanup' | 'download';
@@ -276,7 +224,7 @@ let active = true;
 watch(
   () => props.section,
   (section) => {
-    if (!section || section === '公开范围') void run(readAccess);
+    if (section === '公开范围') void run(readPublications);
   },
   { immediate: true },
 );
@@ -481,7 +429,7 @@ async function batch(action: BatchAction) {
         (action === 'cleanup'
           ? '确认逐项核对后移入回收站？请先检查外部引用。'
           : '确认移动并同步更新已识别的笔记引用？') +
-          '\n已发布目录与工作台仍关联的路径会保留。\n' +
+          '\n已发布目录及项目、阅读或手工关系仍关联的路径会保留。\n' +
           list,
       )
     )
@@ -562,21 +510,7 @@ const sizes = computed(() => {
 </script>
 <template>
   <section class="review">
-    <div v-if="!section" class="review-tabs" role="group" aria-label="资料与隐私分类">
-      <button
-        v-for="item in sections"
-        :key="item"
-        :aria-pressed="category === item"
-        @click="chosenSection = item"
-      >
-        {{ item }}
-      </button>
-    </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="!section && pending.length && category !== '文件检查'" role="status">
-      有 {{ pending.length }} 项文件操作待核对。
-      <button class="quiet" @click="chosenSection = '文件检查'">查看处理结果</button>
-    </p>
     <section class="ui-panel review-sync" v-if="category === '同步设置'">
       <h3>Git 自动同步</h3>
       <p>按选定的间隔检查并同步当前资料库。关闭此页面后停止。</p>
@@ -603,218 +537,136 @@ const sizes = computed(() => {
     </section>
     <section v-else-if="category === '公开范围'" class="ui-panel review-access">
       <div class="ui-section-heading">
-        <h3>{{ section ? '公开范围' : '权限与隐私' }}</h3>
-        <button class="quiet" :disabled="busy" @click="run(readAccess)">刷新公开范围</button>
+        <h3>公开范围</h3>
+        <button class="quiet" :disabled="busy" @click="run(readPublications)">刷新公开范围</button>
       </div>
-      <template v-if="section">
-        <p>各入口独立生效，关闭其中一项不会撤回其他链接或已发布的副本。</p>
-        <div class="review-overview" aria-label="按来源管理公开内容" role="group">
-          <button
-            v-for="entry in publications"
-            :key="entry.target"
-            @click="emit('navigate', entry.target)"
-            :disabled="busy"
-          >
-            <strong>{{ entry.label }} <span aria-hidden="true">›</span></strong>
-            <span>{{
-              busy ? '正在读取…' : failures.includes(entry.label) ? '读取失败' : entry.status
-            }}</span>
-            <small>{{ entry.source }}</small>
-          </button>
-        </div>
-        <p v-if="!busy && failures.length" role="alert">
-          {{ failures.join('、') }}暂时无法读取，请刷新或前往对应入口核对。
-        </p>
-        <div class="ui-section-heading review-filter-head">
-          <h4>按来源核对公开范围</h4>
-          <div class="ui-toolbar">
-            <template v-for="entry in exceptions" :key="entry.name">
-              <button
-                v-if="!busy && entry.count"
-                :aria-pressed="accessFilter === entry.name && !query && !target"
-                @click="
-                  resetExposure(
-                    accessFilter === entry.name && !query && !target ? undefined : entry.name,
-                  )
-                "
-              >
-                {{ entry.name }} · {{ entry.count }}
-              </button>
-            </template>
-            <button class="quiet" v-if="exposureFilters" @click="resetExposure()">清除筛选</button>
-          </div>
-        </div>
-        <div class="publication-filters">
-          <input
-            type="search"
-            v-model="query"
-            placeholder="按标题、原文路径、目录或站点查找"
-            aria-label="查找公开内容"
-          />
-          <select aria-label="公开来源" v-model="target">
-            <option value="">全部来源</option>
-            <option v-for="item in publications" :key="item.target" :value="item.target">
-              {{ item.label }}
-            </option>
-          </select>
-          <select aria-label="公开状态" v-model="accessFilter">
-            <option
-              v-for="item in ['全部状态', '当前公开', '可编辑', '仅提交', '7 天内到期', '需核对']"
-              :key="item"
-            >
-              {{ item }}
-            </option>
-          </select>
-        </div>
-        <p v-if="busy" role="status">正在读取公开范围…</p>
-        <PageState
-          v-else-if="!matched.length && !failures.length"
-          inline
-          role="status"
-          :icon="exposureFilters ? 'search' : 'shield'"
-          :title="exposureFilters ? '没有匹配项' : '暂无可核对的发布记录'"
-          :description="
-            exposureFilters
-              ? '尝试其他关键词，或清除来源和状态筛选。'
-              : '上方可分别管理分享、目录、博客、文档站和公开表单。'
-          "
-        />
-        <p v-else role="status">
-          {{ failures.length ? '已载入的来源中，' : ''
-          }}{{
-            matched.length ? '找到 ' + matched.length + ' 个入口' : '没有匹配项'
-          }}。目录按发布路径查找，早期文档站副本仅可按标题定位。
-        </p>
-        <div
-          class="line review-permission"
-          v-for="item in matched.slice(0, rowLimit)"
-          :key="item.key"
+      <p>各入口独立生效，关闭其中一项不会撤回其他链接或已发布的副本。</p>
+      <div class="review-overview" aria-label="按来源管理公开内容" role="group">
+        <button
+          v-for="entry in publications"
+          :key="entry.target"
+          @click="emit('navigate', entry.target)"
+          :disabled="busy"
         >
-          <div>
-            <button class="quiet" v-if="item.target === 'shares'" @click="emit('open', item.id)">
-              {{ item.name }}
-            </button>
-            <strong v-else>{{ item.name }}</strong>
-            <p>{{ item.source }}</p>
-            <p :class="{ near: expiring(item, today) }">
-              {{ item.status }}
-              <span v-if="item.expires">
-                · {{ new Date(item.expires).toLocaleString()
-                }}{{ expiring(item, today) ? ' · 即将到期' : '' }}</span
-              >
-              <span v-else-if="item.target === 'shares' || item.target === 'folders'"> · 长期</span>
-            </p>
-          </div>
-          <div class="ui-toolbar">
+          <strong>{{ entry.label }} <span aria-hidden="true">›</span></strong>
+          <span>{{
+            busy ? '正在读取…' : failures.includes(entry.label) ? '读取失败' : entry.status
+          }}</span>
+          <small>{{ entry.source }}</small>
+        </button>
+      </div>
+      <p v-if="!busy && failures.length" role="alert">
+        {{ failures.join('、') }}暂时无法读取，请刷新或前往对应入口核对。
+      </p>
+      <div class="ui-section-heading review-filter-head">
+        <h4>按来源核对公开范围</h4>
+        <div class="ui-toolbar">
+          <template v-for="entry in exceptions" :key="entry.name">
             <button
-              v-if="item.target !== 'shares' && item.sourceNoteId"
-              @click="emit('open', item.sourceNoteId)"
-            >
-              查看原文
-            </button>
-            <button
-              v-if="item.target === 'shares' || item.target === 'folders'"
-              class="danger"
-              :disabled="busy"
+              v-if="!busy && entry.count"
+              :aria-pressed="accessFilter === entry.name && !query && !target"
               @click="
-                revoke(
-                  item.target === 'shares'
-                    ? '/api/notes/' + item.id + '/share'
-                    : '/api/resource-sites/' + item.id,
-                  item.name,
+                resetExposure(
+                  accessFilter === entry.name && !query && !target ? undefined : entry.name,
                 )
               "
             >
-              {{ item.manage }}
+              {{ entry.name }} · {{ entry.count }}
             </button>
-            <button v-else :disabled="busy" @click="emit('navigate', item.target, item.id)">
-              {{ item.manage }}
-            </button>
-          </div>
+          </template>
+          <button class="quiet" v-if="exposureFilters" @click="resetExposure()">清除筛选</button>
         </div>
-        <button v-if="matched.length > rowLimit" @click="rowLimit += 40">
-          显示更多 · 剩余 {{ matched.length - rowLimit }} 项
-        </button>
-      </template>
-      <div v-else class="line">
-        <button @click="emit('settings', 'ai')">核对 AI 数据范围</button
-        ><button @click="emit('settings', 'mcp')">查看 MCP 授权</button>
       </div>
-      <details v-if="!section">
-        <summary>AI 数据范围与客户端授权</summary>
-        <template v-if="modelScope">
-          <p>本机连接 · {{ modelScope.local.join('、') || '无' }}</p>
-          <p>已允许发送的远端连接 · {{ modelScope.remote.join('、') || '无' }}</p>
-          <p>内置助手排除的私人目录 · {{ modelScope.privateFolders.join('、') || '未指定' }}</p>
-        </template>
-        <p v-else>AI 设置暂不可用</p>
-        <template v-if="mcp">
-          <p>
-            MCP 服务{{ mcp.mcp.enabled ? '已开启' : '已关闭' }} ·
-            {{ mcp.clients.filter((c) => c.active).length }} 个有效客户端授权
+      <div class="publication-filters">
+        <input
+          type="search"
+          v-model="query"
+          placeholder="按标题、原文路径、目录或站点查找"
+          aria-label="查找公开内容"
+        />
+        <select aria-label="公开来源" v-model="target">
+          <option value="">全部来源</option>
+          <option v-for="item in publications" :key="item.target" :value="item.target">
+            {{ item.label }}
+          </option>
+        </select>
+        <select aria-label="公开状态" v-model="accessFilter">
+          <option
+            v-for="item in ['全部状态', '当前公开', '可编辑', '7 天内到期', '需核对']"
+            :key="item"
+          >
+            {{ item }}
+          </option>
+        </select>
+      </div>
+      <p v-if="busy" role="status">正在读取公开范围…</p>
+      <PageState
+        v-else-if="!matched.length && !failures.length"
+        inline
+        role="status"
+        :icon="exposureFilters ? 'search' : 'shield'"
+        :title="exposureFilters ? '没有匹配项' : '暂无可核对的发布记录'"
+        :description="
+          exposureFilters
+            ? '尝试其他关键词，或清除来源和状态筛选。'
+            : '上方可分别管理分享、目录、博客和文档站。'
+        "
+      />
+      <p v-else role="status">
+        {{ failures.length ? '已载入的来源中，' : ''
+        }}{{
+          matched.length ? '找到 ' + matched.length + ' 个入口' : '没有匹配项'
+        }}。目录按发布路径查找，早期文档站副本仅可按标题定位。
+      </p>
+      <div
+        class="line review-permission"
+        v-for="item in matched.slice(0, rowLimit)"
+        :key="item.key"
+      >
+        <div>
+          <button class="quiet" v-if="item.target === 'shares'" @click="emit('open', item.id)">
+            {{ item.name }}
+          </button>
+          <strong v-else>{{ item.name }}</strong>
+          <p>{{ item.source }}</p>
+          <p :class="{ near: expiring(item, today) }">
+            {{ item.status }}
+            <span v-if="item.expires">
+              · {{ new Date(item.expires).toLocaleString()
+              }}{{ expiring(item, today) ? ' · 即将到期' : '' }}</span
+            >
+            <span v-else-if="item.target === 'shares' || item.target === 'folders'"> · 长期</span>
           </p>
-          <div v-for="c in mcp.clients.filter((c) => c.active)" :key="c.clientId">
-            <strong>{{ c.clientId }}</strong>
-            <p>
-              {{
-                c.effectivePolicy
-                  ? describePermissionPolicy(c.effectivePolicy)
-                  : c.effectiveScopes.join('、') || '当前不可访问'
-              }}
-            </p>
-            <p v-if="c.effectivePrefixes.length">路径范围 · {{ c.effectivePrefixes.join('、') }}</p>
-            <button class="danger" :disabled="busy" @click="revokeClient(c.clientId)">
-              撤回该客户端授权
-            </button>
-          </div>
-        </template>
-        <p v-else>MCP 连接状态暂不可用</p>
-      </details>
-      <template v-if="!section">
-        <h4>已分享笔记与目录</h4>
-        <p v-if="section && !busy && !shares.length && !sites?.items.length && !failures.length">
-          暂无有效分享或已配置的目录。
-        </p>
-        <p v-else-if="!section && sites">
-          {{ shares.length }} 篇有效分享 · {{ sites.items.length }} 个目录配置
-        </p>
-        <p v-else-if="busy" role="status">正在读取公开范围…</p>
-        <div class="line review-permission" v-for="s in shares" :key="s.id">
-          <div>
-            <button class="quiet" @click="emit('open', s.id)">{{ s.path }}</button>
-            <p>
-              {{ s.permission === 'edit' ? '允许编辑' : '只读' }} ·
-              {{ s.expires ? new Date(s.expires).toLocaleString() : '长期' }}
-            </p>
-          </div>
+        </div>
+        <div class="ui-toolbar">
           <button
+            v-if="item.target !== 'shares' && item.sourceNoteId"
+            @click="emit('open', item.sourceNoteId)"
+          >
+            查看原文
+          </button>
+          <button
+            v-if="item.target === 'shares' || item.target === 'folders'"
             class="danger"
             :disabled="busy"
-            @click="revoke('/api/notes/' + s.id + '/share', s.path)"
+            @click="
+              revoke(
+                item.target === 'shares'
+                  ? '/api/notes/' + item.id + '/share'
+                  : '/api/resource-sites/' + item.id,
+                item.name,
+              )
+            "
           >
-            停止分享
+            {{ item.manage }}
+          </button>
+          <button v-else :disabled="busy" @click="emit('navigate', item.target, item.id)">
+            {{ item.manage }}
           </button>
         </div>
-        <div class="line review-permission" v-for="s in sites?.items" :key="s.id">
-          <div>
-            <strong>{{ s.folder }} · /{{ s.slug }}</strong>
-            <p>
-              {{ s.entry === 'expired' ? '已到期' : s.entry === 'unavailable' ? '不可用' : '公开' }}
-              ·
-              {{ s.expiresAt ? new Date(s.expiresAt).toLocaleString() : '长期' }}
-            </p>
-          </div>
-          <button
-            class="danger"
-            :disabled="busy"
-            @click="revoke('/api/resource-sites/' + s.id, s.folder)"
-          >
-            停止发布
-          </button>
-        </div>
-      </template>
-      <button v-if="!section" class="quiet" :disabled="busy" @click="checkFiles">
-        检查引用、索引与附件
+      </div>
+      <button v-if="matched.length > rowLimit" @click="rowLimit += 40">
+        显示更多 · 剩余 {{ matched.length - rowLimit }} 项
       </button>
     </section>
     <section v-else class="ui-panel review-files">
@@ -1055,36 +907,13 @@ const sizes = computed(() => {
   container: library / inline-size;
   min-width: 0;
 }
-.review-tabs {
-  display: flex;
-  gap: 5px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-panel-radius);
-  width: fit-content;
-  max-width: 100%;
-  margin-bottom: var(--ui-gap);
-}
-.review .review-tabs button {
-  border: 0;
-  padding-inline: 14px;
-  background: transparent;
-  color: var(--muted);
-}
-.review .review-tabs button[aria-pressed='true'] {
-  color: var(--blue);
-  background: var(--panel);
-  box-shadow: 0 1px 4px #0001;
-  font-weight: 650;
-}
 .review h3 {
   margin: 0;
 }
 .review h4 {
   margin: var(--ui-pad) 0 4px;
 }
-.review .ui-panel {
+.review .ui-panel:not(.review-files) {
   margin-top: var(--ui-gap);
 }
 .review .review-sync .ui-toolbar,
@@ -1221,15 +1050,6 @@ const sizes = computed(() => {
   }
 }
 @container library (max-width:720px) {
-  .review .review-tabs {
-    width: 100%;
-    box-sizing: border-box;
-  }
-  .review .review-tabs button {
-    padding-inline: 2px;
-    flex: 1;
-    font-size: 14px;
-  }
   .review-search input {
     flex-basis: 100%;
   }

@@ -14,7 +14,7 @@ import type {
 
 test.use({ sourceEditorPreference: true });
 
-const origin = 'http://127.0.0.1:4179';
+const origin = 'http://127.0.0.1:' + (process.env.DOOKNOW_E2E_WEB_PORT || 4179);
 test.setTimeout(150_000);
 test.use({ actionTimeout: 10_000 });
 
@@ -322,8 +322,7 @@ test('library share overview revokes public access while retaining the note and 
   const guest = await browser.newContext({ baseURL: origin });
   try {
     expect((await guest.request.get('/api/public/shares/' + shared.token)).ok()).toBe(true);
-    await page.goto('/?view=settings&section=library');
-    await page.getByRole('tab', { name: '分享', exact: true }).click();
+    await page.goto('/?view=apps&app=blog&tool=shares');
     await page.getByLabel('查找共享链接', { exact: true }).fill(fileName.replace(/\.md$/, ''));
     await page.getByRole('button', { name: '查找链接', exact: true }).click();
     const row = card(page, '共享链接').getByRole('listitem').filter({ hasText: fileName });

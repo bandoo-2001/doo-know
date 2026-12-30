@@ -8,6 +8,7 @@ import * as workbench from '../apps/web/to-doo-workbench';
 import * as presentation from '../apps/web/to-doo-presentation';
 import * as displayPreferences from '../apps/web/to-doo-display-preferences';
 import * as calendarLayout from '../apps/web/to-doo-calendar-layout';
+import * as taskDescriptionText from '../apps/web/to-doo-description-text';
 import * as time from '../apps/web/to-doo-time';
 import * as groups from '../apps/web/to-doo-task-groups';
 import * as anniversaries from '../shared/to-doo-anniversaries';
@@ -69,6 +70,7 @@ function component(name: string): Vue.Component {
   new Function('require', 'module', 'exports', source)(
     (id: string) => {
       if (id.endsWith('/to-doo-calendar-layout')) return calendarLayout;
+      if (id.endsWith('/to-doo-description-text')) return taskDescriptionText;
       if (id.endsWith('/to-doo-time')) return time;
       if (id === 'lunar-javascript') return { default: lunar };
       if (id === 'vue') return { ...Vue, vModelText: {}, vModelSelect: {}, vModelCheckbox: {} };

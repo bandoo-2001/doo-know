@@ -171,7 +171,7 @@ const url = () =>
   '/api/studio/reading?' + new URLSearchParams({ source: props.source, context: '1' });
 function accept(state: ReadingState) {
   if (!state.base || (base.value && state.base.scope !== base.value.scope))
-    throw Error('当前工作台已变更，请重新打开资料后核对阅读进度。');
+    throw Error('当前知识库已变更，请重新打开资料后核对阅读进度。');
   base.value = state.base;
   entry.value = state.entry || undefined;
   marker();

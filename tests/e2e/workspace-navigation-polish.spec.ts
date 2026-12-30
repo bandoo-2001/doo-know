@@ -8,33 +8,33 @@ test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
 
-test('九个应用直达，桌面与手机分别固定', async ({ page }, info) => {
+test('四个主入口直达，桌面与手机分别固定', async ({ page }, info) => {
   const mobile = info.project.name === 'mobile';
   await page.setViewportSize({ width: mobile ? 320 : 1440, height: 860 });
-  await page.goto('/?view=apps');
-  await expect(page.locator('.apps-grid .app-card')).toHaveCount(9);
-  for (const [name,app] of [['项目空间','projects'],['Mini 数据库','database'],['资料中心','library']]) {
-    await page.getByRole('button',{name:'打开'+name, exact:true}).click();
+  await page.goto('/');
+  const menu=page.locator(mobile ? '.workspace-tabbar' : '.rail-notes-navigation');
+  for (const [name,app] of [['项目空间','projects'],['阅读中心','reading']]) {
+    await menu.locator('button[title="'+name+'"]').click();
     await expect(page).toHaveURL(url=>url.searchParams.get('app')===app);
     await expect(page.locator('.studio-head .status')).toHaveText('已同步');
     await expect(page.locator('.studio h1')).toHaveText(name);
     await page.locator('.studio .back-apps').click();
-    await expect(page).toHaveURL(/view=apps$/);
+    await expect(page.locator('.notebook-home')).toBeVisible();
   }
-  const pin = page.locator('.app-card[data-app="graph"] .app-pin-button');
-  await pin.click();
-  if(mobile) {
-    const dialog = page.getByRole('dialog',{name:'更换底栏常用应用'});
-    await expect(dialog).toContainText('收藏');
-    await dialog.getByRole('button',{name:'设为常用'}).click();
-  }
-  await expect(pin).toHaveAttribute('aria-pressed','true');
+  const options=async()=>{
+    await menu.getByRole('button',{name:mobile?'更多导航':'更多',exact:true}).click();
+    if(mobile) await page.getByRole('button',{name:'导航设置',exact:true}).click();
+    return page.locator('.navigation-tools');
+  };
+  const tools=await options();
+  await tools.getByRole('button',{name:mobile?'知识图谱':'固定知识图谱',exact:true}).click();
+  await expect(tools.getByRole('button',{name:mobile?'知识图谱':'取消固定知识图谱',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.reload();
-  const menu=page.locator(mobile ? '.workspace-tabbar' : '.rail-notes-navigation');
   await expect(menu.getByRole('button',{name:'知识图谱',exact:true})).toBeVisible();
   if (mobile) {
-    await pin.click();
-    await expect(menu.getByRole('button',{name:'收藏',exact:true})).toBeVisible();
+    await options();
+    await tools.getByRole('button',{name:'项目空间',exact:true}).click();
+    await expect(menu.getByRole('button',{name:'项目空间',exact:true})).toBeVisible();
   }
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),

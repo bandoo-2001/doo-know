@@ -41,6 +41,12 @@ export function refreshGitStatus() {
   return pending;
 }
 
+// File moves require exclusive access. Let an existing status read finish
+// before enabling confirmation, without starting another read or retrying a write.
+export async function waitForGitStatusRead() {
+  await pending?.catch(() => {});
+}
+
 export function clearGitStatus() {
   epoch++;
   pending = undefined;

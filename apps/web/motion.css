@@ -35,8 +35,7 @@
   .palette-default,
   .color-swatches button,
   .editor-insert-options button,
-  .trash-workspace .action,
-  .app-card
+  .trash-workspace .action
 ) {
   transition:
     background-color var(--motion-fast) var(--motion-ease),
@@ -125,7 +124,6 @@
     .collection-workspace,
     .settings-workspace,
     .trash-workspace,
-    .apps-home,
     .blog-workspace,
     .workspace-empty
   ),

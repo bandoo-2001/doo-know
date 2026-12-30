@@ -22,11 +22,8 @@ test('a new user can capture today, organise a task and find it after completing
   const suffix = crypto.randomUUID().slice(0, 8);
   const title = '准备本周的读书笔记 ' + suffix;
   const listName = '阅读计划 ' + suffix;
-  await page.goto('/?view=apps');
-  await page
-    .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: 'To Doo', exact: true }) })
-    .click();
+  await page.goto('/');
+  await page.locator(':is(.workspace-tabbar,.workspace-footer) button[title="To Doo"]:visible').first().click();
   await expect.poll(() => new URL(page.url()).searchParams.get('taskFilter')).toBe('today');
   await expect(page.locator('.todo-page h1')).toHaveText('今天');
   const capture = page.getByRole('textbox', { name: '快速添加任务', exact: true });

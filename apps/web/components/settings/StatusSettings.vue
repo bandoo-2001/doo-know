@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
           >
           <template v-else-if="writeCount !== undefined">
             <section ref="attention" v-if="conflictId" class="settings-card" tabindex="-1">
-              <strong>{{ targetConflict ? '工作台待核对项' : '该事项已处理或不再可用' }}</strong>
+              <strong>{{ targetConflict ? '待核对项' : '该事项已处理或不再可用' }}</strong>
               <p v-if="targetConflict">
                 {{
                   'relativePath' in targetConflict

@@ -1,7 +1,7 @@
 import GitAuthorForm from '../components/settings/GitAuthorForm.vue';
 import { gitAuthorIssue } from '../../../shared/git-author';
 import { ApiError } from '../api';
-import { computed, defineComponent, h, ref } from 'vue';
+import { computed, defineComponent, h, ref, watch } from 'vue';
 import { NButton, NInput, NAlert } from 'naive-ui';
 import { featureAction, features, refreshFeatures } from '../features';
 import { gitError } from '../git-sync';
@@ -38,7 +38,8 @@ const styles = `
 `;
 
 export const GitCommitForm = defineComponent({
-  setup() {
+  emits: ['busy-change', 'dirty-change'],
+  setup(_, { emit }) {
     const message = ref(''),
       preview = ref<any>(),
       result = ref<any>(),
@@ -46,6 +47,8 @@ export const GitCommitForm = defineComponent({
       busy = ref(false),
       requestId = ref(''),
       uncertain = ref(false);
+    watch(() => busy.value || uncertain.value, value => emit('busy-change', value), { flush: 'sync' });
+    watch(() => !!message.value.trim() && !result.value, value => emit('dirty-change', value));
     const authorRejected = ref(false),
       editingAuthor = ref(false);
     const authorMissing = computed(() => {

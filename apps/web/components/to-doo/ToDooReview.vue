@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onUnmounted, ref, watch } from 'vue';
 import {
   Alert as AAlert,
   Button as AButton,
@@ -37,6 +37,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   'context-change': [value: string];
+  'open-note':[id:string];
+  'note-created':[id:string];
   edit: [kind: ToDooEntityKind, entity?: Record<string, any>, seed?: Record<string, any>];
   task: [id: string, occurrenceId?: string];
   source: [context: ToDooReminderSource];
@@ -131,6 +133,12 @@ const notificationFilterError = ref('');
 const notificationFilterCount = computed(() =>
   [state.query.filter?.query, state.query.from, state.query.to].filter(Boolean).length,
 );
+const appliedNotificationFilters = computed(() =>
+  [state.query.filter?.query, state.query.from && '从 ' + state.query.from,
+    state.query.to && '至 ' + state.query.to].filter(Boolean).join(' · '),
+);
+const canIncludeUnread = computed(() => ['all', 'unread'].includes(notificationFilter.value));
+const limitedScope = computed(() => !!notificationFilterCount.value || !canIncludeUnread.value);
 function closeNotificationFilters(restoreFocus = false) {
   notificationFiltersOpen.value = false;
   if (restoreFocus) void nextTick(() => notificationFilterTrigger.value?.$el?.focus?.());
@@ -217,6 +225,25 @@ const isHistorySummary = (event: ToDooEntityMap['reminderEvent']) =>
   event.occurrenceKey?.startsWith('history:') &&
   event.ruleId?.startsWith('history_');
 const markingAll = ref(false);
+const reminderFormat = computed(() => {
+  const timeZone = state.snapshot?.settings.timeZone;
+  return {
+    day: new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }),
+    clock: new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+    full: new Intl.DateTimeFormat('zh-CN', { timeZone, dateStyle: 'medium', timeStyle: 'medium' }),
+  };
+});
+function reminderTime(timestamp: string, groupDate: string) {
+  const instant = new Date(timestamp);
+  const date = reminderFormat.value.day.format(instant);
+  return (date === groupDate ? '' : date + ' ') + reminderFormat.value.clock.format(instant);
+}
+function dayLabel(date: string) {
+  if (date === today.value) return '今天';
+  if (date === shiftToDooDate(today.value, -1)) return '昨天';
+  const [year, month, day] = date.split('-');
+  return (today.value.startsWith(year + '-') ? '' : year + '年') + Number(month) + '月' + Number(day) + '日';
+}
 const reminders = computed(() =>
   (state.snapshot?.reminderEvents ?? [])
     .filter(
@@ -230,20 +257,50 @@ const reminders = computed(() =>
       (b.firstRaisedAt ?? b.scheduledAt).localeCompare(a.firstRaisedAt ?? a.scheduledAt),
     ),
 );
+const mergeSources = ref(false);
+const visible = ref(true);
+onActivated(() => { visible.value = true; });
+onDeactivated(() => { visible.value = false; });
+const reminderPage = computed(() => state.snapshot?.collectionPages?.reminderEvent);
+// A source can span many date pages. Use the workbench's scoped cursor, version
+// check and cancellation rather than treating the first page as the whole group.
+const seenPages = new Set<string>();
+watch([mergeSources, visible, () => props.section, () => state.query.view,
+  () => state.loading, () => state.collectionLoading, () => state.busy, markingAll,
+  () => reminderPage.value?.nextCursor], () => {
+  const cursor = reminderPage.value?.nextCursor;
+  if (!mergeSources.value || !visible.value || props.section !== 'notifications' ||
+    state.query.view !== 'notifications' || state.loading || !cursor) {
+    seenPages.clear();
+    return;
+  }
+  if (state.collectionLoading || state.busy || markingAll.value || state.error || seenPages.has(cursor)) return;
+  seenPages.add(cursor);
+  void props.model.nextCollectionPage('reminderEvent');
+}, {flush: 'post'});
+const toggledGroups = ref(new Set<string>());
+function toggleReminderGroup(key: string) {
+  if (toggledGroups.value.has(key)) toggledGroups.value.delete(key);
+  else toggledGroups.value.add(key);
+}
+watch([notificationFilter, appliedNotificationFilters, mergeSources], () => toggledGroups.value.clear());
 const notificationGroups = computed(() => {
   const groups = new Map<string, ToDooEntityMap['reminderEvent'][]>();
   for (const event of reminders.value) {
-    const date = toDooLocalDate(
-        new Date(event.firstRaisedAt ?? event.scheduledAt),
-        state.snapshot?.settings.timeZone,
-      ),
-      rows = groups.get(date) ?? [];
+    const key = mergeSources.value
+      ? event.sourceType + ':' + event.sourceId
+      : reminderFormat.value.day.format(new Date(event.firstRaisedAt ?? event.scheduledAt));
+    const rows = groups.get(key) ?? [];
     rows.push(event);
-    groups.set(date, rows);
+    groups.set(key, rows);
   }
-  return [...groups].map(([date, items]) => ({
-    date,
-    label: date === today.value ? '今天' : date,
+  return [...groups].map(([key, items]) => ({
+    key,
+    // Dates and single reminders start open. A merged series starts folded.
+    expanded: mergeSources.value && items.length > 1 ? toggledGroups.value.has(key) : !toggledGroups.value.has(key),
+    date: mergeSources.value ? '' : key,
+    label: mergeSources.value ? items[0].title?.replace(/\s*·\s*错过提醒汇总$/, '') || '行动提醒' : dayLabel(key),
+    unread: items.filter((row) => row.userState === 'unread').length,
     items,
   }));
 });
@@ -342,6 +399,31 @@ function reviewCapturedDate(review: ToDooEntityMap['review']) {
   const date = new Date(review.capturedAt);
   return Number.isFinite(date.getTime()) ? toDooLocalDate(date, state.snapshot?.settings.timeZone) : '';
 }
+const archiving = ref(false);
+const reviewNotes = ref<Record<string,string>>({});
+const receipts = new Map<string,string>();
+function reviewKey(r:ToDooEntityMap['review']) {return [state.snapshot?.datasetId,r.id,r.revision].join(':');}
+async function archiveReview(review:ToDooEntityMap['review']) {
+  if(archiving.value||!state.snapshot)return;
+  const key=reviewKey(review);
+  const storageKey='dooknow.review-note.v1:'+key;
+  const requestId=receipts.get(key) || crypto.randomUUID();
+  let id=requestId;
+  try { id = localStorage.getItem(storageKey) || requestId;localStorage.setItem(storageKey,id); } catch { /* in-memory retry */ }
+  receipts.set(key,id);
+  archiving.value=true;
+  try{
+    const result: { id:string } = await props.model.request('/api/web-capture/save','POST',{
+      title:review.name.slice(0,200),sourceUrl:'',requestId:id,
+      markdown:['复盘区间 '+review.from+' 至 '+review.to,'',...reviewMetrics(review).map(m=>'- '+m.label+' · '+m.value+' '+m.unit),'',review.content].join('\n'),
+    });
+    if(key!==reviewKey(review))return;
+    reviewNotes.value[key]=result.id;
+    emit('note-created',result.id);
+    state.notice='已保存复盘快照到收集箱';
+  }catch(e){state.error='复盘笔记尚未确认，可重试核对原请求。'+String(e);}
+  finally{archiving.value=false;}
+}
 function reviewMetrics(review: ToDooEntityMap['review']) {
   return [
     { key: 'completed', label: '完成行动', unit: '项' },
@@ -395,14 +477,21 @@ async function reminder(
   notifyReminderChange();
   state.notice = '提醒已更新';
 }
-let readQueue: { datasetId: string; ids: string[]; offset: number; changed: number } | undefined;
-async function markAll() {
+let readQueue: { datasetId: string; scope: string; ids: string[]; offset: number; changed: number } | undefined;
+async function markAll(filtered = false) {
   if (markingAll.value || state.busy || actingReminder.value) return;
+  if (filtered && (!canIncludeUnread.value || !notificationFilterCount.value)) return;
+  const { from, to, filter } = state.query;
+  const scope = filtered ? JSON.stringify([from, to, filter?.query]) : 'all';
+  if (readQueue && (readQueue.scope !== scope || readQueue.datasetId !== state.snapshot?.datasetId)) readQueue = undefined;
+  if (!readQueue && state.pendingMutation?.action === 'read_reminders') {
+    state.error = '上次标记已读的结果还需核对，请先重试原操作。';
+    return;
+  }
   markingAll.value = true;
   state.error = '';
   try {
     if (
-      !readQueue &&
       state.pendingMutation?.action === 'read_reminders' &&
       !(await props.model.retryPending())
     )
@@ -420,6 +509,11 @@ async function markAll() {
           reminderStates: 'unread',
           limit: '500',
         });
+        if (filtered) {
+          if (from) params.set('from', from);
+          if (to) params.set('to', to);
+          if (filter?.query) params.set('filter', JSON.stringify({ query: filter.query }));
+        }
         if (cursor) params.set('cursor', cursor);
         const page = await props.model.request('/api/to-doo/state?' + params);
         if (datasetId !== page.datasetId) throw Error('数据集已变化，请重新核对提醒');
@@ -428,7 +522,7 @@ async function markAll() {
         if (cursor && seen.has(cursor)) throw Error('通知分页已变化，请重新读取后重试');
         if (cursor) seen.add(cursor);
       } while (cursor);
-      readQueue = { datasetId: datasetId!, ids: [...ids], offset: 0, changed: 0 };
+      readQueue = { datasetId: datasetId!, scope, ids: [...ids], offset: 0, changed: 0 };
     }
     while (readQueue.offset < readQueue.ids.length) {
       if (state.snapshot?.datasetId !== readQueue.datasetId)
@@ -477,7 +571,7 @@ function createNextTask(review: ToDooEntityMap['review']) {
     listId: review.listId,
   });
 }
-defineExpose({ createReview, markAll, markingAll, actingReminder });
+defineExpose({ createReview, markAll, markingAll, actingReminder, limitedScope });
 </script>
 <template>
   <div v-if="section === 'stats'" class="todo-review">
@@ -553,12 +647,12 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
       <AStatistic title="沉淀成果" :value="state.snapshot?.statistics.outcomes || 0" suffix="份" />
     </div>
     <nav v-show="statisticsView === 'overview'" class="todo-review-sources" aria-label="查看复盘资料">
-      <AButton type="link" @click="emit('completed')">查看全部已完成任务</AButton>
-      <AButton type="link" @click="emit('history', 'focus', { from: appliedFrom, to: appliedTo })"
-        >查看专注记录</AButton
+      <AButton aria-label="查看全部已完成任务" type="link" @click="emit('completed')"><span class="todo-source-prefix">查看全部</span>已完成任务</AButton>
+      <AButton aria-label="查看专注记录" type="link" @click="emit('history', 'focus', { from: appliedFrom, to: appliedTo })"
+        ><span class="todo-source-prefix">查看</span>专注记录</AButton
       >
-      <AButton type="link" @click="emit('history', 'habits', { from: appliedFrom, to: appliedTo })"
-        >查看习惯记录</AButton
+      <AButton aria-label="查看习惯记录" type="link" @click="emit('history', 'habits', { from: appliedFrom, to: appliedTo })"
+        ><span class="todo-source-prefix">查看</span>习惯记录</AButton
       >
     </nav>
 
@@ -669,6 +763,9 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
             <span v-for="metric in reviewMetrics(r)" :key="metric.key">{{ metric.label }} <strong>{{ metric.value }}</strong> {{ metric.unit }}</span>
           </div>
           <div class="todo-review-entry-footer">
+          <AButton type="link" :disabled="archiving" @click="reviewNotes[reviewKey(r)] ? emit('open-note',reviewNotes[reviewKey(r)]) : archiveReview(r)">
+            {{reviewNotes[reviewKey(r)]?'打开复盘笔记':'保存为笔记'}}
+          </AButton>
           <small v-if="reviewCapturedDate(r)" class="todo-review-captured-date">保存于 {{ reviewCapturedDate(r) }}</small>
           <AButton
             type="link"
@@ -740,9 +837,16 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
           :disabled="markingAll || state.loading || !!actingReminder"
       /></ATabs>
       <div class="todo-actions todo-notification-tools">
+        <AButton type="text" class="todo-merge-sources" :aria-pressed="mergeSources"
+          :aria-label="mergeSources ? '按日期查看' : '按来源合并'" :title="mergeSources ? '按日期查看' : '按来源合并'"
+          @click="mergeSources = !mergeSources">
+          <ToDooIcon :name="mergeSources ? 'calendar' : 'folder'" :size="16" />
+          <span>{{ mergeSources ? '按日期' : '合并同类' }}</span>
+        </AButton>
         <ADropdown v-if="!contextualNavigation" :trigger="['click']" overlay-class-name="todo-ant-popup">
-          <AButton :disabled="state.loading || markingAll || !!actingReminder" aria-label="其他通知状态">
+          <AButton type="text" :disabled="state.loading || markingAll || !!actingReminder" aria-label="其他通知状态">
             {{ additionalNotificationStates.find(tab => tab.value === notificationFilter)?.label || '其他状态' }}
+            <ToDooIcon class="todo-state-arrow" name="chevron" :size="13" />
           </AButton>
           <template #overlay>
             <AMenu aria-label="其他通知状态" :selected-keys="[notificationFilter]" @click="notificationFilterChanged($event.key)">
@@ -757,8 +861,9 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
           overlay-class-name="todo-ant-popup todo-notification-filter-popup"
           @open-change="notificationFiltersChanged"
         >
-          <AButton ref="notificationFilterTrigger" aria-label="打开通知筛选" :aria-expanded="notificationFiltersOpen">
-            <ToDooIcon name="filter" :size="16" />筛选{{ notificationFilterCount ? ' · ' + notificationFilterCount : '' }}
+          <AButton ref="notificationFilterTrigger" type="text" aria-label="打开通知筛选" title="筛选"
+            class="todo-notification-filter" :class="{ active: notificationFilterCount }" :aria-expanded="notificationFiltersOpen">
+            <ToDooIcon name="filter" :size="16" /><span>筛选{{ notificationFilterCount ? ' · ' + notificationFilterCount : '' }}</span>
           </AButton>
           <template #content>
             <form
@@ -816,69 +921,83 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
         </APopover>
       </div>
     </ToDooPageToolbar>
+    <div v-if="mergeSources && reminderPage?.nextCursor" class="todo-merge-progress" role="status">
+      {{ state.collectionLoading ? '正在合并' : '已合并' }} {{ reminders.length }} / {{ reminderPage.total }} 条提醒
+    </div>
+    <div v-if="notificationFilterCount" class="todo-applied-notification-filters" aria-label="当前通知筛选" role="group">
+      <span :title="appliedNotificationFilters">{{ appliedNotificationFilters }}</span>
+      <AButton type="link" size="small" :disabled="state.loading || markingAll || !!actingReminder"
+        @click="clearNotificationFilters">清除筛选</AButton>
+      <AButton v-if="canIncludeUnread && reminders.length" type="default" size="small"
+        :disabled="state.loading || state.busy || markingAll || !!actingReminder"
+        @click="markAll(true)">筛选结果标为已读</AButton>
+    </div>
     <section
       class="todo-panel todo-notifications-panel"
       :aria-label="notificationTabs.find((tab) => tab.value === notificationFilter)?.label + '提醒'"
     >
       <section
         v-for="group in notificationGroups"
-        :key="group.date"
+        :key="group.key"
         class="todo-notification-group"
       >
-        <ToDooSectionHeader :title="group.label" />
-        <article
-          v-for="r in group.items"
-          :key="r.id"
-          class="todo-notification"
-          :data-reminder-id="r.id"
-        >
-          <span class="todo-notification-icon"><ToDooIcon name="notifications" :size="18" /></span>
-          <div class="todo-notification-body">
-            <div class="todo-between todo-notification-heading">
-              <h2>{{ r.title || '行动提醒' }}</h2>
-              <span
-                v-if="notificationFilter === 'all'"
-                class="todo-badge"
-                :class="{ accent: r.userState === 'unread' }"
+        <h2 class="todo-notification-day">
+          <button type="button" :aria-expanded="group.expanded" :aria-label="group.label" :aria-description="group.items.length + ' 条提醒，' + group.unread + ' 条未读'"
+            @click="toggleReminderGroup(group.key)">
+            <ToDooIcon name="chevron" :size="14" />
+            <time v-if="group.date" :datetime="group.date" :title="group.date">{{ group.label }}</time>
+            <span v-else :title="group.label">{{ group.label }}</span>
+            <small>{{ group.items.length }} 条<template v-if="group.unread"> · {{ group.unread }} 未读</template></small>
+          </button>
+        </h2>
+        <div v-if="group.expanded" class="todo-notification-rows">
+          <article
+            v-for="r in group.items"
+            :key="r.id"
+            class="todo-notification"
+            :data-reminder-id="r.id"
+            :data-state="r.userState"
+          >
+            <span class="todo-notification-icon" :data-kind="isHistorySummary(r) ? 'history' : r.sourceType">
+              <ToDooIcon :name="isHistorySummary(r) ? 'clock' :
+                { task: 'taskModule', habit: 'habits', anniversary: 'anniversaries' }[r.sourceType]" :size="18" />
+            </span>
+            <div class="todo-notification-body">
+              <div class="todo-notification-heading">
+                <h3>{{ r.title || '行动提醒' }}</h3>
+                <span
+                  v-if="notificationFilter === 'all'"
+                  class="todo-reminder-state"
+                  :class="{ 'todo-loading-sr-only': r.userState === 'unread' }"
+                  >{{
+                    {
+                      unread: '未读',
+                      read: '已读',
+                      acknowledged: '已确认',
+                      dismissed: '已忽略',
+                      snoozed: '稍后提醒',
+                    }[r.userState]
+                  }}</span
+                >
+              </div>
+              <p v-if="r.message?.trim() && r.message.trim() !== (r.title || '行动提醒').trim()">
+                {{ r.message }}
+              </p>
+              <small class="todo-muted todo-notification-meta"
                 >{{
-                  {
-                    unread: '未读',
-                    read: '已读',
-                    acknowledged: '已确认',
-                    dismissed: '已忽略',
-                    snoozed: '稍后提醒',
-                  }[r.userState]
-                }}</span
+                  isHistorySummary(r)
+                    ? '历史汇总提醒'
+                    : { task: '任务提醒', habit: '习惯提醒', anniversary: '纪念日提醒' }[r.sourceType]
+                }}
+                ·
+                <time :datetime="r.scheduledAt" :title="reminderFormat.full.format(new Date(r.scheduledAt))">{{ reminderTime(r.scheduledAt, group.date) }}</time>
+                <template v-if="r.snoozedUntil"> · 稍后 <time :datetime="r.snoozedUntil">{{ reminderTime(r.snoozedUntil, group.date) }}</time></template></small
               >
             </div>
-            <p v-if="r.message?.trim() && r.message.trim() !== (r.title || '行动提醒').trim()">
-              {{ r.message }}
-            </p>
-            <small class="todo-muted"
-              >{{
-                isHistorySummary(r)
-                  ? '历史汇总提醒'
-                  : { task: '任务提醒', habit: '习惯提醒', anniversary: '纪念日提醒' }[r.sourceType]
-              }}
-              ·
-              {{
-                new Date(r.scheduledAt).toLocaleString('zh-CN', {
-                  timeZone: state.snapshot?.settings.timeZone,
-                })
-              }}{{
-                r.snoozedUntil
-                  ? ' · 稍后 ' +
-                    new Date(r.snoozedUntil).toLocaleString('zh-CN', {
-                      timeZone: state.snapshot?.settings.timeZone,
-                    })
-                  : ''
-              }}</small
-            >
-            <div class="todo-actions todo-top-gap todo-notification-actions">
+            <div class="todo-actions todo-notification-actions">
               <AButton
                 v-if="!isHistorySummary(r)"
-                type="link"
-                class="todo-link"
+                type="text"
                 :disabled="markingAll || !!actingReminder"
                 @click="openReminder(r)"
                 >{{
@@ -887,8 +1006,8 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
               >
               <AButton
                 v-if="r.userState === 'unread' || r.userState === 'read'"
-                type="link"
-                class="todo-link"
+                type="text"
+                class="todo-notification-confirm"
                 title="确认仅处理提醒，不会自动完成对应事项。"
                 aria-description="确认仅处理提醒，不会自动完成对应事项。"
                 :disabled="state.loading || markingAll || !!actingReminder"
@@ -899,6 +1018,7 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
                 ><AButton
                   type="text"
                   size="small"
+                  class="todo-notification-more"
                   aria-label="更多提醒操作"
                   :disabled="state.loading || markingAll || !!actingReminder"
                   ><ToDooIcon name="more" :size="17" /></AButton
@@ -918,18 +1038,21 @@ defineExpose({ createReview, markAll, markingAll, actingReminder });
                 ></ADropdown
               >
             </div>
-          </div>
-        </article>
+          </article>
+        </div>
       </section>
       <AEmpty
         v-if="!reminders.length"
         class="todo-empty"
         :description="
+          notificationFilterCount ? '没有符合筛选条件的提醒' :
           notificationFilter === 'unread' ? '当前没有未读提醒' : '这个状态下暂时没有提醒'
         "
       >
+        <AButton v-if="notificationFilterCount" :disabled="state.loading || markingAll || !!actingReminder"
+          @click="clearNotificationFilters">清除筛选并查看提醒</AButton>
         <AButton
-          v-if="notificationFilter !== 'all'"
+          v-else-if="notificationFilter !== 'all'"
           :disabled="state.loading || markingAll || !!actingReminder"
           @click="notificationFilterChanged('all')"
           >查看全部提醒</AButton

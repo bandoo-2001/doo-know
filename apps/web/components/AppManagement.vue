@@ -4,17 +4,11 @@ import { asyncPanel } from '../async-panel';
 import type { WorkspaceRoute } from '../navigation';
 import AppSectionNav from './AppSectionNav.vue';
 import './settings/settings.css';
-const StorageSettings = asyncPanel(() => import('./StorageSettings.vue'));
-const OrganizationOperations = asyncPanel(() => import('./settings/OrganizationOperations.vue'));
-const TransferPanel = asyncPanel(() => import('./settings/TransferPanel.vue'));
 const ShareManagement = asyncPanel(() => import('./settings/ShareManagement.vue'));
 const ResourcePublication = asyncPanel(() => import('./ResourcePublication.vue'));
 defineProps<{ destination: WorkspaceRoute }>();
 const emit = defineEmits<{
   go: [route: WorkspaceRoute];
-  settings: [id: string];
-  open: [id: string];
-  changed: [];
 }>();
 const panel = ref<{ hasUnsavedChanges?(): boolean; requestLeave?(): boolean }>();
 defineExpose({
@@ -24,23 +18,9 @@ defineExpose({
 </script>
 <template>
   <section class="app-section-page app-management settings-workspace">
-    <AppSectionNav
-      :destination="destination"
-      @go="emit('go', $event)"
-      @settings="emit('settings', $event)"
-    />
+    <AppSectionNav :destination="destination" @go="emit('go', $event)" />
     <div class="settings-stack">
-      <template v-if="destination.tool === 'storage'">
-        <section class="settings-card"><StorageSettings /></section>
-        <OrganizationOperations ref="panel" @changed="emit('changed')" />
-      </template>
-      <TransferPanel
-        v-else-if="destination.tool === 'transfer'"
-        ref="panel"
-        @open-note="emit('open', $event)"
-        @changed="emit('changed')"
-      />
-      <ShareManagement v-else-if="destination.tool === 'shares'" ref="panel" />
+      <ShareManagement v-if="destination.tool === 'shares'" ref="panel" />
       <ResourcePublication
         v-else-if="destination.tool === 'folders'"
         ref="panel"

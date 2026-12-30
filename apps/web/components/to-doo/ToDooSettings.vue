@@ -5,6 +5,7 @@ import { toDooContextEntries } from '../../to-doo-context-navigation';
 import SettingsTabs from '../settings/SettingsTabs.vue';
 import ToDooDisclosure from './ToDooDisclosure.vue';
 import ToDooFormLayout from './ToDooFormLayout.vue';
+import ToDooCalendarExchange from './ToDooCalendarExchange.vue';
 import ToDooWatchPairing from './ToDooWatchPairing.vue';
 import {
   Alert as AAlert,
@@ -1499,6 +1500,7 @@ defineExpose({
                     </AButton>
                   </div>
                 </div>
+                <ToDooCalendarExchange :model="model" :busy="busy" :run="work" />
                 <ToDooDisclosure
                   class="todo-connection-disclosure"
                   :open="!!feed || !!feedName || !!feedLists.length || feedDescription"

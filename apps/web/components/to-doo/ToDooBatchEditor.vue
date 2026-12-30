@@ -117,7 +117,7 @@ async function save() {
     :footer="null"
     :mask-closable="false"
     :closable="false"
-    wrap-class-name="todo-ant-modal"
+    wrap-class-name="todo-ant-modal todo-batch-modal"
     title="批量编辑任务"
     @cancel="emit('close')"
   >
@@ -141,7 +141,7 @@ async function save() {
       >
       <section class="todo-form-section">
         <h3>常用修改</h3>
-        <div class="todo-form-grid">
+        <div class="todo-form-grid todo-paired-fields">
           <div class="todo-form">
             <ACheckbox class="todo-checkbox" v-model:checked="enabled.priority">优先级</ACheckbox>
             <ToDooTaskValueSelect v-if="enabled.priority" kind="priority" v-model="patch.priority" aria-label="批量优先级" />

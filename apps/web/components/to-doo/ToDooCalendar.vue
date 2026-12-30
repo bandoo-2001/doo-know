@@ -47,6 +47,7 @@ const props = defineProps<{
   view?: 'week' | 'month';
   timeline?: boolean;
   contextualNavigation?: boolean;
+  toolbarTarget?: HTMLElement;
 }>();
 const emit = defineEmits<{
   open: [item: ToDooItem];
@@ -64,7 +65,7 @@ const state = props.model.state,
   mobilePresentation = ref('agenda'),
   showEmptyDates = ref(false),
   showExternal = ref(true),
-  showHabits = ref(!props.timeline),
+  showHabits = ref(false),
   showAnniversaries = ref(true),
   planTime = ref('09:00'),
   includeDependents = ref(false);
@@ -315,13 +316,14 @@ const itemByOccurrence = computed(() => {
 function itemFor(id: string | null) {
   return id ? itemByOccurrence.value.get(id) : undefined;
 }
-let blockOpen = 0,
-  calendarActive = true;
+let blockOpen = 0;
+const calendarActive = ref(true);
 onActivated(() => {
-  calendarActive = true;
+  calendarActive.value = true;
 });
 onDeactivated(() => {
-  calendarActive = false;
+  calendarActive.value = false;
+  displayOpen.value = false;
   scheduleDay.value = '';
   blockOpen++;
 });
@@ -332,7 +334,7 @@ function showTaskPicker() {
 function scheduledTask(date: string) {
   taskPicker.value = false;
   if (
-    !calendarActive ||
+    !calendarActive.value ||
     state.query.view !== 'calendar' ||
     anchor.value !== taskPickerAnchor.value
   ) {
@@ -595,7 +597,7 @@ async function preview() {
   if (!props.timeline && state.snapshot?.workspace && state.query.filter?.from) {
     const date = anchor.value, dataset = state.snapshot.datasetId;
     const loaded = await props.model.load({ ...state.query, filter: { ...state.filter }, cursor: undefined });
-    if (!loaded || !calendarActive || !planOpen.value || state.query.view !== 'calendar' ||
+    if (!loaded || !calendarActive.value || !planOpen.value || state.query.view !== 'calendar' ||
         date !== anchor.value || dataset !== state.snapshot?.datasetId) return;
   }
   const chosen = items.value
@@ -658,7 +660,7 @@ async function applyPlan() {
   const plan = JSON.parse(JSON.stringify(source)) as typeof source;
   const fingerprint = JSON.stringify(source), datasetId = state.snapshot?.datasetId,
     originalAnchor = anchor.value, originalView = props.view, originalTimeline = props.timeline;
-  const current = () => calendarActive && state.snapshot?.datasetId === datasetId &&
+  const current = () => calendarActive.value && state.snapshot?.datasetId === datasetId &&
     anchor.value === originalAnchor && props.view === originalView && props.timeline === originalTimeline &&
     state.preview === source && JSON.stringify(state.preview) === fingerprint;
   // The server's preview includes the task baselines for the entire verified
@@ -688,7 +690,7 @@ async function applyPlan() {
     // Saving may change plan blocks, recurrence and the verified graph. Never
     // reuse the old expected revisions, even when only one draft needed saving.
     if (savedDraft) {
-      if (state.snapshot?.datasetId === datasetId && calendarActive) {
+      if (state.snapshot?.datasetId === datasetId && calendarActive.value) {
         if (state.preview === source) state.preview = null;
         state.notice = '任务草稿已保存，请重新生成并确认安排预览';
       }
@@ -946,133 +948,134 @@ watch(
 );
 </script>
 <template>
-  <ToDooPageToolbar class="todo-calendar-toolbar" aria-label="日期与日历显示">
-    <div class="todo-actions">
-      <AButton
-        class="todo-icon-button"
-        html-type="button"
-        aria-label="上一周期"
-        @click="move(-1)"
-        type="text"
-      >
-        <ToDooIcon name="back" :size="16" />
-      </AButton>
-      <h2>
-        {{
-          timeline
-            ? anchor + ' 起的 ' + timelineLength / 7 + ' 周'
-            : view === 'week'
-              ? label(weekStart) + ' — ' + label(shiftToDooDate(weekStart, 6))
-              : anchor.slice(0, 4) + ' 年 ' + Number(anchor.slice(5, 7)) + ' 月'
-        }}
-      </h2>
-      <AButton
-        class="todo-icon-button"
-        html-type="button"
-        aria-label="下一周期"
-        @click="move(1)"
-        type="text"
-      >
-        <ToDooIcon name="chevron" :size="16" /></AButton
-      ><AButton
-        class="todo-button"
-        html-type="button"
-        @click="goToToday"
-        type="default"
-      >
-        今天
-      </AButton>
-    </div>
-    <div v-if="!timeline" class="todo-mobile-calendar-choice">
-      <ASegmented
-        aria-label="手机日历展示"
-        v-model:value="mobilePresentation"
-        :options="[
-          { label: '议程', value: 'agenda' },
-          { label: '网格', value: 'grid' },
-        ]"
-      />
-    </div>
-    <div class="todo-actions todo-calendar-tools">
-      <ASegmented
-        v-if="!timeline && !contextualNavigation"
-        aria-label="日历视图"
-        :value="view === 'week' ? 'week' : 'month'"
-        :options="[
-          { label: '周', value: 'week' },
-          { label: '月', value: 'month' },
-        ]"
-        @change="calendarViewChanged"
-      />
-      <APopover v-model:open="displayOpen" trigger="click" placement="bottomRight" overlay-class-name="todo-ant-popup todo-calendar-display-popup">
-        <AButton ref="displayTrigger" html-type="button" @keydown.esc.stop.prevent="closeDisplay" type="default" class="todo-button" aria-label="显示内容" title="显示内容" :aria-expanded="displayOpen">显示<span class="todo-calendar-long-label">内容</span></AButton>
-        <template #content>  <div class="todo-calendar-options todo-calendar-display-panel"
-          @keydown.capture="displayEscape.capture" @keydown="displayKeydown">
-    <label class="todo-calendar-jump"
-      >跳转日期<ToDooDateField
-        type="date"
-        aria-label="跳转日期"
-        :value="anchor"
-        :allow-clear="false"
-        @change="calendarDateChanged"
-    /></label>
-    <div class="todo-week-presentation" v-if="!timeline && view==='week'">
-      <span>周历网格</span>
-      <ASegmented aria-label="周历列数" v-model:value="weekMode" :options="[
-        {label:'自适应',value:'auto'},{label:'三日',value:'three'},{label:'宽列',value:'wide'}
-      ]"/>
-    </div>
-    <div class="todo-calendar-layers">
-      <ACheckbox v-if="!timeline" v-model:checked="showExternal" class="todo-checkbox"
-        >外部日历</ACheckbox
-      >
-      <ACheckbox v-model:checked="showHabits" class="todo-checkbox">习惯</ACheckbox>
-      <ACheckbox v-if="!timeline" v-model:checked="showAnniversaries" class="todo-checkbox"
-        >纪念日</ACheckbox
-      >
-      <ACheckbox v-if="shortScreen && !timeline && agenda?.clientWidth"
-        v-model:checked="showEmptyDates" class="todo-checkbox">空白日期</ACheckbox>
-    </div>
-    <template v-if="shortScreen">
-      <ToDooSelect
-        v-if="timeline && !contextualNavigation" aria-label="任务展示方式" value="timeline"
-        :show-search="false" :options="timelineOptions"
-        @change="emit('task-view', $event as 'tasks' | 'board' | 'matrix' | 'timeline')"
-      />
+  <Teleport v-if="calendarActive" :to="toolbarTarget" :disabled="!toolbarTarget">
+    <ToDooPageToolbar class="todo-calendar-toolbar" aria-label="日期与日历显示">
       <div class="todo-actions">
-        <AButton @click="reserveTime">＋ 预留时间</AButton>
-        <AButton @click="displayOpen=false; planOpen=true">连续安排</AButton>
+        <AButton
+          class="todo-icon-button"
+          html-type="button"
+          aria-label="上一周期"
+          @click="move(-1)"
+          type="text"
+        >
+          <ToDooIcon name="back" :size="16" />
+        </AButton>
+        <h2 v-if="timeline" :aria-label="anchor + ' 起的 ' + timelineLength / 7 + ' 周'">
+          <span class="todo-timeline-period-wide">{{ anchor }} 起的 {{ timelineLength / 7 }} 周</span>
+          <span class="todo-timeline-period-short">{{ anchor.slice(5).replace('-', '/') }} 起</span>
+        </h2>
+        <h2 v-else-if="view === 'week'" :title="label(weekStart) + ' — ' + label(shiftToDooDate(weekStart, 6))">
+          {{ weekStart.slice(5).replace('-', '/') }} – {{ shiftToDooDate(weekStart, 6).slice(5).replace('-', '/') }}
+        </h2>
+        <h2 v-else>{{ anchor.slice(0, 4) }} 年 {{ Number(anchor.slice(5, 7)) }} 月</h2>
+        <AButton
+          class="todo-icon-button"
+          html-type="button"
+          aria-label="下一周期"
+          @click="move(1)"
+          type="text"
+        >
+          <ToDooIcon name="chevron" :size="16" /></AButton
+        ><AButton
+          class="todo-button"
+          html-type="button"
+          @click="goToToday"
+          type="default"
+        >
+          今天
+        </AButton>
       </div>
-    </template>
-    <span>显示时区：{{ state.snapshot?.settings.timeZone }}</span>
-    <AButton type="text" @click="closeDisplay">关闭</AButton></div></template>
-      </APopover>
-      <AButton
-        v-if="!timeline"
-        class="todo-button"
-        html-type="button"
-        type="default"
-        aria-label="安排已有任务"
-        title="安排已有任务"
-        @click="showTaskPicker"
-        >安排<span class="todo-calendar-long-label">已有任务</span></AButton
-      >
-      <ASegmented
-        v-if="shortScreen && timeline"
-        aria-label="时间线跨度"
-        :value="timelineLength"
-        :options="[{ label: '一周', value: 7 }, { label: '四周', value: 28 }]"
-        @change="chosenLength = $event === 7 ? 7 : 28"
-      />
-      <AButton v-if="!shortScreen" class="todo-button" html-type="button" type="default" aria-label="＋ 预留时间" title="预留时间" @click="reserveTime"><span class="todo-calendar-long-label">＋ </span>预留<span class="todo-calendar-long-label">时间</span></AButton>
-      <ADropdown v-if="!shortScreen" :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
-        <AButton html-type="button" type="text" aria-label="日历工具" title="更多日历工具"><ToDooIcon name="more" :size="18" /></AButton>
-        <template #overlay><AMenu :selectable="false">
-          <AMenuItem key="continuous" @click="planOpen = true">连续安排</AMenuItem>
-        </AMenu></template>
-      </ADropdown>
-    </div>
-  </ToDooPageToolbar>
+      <div v-if="!timeline" class="todo-mobile-calendar-choice">
+        <ASegmented
+          aria-label="手机日历展示"
+          v-model:value="mobilePresentation"
+          :options="[
+            { label: '议程', value: 'agenda' },
+            { label: '网格', value: 'grid' },
+          ]"
+        />
+      </div>
+      <div class="todo-actions todo-calendar-tools">
+        <ASegmented
+          v-if="!timeline && !contextualNavigation"
+          aria-label="日历视图"
+          :value="view === 'week' ? 'week' : 'month'"
+          :options="[
+            { label: '周', value: 'week' },
+            { label: '月', value: 'month' },
+          ]"
+          @change="calendarViewChanged"
+        />
+        <APopover v-model:open="displayOpen" trigger="click" placement="bottomRight" overlay-class-name="todo-ant-popup todo-calendar-display-popup">
+          <AButton ref="displayTrigger" html-type="button" @keydown.esc.stop.prevent="closeDisplay" type="default" class="todo-button" aria-label="显示内容" title="显示内容" :aria-expanded="displayOpen"><span>显示<span class="todo-calendar-long-label">内容</span></span></AButton>
+          <template #content>  <div class="todo-calendar-options todo-calendar-display-panel"
+            @keydown.capture="displayEscape.capture" @keydown="displayKeydown">
+      <label class="todo-calendar-jump"
+        >跳转日期<ToDooDateField
+          type="date"
+          aria-label="跳转日期"
+          :value="anchor"
+          :allow-clear="false"
+          @change="calendarDateChanged"
+      /></label>
+      <div class="todo-week-presentation" v-if="!timeline && view==='week'">
+        <span>周历网格</span>
+        <ASegmented aria-label="周历列数" v-model:value="weekMode" :options="[
+          {label:'自适应',value:'auto'},{label:'三日',value:'three'},{label:'宽列',value:'wide'}
+        ]"/>
+      </div>
+      <div class="todo-calendar-layers">
+        <ACheckbox v-if="!timeline" v-model:checked="showExternal" class="todo-checkbox"
+          >外部日历</ACheckbox
+        >
+        <ACheckbox v-if="timeline" v-model:checked="showHabits" class="todo-checkbox">习惯</ACheckbox>
+        <ACheckbox v-if="!timeline" v-model:checked="showAnniversaries" class="todo-checkbox"
+          >纪念日</ACheckbox
+        >
+        <ACheckbox v-if="shortScreen && !timeline && agenda?.clientWidth"
+          v-model:checked="showEmptyDates" class="todo-checkbox">空白日期</ACheckbox>
+      </div>
+      <template v-if="shortScreen">
+        <ToDooSelect
+          v-if="timeline && !contextualNavigation" aria-label="任务展示方式" value="timeline"
+          :show-search="false" :options="timelineOptions"
+          @change="emit('task-view', $event as 'tasks' | 'board' | 'matrix' | 'timeline')"
+        />
+        <div class="todo-actions">
+          <AButton v-if="timeline" @click="reserveTime">＋ 预留时间</AButton>
+          <AButton @click="displayOpen=false; planOpen=true">连续安排</AButton>
+        </div>
+      </template>
+      <span>显示时区：{{ state.snapshot?.settings.timeZone }}</span>
+      <AButton type="text" @click="closeDisplay">关闭</AButton></div></template>
+        </APopover>
+        <AButton
+          v-if="!timeline"
+          class="todo-button"
+          html-type="button"
+          type="default"
+          aria-label="安排已有任务"
+          title="安排已有任务"
+          @click="showTaskPicker"
+          ><span>安排<span class="todo-calendar-long-label">已有任务</span></span></AButton
+        >
+        <ASegmented
+          v-if="shortScreen && timeline"
+          aria-label="时间线跨度"
+          :value="timelineLength"
+          :options="[{ label: '一周', value: 7 }, { label: '四周', value: 28 }]"
+          @change="chosenLength = $event === 7 ? 7 : 28"
+        />
+        <AButton v-if="!shortScreen || !timeline" class="todo-button" html-type="button" type="default" aria-label="＋ 预留时间" title="预留时间" @click="reserveTime"><span><span class="todo-calendar-long-label">＋ </span>预留<span class="todo-calendar-long-label">时间</span></span></AButton>
+        <ADropdown v-if="!shortScreen" :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
+          <AButton html-type="button" type="text" aria-label="日历工具" title="更多日历工具"><ToDooIcon name="more" :size="18" /></AButton>
+          <template #overlay><AMenu :selectable="false">
+            <AMenuItem key="continuous" @click="planOpen = true">连续安排</AMenuItem>
+          </AMenu></template>
+        </ADropdown>
+      </div>
+    </ToDooPageToolbar>
+  </Teleport>
 
   <div v-if="state.preview" class="todo-plan-preview todo-panel">
     <div class="todo-panel-header">
@@ -1551,7 +1554,7 @@ watch(
     </AModal>
   </template>
   <div
-    v-if="showHabits && state.snapshot?.habits?.some((h) => !h.deletedAt)"
+    v-if="timeline && showHabits && state.snapshot?.habits?.some((h) => !h.deletedAt)"
     class="todo-calendar-habits todo-panel"
   >
     <div class="todo-between">
@@ -1613,17 +1616,20 @@ watch(
         >联动调整后续安排</ACheckbox
       ><span class="todo-muted todo-small"
         >拖动先预览，确认后更新。按当前任务顺序安排至 {{ anchor }}，最多 20 项</span
-      ><ToDooDateField v-model="planTime" type="time" aria-label="连续安排开始时间" /><AButton
-        class="todo-button"
-        html-type="button"
-        :disabled="state.busy || state.loading || !planTime"
-        :loading="state.busy"
-        @click="preview"
-        type="default"
-      >
-        预览连续安排
-      </AButton>
-      <AButton :disabled="state.busy || !!state.pendingMutation" @click="planOpen = false">取消</AButton>
+      ><ToDooDateField v-model="planTime" type="time" aria-label="连续安排开始时间" />
+      <div class="todo-ant-modal-actions">
+        <AButton
+          class="todo-button"
+          html-type="button"
+          :disabled="state.busy || state.loading || !planTime"
+          :loading="state.busy"
+          @click="preview"
+          type="default"
+        >
+          预览连续安排
+        </AButton>
+        <AButton :disabled="state.busy || !!state.pendingMutation" @click="planOpen = false">取消</AButton>
+      </div>
     </div>
   </AModal>
 </template>

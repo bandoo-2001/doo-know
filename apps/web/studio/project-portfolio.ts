@@ -1,3 +1,4 @@
+import { projectTaskIds } from './project-agenda';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import type { Project } from './project-agenda';
@@ -34,7 +35,8 @@ export function projectPortfolio(
     hourCycle: 'h23',
     timeZone: zone,
   }).format(now);
-  const related = new Set(projects.flatMap((p) => p.tasks));
+  const linked = new Map(projects.map((p) => [p.id, projectTaskIds(p, data?.tasks)]));
+  const related = new Set([...linked.values()].flatMap((ids) => [...ids]));
   const records = new Map(
     data?.tasks
       .filter((t) => related.has(t.id) && !t.deletedAt && !t.archivedAt)
@@ -120,7 +122,7 @@ export function projectPortfolio(
     for (const line of p.journal) progress = latest(progress, line);
     for (const id of p.notes) progress = latest(progress, notes.get(id));
     const open: Action[] = [];
-    for (const id of new Set(p.tasks)) {
+    for (const id of linked.get(p.id)!) {
       progress = latest(progress, taskProgress.get(id));
       for (const action of nextByTask.get(id) || []) open.push(action);
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount } from 'vue';
 import type { AiTurn } from '../../../../shared/ai-contracts';
-import type { OrganizationOperation } from '../../../../shared/organization-contracts';
+import { referenceIssueMessage, type OrganizationOperation } from '../../../../shared/organization-contracts';
 import { api, ApiError } from '../../api';
 import { createDraftStore, type DraftScope } from '../../drafts';
 import { prepareOperationPreviews, withOperationPreviews } from '../../diagrams/operation-previews';
@@ -13,7 +13,7 @@ const props = defineProps<{
   ticket: string;
   locked: boolean;
 }>();
-const emit = defineEmits<{ refresh: []; busy: [value: boolean] }>();
+const emit = defineEmits<{ refresh: [];busy:[value:boolean];activity:[label:string,id:string,state:string] }>();
 type Move = { action: { noteId: string }; from: string; to: string };
 type Preview = { selection?: string; moves: Move[]; skipped: string[] };
 type Change = { id: string; from: string; to: string; delta: string };
@@ -139,6 +139,7 @@ async function follow(current: OrganizationOperation, intent: Pending) {
         if (!operation.value) review.value = undefined;
         notice.value = '已移动选中的笔记。需要取消时请先撤销移动，再处理标题和标签。';
       }
+      emit('activity',notice.value,intent.requestId,'done');
       emit('refresh');
       return;
     }
@@ -146,7 +147,9 @@ async function follow(current: OrganizationOperation, intent: Pending) {
       pending.value = undefined;
       undoId.value = '';
       if (!intent.undoOf) review.value = undefined;
+      emit('activity','移动操作未完成',intent.requestId,'failed');
       const code = current.error?.code;
+      if (code === 'UNSUPPORTED_REFERENCE') throw Error(referenceIssueMessage(current.error?.reference));
       throw Error((code && failure[code]) || code || '操作未完成，请重新核对');
     }
     if (current.status === 'needs_reconciliation')

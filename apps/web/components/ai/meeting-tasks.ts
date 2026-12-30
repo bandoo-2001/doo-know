@@ -17,6 +17,12 @@ type Resolution = {
   replayed?: boolean;
 };
 export type Proposal = AiTask & {
+  estimate?: number | string;
+  priority?: 'none' | 'low' | 'normal' | 'high';
+  planDate?: string;
+  listId?: string;
+  parentSlot?: number;
+  taskId?: string;
   slot: number;
   checked: boolean;
   created: boolean;
@@ -24,14 +30,35 @@ export type Proposal = AiTask & {
   match: Resolution;
 };
 export function proposedTasks(turn: AiTurn): Proposal[] {
-  return turn.tasks.map((v, slot) => ({
+  const result: Proposal[] = turn.tasks.map((v, slot) => ({
     ...v,
+    parentSlot:
+      v.parentSlot !== undefined &&
+      v.parentSlot < slot &&
+      turn.tasks[v.parentSlot]?.parentSlot === undefined
+        ? v.parentSlot
+        : undefined,
     slot,
+    priority: 'none' as const,
     checked: true,
     created: false,
     requestId: 'ai-' + turn.id + '-' + slot,
     match: {},
   }));
+  for (const done of turn.completedTasks || []) {
+    const target = result.find((v) => v.slot === done.slot);
+    const values = {
+      slot: done.slot,
+      created: true,
+      taskId: done.id,
+      title: done.title,
+      checked: false,
+      parentSlot: turn.completedTasks?.find((v) => v.id === done.parent)?.slot,
+    };
+    if (target) Object.assign(target, values);
+    else result.push({ ...values, requestId: 'ai-' + turn.id + '-' + done.slot, match: {} });
+  }
+  return result.sort((a, b) => a.slot - b.slot);
 }
 export function meetingItem(turn: AiTurn, item: Proposal) {
   const cited = turn.sources.find((s) => s.index === item.source);
@@ -81,6 +108,7 @@ type Review = {
 function accept(item: Proposal, resolution: Resolution) {
   item.match = resolution;
   item.created = !!resolution.task;
+  if (resolution.task) item.taskId = resolution.task.id;
 }
 /** One server-bound owner/library/dataset per mounted answer. Never silently
  * rebind an open proposal following logout or a workspace switch. */

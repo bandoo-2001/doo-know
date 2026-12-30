@@ -4,14 +4,11 @@ import type { WorkspaceRoute } from '../navigation';
 import { sectionGroup } from '../studio/pages';
 import Icon from './Icon.vue';
 const props = defineProps<{ destination: WorkspaceRoute; backLabel?: string }>();
-const emit = defineEmits<{ go: [next: WorkspaceRoute]; settings: [id: string] }>();
+const emit = defineEmits<{ go: [next: WorkspaceRoute] }>();
 const compactLabels: Record<string, string> = {
   公开范围: '概览',
   分享链接: '链接',
   已发布目录: '目录',
-  文件检查: '检查',
-  图片识别: '识别',
-  存储与整理: '整理',
 };
 const group = computed(() => sectionGroup(props.destination));
 </script>
@@ -19,7 +16,7 @@ const group = computed(() => sectionGroup(props.destination));
   <header class="app-section-head">
     <div class="app-heading studio-head">
       <button type="button" class="back-apps" @click="emit('go', {})">
-        <Icon name="back" :size="15" />{{ backLabel || '应用' }}
+        <Icon name="back" :size="15" />{{ backLabel || '返回' }}
       </button>
       <h1>{{ group.title }}</h1>
       <div class="app-actions"><slot /></div>
@@ -28,7 +25,7 @@ const group = computed(() => sectionGroup(props.destination));
       v-if="group.tabs.length"
       :aria-label="group.title + '功能'"
       class="app-section-tabs"
-      :class="{ 'compact-tabs': destination.app === 'blog' || destination.app === 'library' }"
+      :class="{ 'compact-tabs': destination.app === 'blog' }"
     >
       <button
         v-for="tab in group.tabs"
@@ -53,15 +50,6 @@ const group = computed(() => sectionGroup(props.destination));
         @click="emit('go', { app: 'to-doo', appSection: 'stats' })"
       >
         统计与复盘
-      </button>
-      <button
-        v-if="destination.app === 'library'"
-        type="button"
-        title="库设置"
-        aria-label="库设置"
-        @click="emit('settings', 'library')"
-      >
-        <Icon name="settings" :size="16" /><span class="full">库设置</span>
       </button>
     </nav>
   </header>

@@ -12,6 +12,8 @@ const filter = z
     project: z.uuid().optional(),
     note: z.string().min(1).max(128).optional(),
     plan: z.uuid().optional(),
+    pending: z.boolean().optional(),
+    topic: z.string().min(1).max(128).optional(),
     from: z.iso.datetime().optional(),
     until: z.iso.datetime().optional(),
     offset: z.int().nonnegative().default(0),
@@ -57,6 +59,12 @@ export function searchHistory(
         FROM ai_threads t JOIN ai_turns a ON t.owner=a.owner AND t.id=a.thread
         JOIN ai_thread_libraries l ON l.owner=t.owner AND l.thread=t.id AND l.scope=@scope
         WHERE t.owner=@owner
+          AND (@topic IS NULL OR EXISTS (SELECT 1 FROM ai_thread_options x
+                WHERE x.thread=t.id AND x.owner=t.owner AND x.topic=@topic))
+          AND (@pending=0 OR coalesce(
+            (SELECT r.pending FROM ai_answer_reviews r WHERE r.owner=t.owner AND r.thread=t.id AND r.seq=a.seq),
+            json_array_length(a.data,'$.tasks')>0 OR coalesce(json_array_length(a.data,'$.proposals'),0)>0
+          )=1)
           AND (@q='' OR (a.seq=1 AND instr(lower(t.title),lower(@q))>0)
             OR instr(lower(json_extract(a.data,'$.question')),lower(@q))>0
             OR instr(lower(json_extract(a.data,'$.answer')),lower(@q))>0)
@@ -89,6 +97,8 @@ export function searchHistory(
         until: query.until ?? null,
         note: query.note ?? null,
         project: query.project ?? null,
+        topic: query.topic ?? null,
+        pending: Number(!!query.pending),
         plan: query.plan ?? null,
         limit: pageSize + 1,
         offset: query.offset,

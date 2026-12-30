@@ -183,7 +183,7 @@
   min-width: 94px;
 }
 .todo-task-properties-menu .ant-dropdown-menu {
-  width: 220px;
+  width: 184px;
   max-height: min(560px, calc(100dvh - 40px));
   padding: 6px;
   overflow-y: auto;
@@ -203,6 +203,13 @@
 .todo-task-properties-menu .ant-dropdown-menu-title-content > svg {
   color: var(--todo-muted);
 }
+.todo-detail-actions-menu .ant-dropdown-menu {
+  min-width: 152px;
+}
+.todo-detail-actions-menu .ant-dropdown-menu-item-danger {
+  border-top: 1px solid var(--todo-line);
+  margin-top: 4px;
+}
 
 /* One continuous surface joins the create action to its draft menu. */
 .to-doo-workspace .todo-actions .todo-task-create-actions {
@@ -212,8 +219,8 @@
   isolation: isolate;
 }
 .to-doo-workspace .todo-task-create-actions > .ant-btn {
-  height: var(--todo-control-height);
-  min-height: var(--todo-control-height);
+  height: var(--todo-button-height);
+  min-height: var(--todo-button-height);
   margin: 0;
   padding-block: 0;
 }
@@ -248,7 +255,7 @@
 
 /* Outline arrows share the same SVG geometry and their controls' actual center. */
 .to-doo-workspace .todo-task-list-panel .todo-task-group-heading {
-  padding-block: 8px;
+  padding-block: 2px;
 }
 .to-doo-workspace .todo-task-list-panel .todo-group-toggle.ant-btn {
   min-height: var(--todo-icon-button-size);
@@ -408,4 +415,43 @@
   .todo-task-display-popup .todo-task-display-form {
     max-height: calc(100dvh - 80px);
   }
+}
+
+@media (max-width: 600px) {
+  .todo-property-modal .todo-property-heading { gap: 8px; }
+  .todo-property-modal .todo-property-heading-icon { width: 30px; height: 30px; border-radius: 8px; }
+  .todo-property-modal .todo-property-heading-icon svg { width: 17px; height: 17px; }
+  .todo-property-modal .todo-property-intro { margin: 0 0 10px; }
+  .todo-property-modal .ant-modal .ant-modal-body { max-height: none; }
+  .todo-property-modal .todo-form,
+  .todo-property-modal .todo-notes,
+  .todo-property-modal fieldset.todo-detail-options,
+  .todo-property-modal .todo-fieldset { gap: 10px; }
+  .todo-property-modal .todo-plan-editor { padding-block: 0 8px; }
+  .todo-property-modal .todo-form .ant-checkbox-wrapper { padding-block: 4px; }
+  .todo-property-modal .todo-reminder-editor { padding: 8px; }
+  .todo-property-modal .todo-reminder-editor > .todo-between { margin-bottom: 8px; gap: 6px; }
+  .todo-property-modal .todo-property-footer {
+    margin: 0;
+    gap: 6px 8px;
+    padding-top: 8px;
+  }
+  .todo-property-modal .todo-property-footer > span { margin: 0; }
+  .todo-property-modal .todo-property-footer > .ant-btn { flex: 1; margin: 0; padding-inline: 6px; }
+  .todo-task-display-popup .todo-task-display-form {
+    max-height: min(610px, calc(var(--todo-visible-height, 100dvh) - 116px));
+  }
+  .todo-task-display-heading { padding: 10px 12px; gap: 8px; }
+  .todo-task-display-popup .todo-task-display-heading span { display: none; }
+  .todo-task-display-popup .todo-task-display-options { padding: 10px 12px; gap: 10px; }
+  .todo-task-display-popup .todo-task-display-options > label:not(.ant-checkbox-wrapper) {
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .todo-task-display-popup .todo-display-completed { padding: 6px 8px; }
+  .todo-task-display-popup .todo-task-display-fields { gap: 2px 8px; padding-top: 4px; }
+  .todo-task-display-popup .todo-task-display-fields .ant-checkbox-wrapper { min-height: 32px; }
+  .todo-task-display-popup .todo-task-management-options { padding-top: 6px; }
+  .todo-task-display-popup .todo-task-display-section-label { margin: 2px 0; }
+  .todo-task-display-popup .todo-task-display-footer { padding: 8px 12px; }
 }

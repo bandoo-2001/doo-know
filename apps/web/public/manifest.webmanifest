@@ -6,7 +6,16 @@
   "lang": "zh-CN",
   "start_url": "/",
   "scope": "/",
-  "share_target": { "action": "/receive-share", "method": "POST", "enctype": "application/x-www-form-urlencoded", "params": { "title": "title", "text": "text", "url": "url" } },
+  "share_target": {
+    "action": "/receive-share", "method": "POST", "enctype": "multipart/form-data",
+    "params": {
+      "title": "title", "text": "text", "url": "url",
+      "files": [{ "name": "materials", "accept": [
+        "image/png", "image/jpeg", "image/webp", "application/pdf",
+        "text/plain", "text/markdown", "text/csv", ".docx", ".xlsx", ".pptx"
+      ] }]
+    }
+  },
   "display": "standalone",
   "background_color": "#f7f9ff",
   "theme_color": "#4566c6",

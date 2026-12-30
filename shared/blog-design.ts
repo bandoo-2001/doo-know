@@ -119,8 +119,6 @@ export function defaultBlogDesign(): BlogDesign {
       { id: 'featured', kind: 'featured', title: '精选文章', enabled: true, limit: 3 },
       { id: 'latest', kind: 'latest', title: '最近更新', enabled: true, limit: 6 },
       { id: 'collections', kind: 'collections', title: '专题合集', enabled: true, limit: 6 },
-      { id: 'projects', kind: 'projects', title: '我的项目', enabled: true, limit: 6 },
-      { id: 'links', kind: 'links', title: '友情链接', enabled: true, limit: 12 },
     ],
     collections: [],
     projects: [],

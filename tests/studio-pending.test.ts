@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { newField, newTable } from '../apps/web/studio/mini';
 import { makePending, restorePending } from '../apps/web/studio/studio-draft';
 import { emptyStudio } from '../shared/studio';
 import { rebaseStudio, studioChanges } from '../shared/studio-changes';
@@ -8,57 +7,55 @@ import { quoteMarkdown, parseQuoteTags } from '../apps/web/studio/quote-library'
 
 const scope = 'fixture';
 function example(count = 3) {
-  const a = emptyStudio(),
-    key = newField('名称'),
-    detail = newField('说明');
-  const table = newTable('资料', [key, detail]);
-  table.rows = Array.from({ length: count }, (_, i) => ({
+  const a = emptyStudio();
+  a.reading = Array.from({ length: count }, (_, i) => ({
     id: randomUUID(),
-    cells: { [key.id]: '项目' + i, [detail.id]: count > 4 ? 'Z'.repeat(12000) : '示例' },
+    name: '书' + i,
+    progress: 0,
+    source: 'source-' + i,
+    quotes: [{ text: count > 4 ? 'Z'.repeat(12000) : '示例', line: 0, comment: '' }],
   }));
-  a.databases = [{ id: randomUUID(), name: '资料库', tables: [table] }];
-  return { a, table, key, detail };
+  return a;
 }
 describe('per-record pending draft', () => {
-  it('keeps a six-megabyte table out of a one-row draft and replays once', () => {
-    const { a, key } = example(500),
+  it('keeps six megabytes of unchanged quotes out of a draft and replays once', () => {
+    const a = example(500),
       b = structuredClone(a);
-    const added = { id: randomUUID(), cells: { [key.id]: '补充' } };
-    b.databases[0].tables[0].rows.push(added);
+    const added = { id: randomUUID(), name: '补充', source: 'new', progress: 0, quotes: [] };
+    b.reading.push(added);
     const raw = JSON.stringify(makePending(scope, 1, a, b));
     expect(raw.length).toBeLessThan(1200);
     expect(raw).not.toContain('ZZZ');
     const restored = restorePending(scope, a, raw);
-    expect(restored.draft.databases[0].tables[0].rows.at(-1)).toEqual(added);
+    expect(restored.draft.reading.at(-1)).toEqual(added);
     const ack = restorePending(scope, b, raw);
-    expect(rebaseStudio(ack.original, ack.draft, b).data.databases[0].tables[0].rows).toHaveLength(
-      501,
-    );
+    expect(rebaseStudio(ack.original, ack.draft, b).data.reading).toHaveLength(501);
   });
-  it('keeps remote changes to other cells, detects conflicting changes and guards the scope', () => {
-    const { a, key, detail } = example(),
+  it('keeps remote progress, detects conflicting changes and guards the scope', () => {
+    const a = example(),
       b = structuredClone(a),
       server = structuredClone(a);
-    b.databases[0].tables[0].rows[1].cells[key.id] = '本地';
-    server.databases[0].tables[0].rows[1].cells[detail.id] = '远端说明';
+    b.reading[1].name = '本地';
+    server.reading[1].progress = 42;
     const raw = JSON.stringify(makePending(scope, 4, a, b));
     const { original, draft } = restorePending(scope, server, raw);
     const result = rebaseStudio(original, draft, server);
-    expect(result.data.databases[0].tables[0].rows[1].cells).toEqual({
-      [key.id]: '本地',
-      [detail.id]: '远端说明',
-    });
-    server.databases[0].tables[0].rows[1].cells[key.id] = '另改';
+    expect(result.data.reading[1]).toMatchObject({ name: '本地', progress: 42 });
+    server.reading[1].name = '另改';
     expect(rebaseStudio(original, draft, server).conflicts).toHaveLength(1);
     expect(() => restorePending('wrong', server, raw)).toThrow();
   });
-  it('restores table metadata, reordered and deleted rows, and old drafts', () => {
-    const { a } = example(),
+  it('does not silently discard edits to a retired section', () => {
+    const data = example();
+    const pending = makePending(scope, 1, data, data);
+    const changes = [{ target: { kind: 'rows' }, edits: [] }];
+    expect(() => restorePending(scope, data, JSON.stringify({ ...pending, changes }))).toThrow();
+  });
+  it('restores reordered and deleted entries, and old drafts', () => {
+    const a = example(),
       b = structuredClone(a);
-    const table = b.databases[0].tables[0];
-    b.databases[0].name = '新标题';
-    table.name = '第二版';
-    table.rows.reverse().pop();
+    b.reading[1].name = '第二版';
+    b.reading.reverse().pop();
     const restored = restorePending(scope, a, JSON.stringify(makePending(scope, 3, a, b)));
     expect(restored.original).toEqual(a);
     expect(restored.draft).toEqual(b);
@@ -66,7 +63,11 @@ describe('per-record pending draft', () => {
       restorePending(
         scope,
         a,
-        JSON.stringify({ version: 3, baseline: a, changes: studioChanges(a, b) }),
+        JSON.stringify({
+          version: 3,
+          baseline: { ...a, databases: [] },
+          changes: studioChanges(a, b),
+        }),
       ).draft,
     ).toEqual(b);
   });

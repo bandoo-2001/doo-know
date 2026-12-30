@@ -4,7 +4,6 @@ import { type Page } from '@playwright/test';
 import { test, expect } from '../support/browser-test';
 import { openStudio } from '../support/studio-navigation';
 import type { StudioSnapshot } from '../../shared/studio';
-import { newField, newTable } from '../../apps/web/studio/mini';
 
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
@@ -149,37 +148,29 @@ test('已推迟的版本可以从关于页检查并重新显示', async ({ page 
   await button(page, '重新显示更新提醒').click();
   await expect(button(page, '刷新到新版本')).toBeVisible();
 });
-test('大表修改断网后，只暂存增量并可刷新恢复', async ({ page }) => {
+test('项目修改断网后，只暂存增量并可刷新恢复', async ({ page }) => {
   const headers = await auth(page),
     prev = await get(page);
-  const id = randomUUID(),
-    n = newField('条目名'),
-    memo = newField('备注'),
-    t = newTable('压力样例', [n, memo]);
-  t.rows = Array.from({ length: 500 }, (_, i) => ({
-    id: randomUUID(),
-    cells: { [n.id]: '条目' + i, [memo.id]: 'Z'.repeat(12000) },
-  }));
-  const payload = {
-    ...prev,
-    data: { ...prev.data, databases: [...prev.data.databases, { id, name: '大表', tables: [t] }] },
-  };
-  expect((await page.request.put('/api/studio', { headers, data: payload })).ok()).toBe(true);
+  const id = randomUUID();
+  const project = { id, name: '断网恢复项目', notes: [], tasks: [], files: [], journal: [] };
+  prev.data.projects.push(project);
+  expect((await page.request.put('/api/studio', { headers, data: prev })).ok()).toBe(true);
   try {
-    await page.goto('/?view=apps&app=database&database=' + id + '&table=' + t.id);
-    await button(page, '录入记录').click();
-    await page.getByLabel('条目名', { exact: true }).fill('未提交小修改');
+    await page.goto('/?view=apps&app=projects&project=' + id);
+    await button(page, '写进展').click();
+    await page.getByLabel('工作日志内容', { exact: true }).fill('未提交小修改');
     await page.route('**/api/studio', (r) =>
       r.request().method() === 'PUT' ? r.abort() : r.continue(),
     );
-    await button(page, '保存记录').click();
+    await button(page, '添加日志').click();
     const problem = page.locator('.studio-recovery');
     await expect(problem).toContainText('本页已暂存');
     const raw = await page.evaluate(
       (scope) => sessionStorage.getItem('dooknow.studio.pending.v1:' + scope),
       prev.scope,
     );
-    expect(raw).toContain('未提交小修改');
+    expect(raw).toContain('noteId');
+    expect(raw).not.toContain('未提交小修改');
     expect(raw!.length).toBeLessThan(64000);
     page.once('dialog', (d) => d.accept());
     await page.reload();
@@ -187,12 +178,16 @@ test('大表修改断网后，只暂存增量并可刷新恢复', async ({ page 
     await page.unroute('**/api/studio');
     await button(page, '重试保存').click();
     await expect(problem).not.toBeVisible();
-    const rows = (await get(page)).data.databases.find((x) => x.id === id)!.tables[0].rows;
-    expect(rows).toHaveLength(501);
-    expect(rows.filter((r) => r.cells[n.id] === '未提交小修改')).toHaveLength(1);
+    const saved = (await get(page)).data.projects.find((p) => p.id === id)!;
+    expect(saved.journal).toHaveLength(1);
+    expect(saved.notes).toContain(saved.journal[0].noteId);
+    expect(
+      (await (await page.request.get('/api/notes/' + saved.journal[0].noteId)).json()).content,
+    ).toContain('未提交小修改');
   } finally {
+    await page.unroute('**/api/studio');
     const data = await get(page);
-    data.data.databases = data.data.databases.filter((db) => db.id !== id);
+    data.data.projects = data.data.projects.filter((p) => p.id !== id);
     await page.request.put('/api/studio', { headers, data });
   }
 });

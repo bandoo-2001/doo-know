@@ -5,6 +5,7 @@ import { frontmatterRange } from '../../../shared/frontmatter-range';
 import DOMPurify from 'dompurify';
 import type { TreeEntry, NoteDocument } from '../../../shared/contracts';
 import { api } from '../api';
+import type { Studio } from '../../../shared/studio';
 import Icon from './Icon.vue';
 import { asyncPanel } from '../async-panel';
 const OfficePdf = asyncPanel(() => import('./OfficePdf.vue'));
@@ -39,7 +40,10 @@ const found = computed(() =>
   ),
 );
 const entry = computed(() => choices.value.find((e) => e.id === selected.value));
+const loadedVersion = ref<string>();
 const bytes = shallowRef<ArrayBuffer>();
+const archiving = ref(false),
+  archiveMessage = ref('');
 const body = ref<HTMLElement>(),
   quote = ref(''),
   line = ref(1),
@@ -68,8 +72,10 @@ watch(selected, async (id, last) => {
   if (body.value && last) scroll.set(last, body.value.scrollTop);
   request?.abort();
   const source = entry.value;
+  loadedVersion.value = source?.updatedAt;
   bytes.value = undefined;
   quote.value = '';
+  archiveMessage.value = '';
   html.value = '';
   failure.value = '';
   loading.value = false;
@@ -139,6 +145,39 @@ function capture() {
   line.value = start + offset;
   quote.value = selection.toString().trim();
 }
+async function saveQuote() {
+  const target = entry.value;
+  const text = quote.value;
+  if (!target?.id || !text || text.length > 16384 || archiving.value) return;
+  const source = target.id;
+  const sourceVersion = loadedVersion.value;
+  const path = '/api/studio/reading?' + new URLSearchParams({ source, context: '1' });
+  const position = bytes.value ? pdfPage.value : line.value;
+  archiving.value = true;
+  archiveMessage.value = '';
+  try {
+    // Add a quote to the existing source without changing its reading position.
+    const { entry: prior, base } = await api<{
+      entry: Studio['reading'][number] | null;
+      base: unknown;
+    }>(path);
+    if (entry.value?.id !== source || !props.visible) return;
+    await api(path, 'POST', {
+      title: target.name.slice(0, 120),
+      base,
+      progress: prior?.progress ?? 0,
+      page: prior?.page,
+      pages: prior?.pages,
+      sourceVersion: prior ? prior.sourceVersion : sourceVersion,
+      quote: { text, comment: '', line: position, sourceVersion },
+    });
+    if (entry.value?.id === source) archiveMessage.value = '已保存到阅读中心的摘录库';
+  } catch (error) {
+    if (entry.value?.id === source) archiveMessage.value = '未能确认摘录，请重试。' + String(error);
+  } finally {
+    archiving.value = false;
+  }
+}
 function insert() {
   const target = entry.value;
   if (!target || !quote.value || quote.value.length > 16384) return;
@@ -201,6 +240,7 @@ onBeforeUnmount(() => {
       />
       <article v-else-if="html" class="reference-text" v-html="html"></article>
     </div>
+    <p v-if="archiveMessage" role="status">{{ archiveMessage }}</p>
     <footer>
       <span v-if="quote"
         >{{ bytes ? '第 ' + pdfPage + ' 页' : '第 ' + line + ' 行' }} · {{ quote.length }} 字{{
@@ -208,6 +248,15 @@ onBeforeUnmount(() => {
         }}</span
       >
       <span v-else>选中文字以摘录</span>
+      <button
+        type="button"
+        class="archive-quote"
+        :disabled="archiving || !quote || quote.length > 16384"
+        @mousedown.prevent
+        @click="saveQuote"
+      >
+        存入摘录库
+      </button>
       <button
         type="button"
         :disabled="disabled || !quote || quote.length > 16384"
@@ -265,7 +314,14 @@ onBeforeUnmount(() => {
   margin-left: auto;
   min-width: 38px;
 }
+.reference-reader footer button.archive-quote {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
 .reference-reader footer {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block: 8px;
   border-top: 1px solid var(--border);
   padding-bottom: max(10px, env(safe-area-inset-bottom));
 }

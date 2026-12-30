@@ -162,6 +162,8 @@ test('未知 Git 恢复结果锁定来源与目标，核对复用原请求并保
   page,
   context,
 }) => {
+  // Both the original write and its receipt check run real Git operations.
+  test.setTimeout(90000);
   const fixture = await setupHistory(page, context);
   await page.locator('.cm-content').fill('# 本地草稿\n不要丢失的输入\n');
   await clickNoteAction(page, '历史版本');
@@ -284,7 +286,7 @@ test('Git 恢复期间与结果待核对时阻止外层导航，核对后才允�
     await expect(dialog.getByRole('button', { name: '核对恢复结果', exact: true })).toBeVisible();
     // Exercise an outer application action independently of the modal's pointer mask.
     await page
-      .locator('.workspace-footer button[title="应用"]')
+      .locator('.workspace-footer button[title="项目空间"]')
       .evaluate((button: HTMLButtonElement) => button.click());
     await expect(page).toHaveURL(originalURL);
     await expect(dialog.getByRole('button', { name: '核对恢复结果', exact: true })).toBeVisible();

@@ -20,8 +20,6 @@ export const siteSchema = z
     domain: z.union([z.literal(''), z.hostname().max(253)]),
     enabled: z.boolean(),
     theme: z.enum(['青绿', '靛蓝', '砂岩']),
-    comments: z.boolean(),
-    subscription: z.boolean(),
     pages: z
       .array(
         z.strictObject({
@@ -48,33 +46,10 @@ export const siteSchema = z
   });
 export type PersonalSite = z.infer<typeof siteSchema>;
 export type WebArticle = PersonalSite['pages'][number];
-export type SiteComment = {
-  id: string;
-  article: string;
-  name: string;
-  body: string;
-  approved: number;
-  reply: string;
-  revision: string;
-};
-export type DeliveryReport = {
-  subscribers: number;
-  uncertain: { article: string; reference: string; updated: number }[];
-};
-export type BatchReport = {
-  sent: number;
-  failed: number;
-  unknown: number;
-  remaining: number;
-  stopped: boolean;
-};
-export type SiteReport = DeliveryReport & {
+export type SiteReport = {
   site: PersonalSite;
   version: number;
   needsApproval: boolean;
-  comments: SiteComment[];
-  nextComment: number | null;
-  views: { day: string; source: string; article: string; count: number }[];
   totals: { article: string; count: number }[];
 };
 export function published(site: PersonalSite, now = Date.now()) {

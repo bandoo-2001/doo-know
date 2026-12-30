@@ -2,18 +2,29 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Modal as AModal, Button as AButton } from 'ant-design-vue';
 import type { TreeEntry } from '../../../shared/contracts';
-import type { SearchOutput } from '../../../shared/knowledge-contracts';
+import DirectoryTreeSelect from './DirectoryTreeSelect.vue';
 import type { NoteTask, NoteTaskPage } from '../../../shared/note-tasks';
 import { api } from '../api';
 import { filenameResults, mergeSearchResults, type WorkspaceSearchResult } from '../search-results';
 import Icon from './Icon.vue';
-import { useShortcuts, targetIcon } from '../object-shortcuts';
+import { useShortcuts } from '../object-shortcuts';
 import type { WorkspaceRoute } from '../navigation';
 import type { DraftScope } from '../drafts';
 import type { TaskIdea } from '../../../shared/studio-targets';
 import { taskDestinations, appCommands } from '../app-catalog';
 const props = defineProps<{
   entries: TreeEntry[];
+  initialQuery: string;
+  folders: { label: string; value: string }[];
+  library: {
+    query: string;
+    hits: WorkspaceSearchResult[];
+    busy: boolean;
+    feedback: string;
+    more: boolean;
+    loadMore: () => Promise<void>;
+  };
+  allowSidebar: boolean;
   recentVisits?: string[];
   hasNote: boolean;
   draftScope?: DraftScope;
@@ -22,6 +33,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   close: [];
+  'library-query': [query: string];
+  pin: [query: string];
   go: [route: WorkspaceRoute];
   command: [id: string];
   open: [entry: WorkspaceSearchResult, query: string];
@@ -34,14 +47,15 @@ const key =
   props.draftScope &&
   'dooknow.quick.v1:' + JSON.stringify([props.draftScope.ownerId, props.draftScope.knowledgeId]);
 const recovered = ref(false);
-const q = ref(''),
+const mode = defineModel<'text' | 'semantic' | 'hybrid'>('mode', { required: true });
+const directory = defineModel<string>('directory', { required: true });
+const q = ref(props.initialQuery),
   search = ref<HTMLInputElement>(),
   active = ref(0),
   results = ref<HTMLElement>();
 const tasks = ref<NoteTask[]>([]),
-  matches = ref<WorkspaceSearchResult[]>([]),
   status = ref(''),
-  loading = ref(false);
+  taskBusy = ref(false);
 const creating = ref(false),
   writing = ref(false),
   title = ref(''),
@@ -78,9 +92,13 @@ const actions = [
   ['linked', '本篇关联任务', 'link'],
   ['home', '知识库首页', 'book'],
   ['favorites', '我的收藏', 'star'],
+  ['notifications', '打开通知中心', 'notifications'],
+  ['audit', '打开文件检查', 'hard-drive'],
+  ['transfer', '打开导入导出', 'download'],
+  ['storage', '打开存储与整理', 'hard-drive'],
   ['settings', '打开设置', 'settings'],
   ['trash', '回收站', 'trash'],
-  ['apps', '应用中心', 'apps'],
+  ['more', '更多功能与导航设置', 'more'],
 ];
 type Choice = {
   key: string;
@@ -92,14 +110,42 @@ type Choice = {
   heading?: string;
 };
 const term = computed(() => q.value.trim());
-const scopes = { all: '全部', notes: '笔记', files: '文件与目录', tasks: '任务', actions: '操作' };
+const scopes = {
+  all: '全部',
+  notes: '笔记',
+  files: '文件与目录',
+  tasks: '任务',
+  projects: '项目',
+  actions: '操作',
+};
 const scope = ref<keyof typeof scopes>('all');
 function selectScope(key: keyof typeof scopes) {
   scope.value = key;
   search.value?.focus();
 }
 const limits = ref({ hits: 15, targets: 12, actions: 6 });
-const noteCursor = ref('');
+const searchBody = computed(() => scope.value === 'notes' || scope.value === 'all');
+const inLibrary = computed(() => searchBody.value || scope.value === 'files');
+const loading = computed(() => taskBusy.value || (searchBody.value && props.library.busy));
+const noteHits = computed(() =>
+  searchBody.value && props.library.query === term.value
+    ? props.library.hits.filter(
+        (hit) =>
+          !hit.filenameMatch &&
+          (!directory.value || hit.relativePath.startsWith(directory.value + '/')),
+      )
+    : [],
+);
+const entriesInDirectory = computed(() =>
+  !directory.value
+    ? props.entries
+    : props.entries.filter((e) => e.path.startsWith(directory.value + '/')),
+);
+watch(
+  [term, searchBody, creating],
+  ([value, include, editing]) => emit('library-query', include && !editing ? value : ''),
+  { immediate: true },
+);
 const taskTotal = ref(0);
 let taskVersion = '';
 let request: AbortSignal | undefined;
@@ -113,9 +159,8 @@ async function expand(group: 'hits' | 'targets' | 'actions' | 'tasks') {
   if (group === 'actions') limits.value.actions += 20;
   if (group === 'targets') limits.value.targets += 20;
   if (group === 'hits') limits.value.hits += 20;
-  if (request && (group === 'tasks' || (group === 'hits' && noteCursor.value))) {
-    await nextPage(group, request);
-  }
+  if (request && group === 'tasks') await nextPage(request);
+  if (group === 'hits' && searchBody.value && props.library.more) await props.library.loadMore();
   await nextTick();
   if (term.value !== original || scope.value !== range || index < 0) return;
   active.value = Math.min(index, choices.value.length - 1);
@@ -155,16 +200,16 @@ const recent = computed(() => {
       title: target.title,
       detail: target.detail,
       kind: '已固定',
-      icon: targetIcon(target),
+      icon: 'folder',
       run: () => emit('go', target.destination),
     });
   return items;
 });
 watch(
-  [term, scope, () => props.entries, () => limits.value.hits],
+  [term, scope, entriesInDirectory, () => limits.value.hits],
   ([q, range, , limit], _, cleanup) => {
     extraHits.value = [];
-    if (q.length < 2 || range === 'tasks' || range === 'actions') return;
+    if (q.length < 2 || !inLibrary.value) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const module = await import('../smart-filename').catch(() => undefined);
@@ -172,8 +217,8 @@ watch(
       if (cancelled) return;
       const entries =
         range === 'all'
-          ? props.entries
-          : props.entries.filter((e) =>
+          ? entriesInDirectory.value
+          : entriesInDirectory.value.filter((e) =>
               range === 'notes' ? e.type === 'note' : e.type !== 'note',
             );
       const ranked = await module.rankedNames(entries, q, limit + 1, () => cancelled);
@@ -186,11 +231,11 @@ watch(
   },
 );
 const localHits = computed(() => {
-  if (!term.value || scope.value === 'tasks' || scope.value === 'actions') return [];
+  if (!term.value || !inLibrary.value) return [];
   const entries =
     scope.value === 'all'
-      ? props.entries
-      : props.entries.filter((entry) =>
+      ? entriesInDirectory.value
+      : entriesInDirectory.value.filter((entry) =>
           scope.value === 'notes' ? entry.type === 'note' : entry.type !== 'note',
         );
   return [...filenameResults(entries, term.value, '', limits.value.hits + 1), ...extraHits.value];
@@ -275,26 +320,28 @@ const choices = computed<Choice[]>(() => {
     }
     if (normalize(destinations[0]?.title || '') === '打开' + needle) list.unshift(...destinations);
     else list.push(...destinations);
+  }
+  if (needle && (scope.value === 'all' || scope.value === 'projects')) {
     const targets = (shortcuts?.catalog.value || [])
       .filter((i) => normalize(i.title + ' ' + i.detail).includes(needle))
       .sort(
         (a, b) => Number(normalize(b.title) === needle) - Number(normalize(a.title) === needle),
       );
     group(
-      '项目与工具',
+      '项目',
       targets.slice(0, limits.value.targets).map((entry) => ({
         key: entry.id,
         title: '打开' + entry.title,
         detail: entry.detail,
         kind: entry.kind,
-        icon: targetIcon(entry),
+        icon: 'folder',
         run: () => emit('go', entry.destination),
       })),
       'targets',
       targets.length,
     );
   }
-  const hits = mergeSearchResults(localHits.value, matches.value);
+  const hits = mergeSearchResults(localHits.value, noteHits.value);
   group(
     '笔记与文件',
     hits.slice(0, limits.value.hits).map((hit) => {
@@ -311,7 +358,7 @@ const choices = computed<Choice[]>(() => {
     }),
     'hits',
     undefined,
-    hits.length > limits.value.hits || !!noteCursor.value,
+    hits.length > limits.value.hits || (searchBody.value && props.library.more),
   );
   group(
     '任务',
@@ -535,43 +582,22 @@ async function saveTask() {
     writing.value = false;
   }
 }
-function textMatches(data: SearchOutput) {
-  return data.results.map((r) => ({
-    id: r.noteId,
-    title: r.title,
-    relativePath: r.relativePath,
-    line: r.matches[0]?.matchLine || r.matches[0]?.startLine || 1,
-    snippet: r.matches[0]?.snippet || '',
-  }));
-}
-async function nextPage(group: 'hits' | 'tasks', signal: AbortSignal) {
-  paging.value = group;
+async function nextPage(signal: AbortSignal) {
+  paging.value = 'tasks';
   try {
-    if (group === 'tasks') {
-      const page = await api<NoteTaskPage>(
-        '/api/to-doo/note-tasks',
-        'POST',
-        { q: term.value, offset: tasks.value.length },
-        { signal },
-      );
-      if (signal.aborted) return;
-      if (page.version !== taskVersion || page.total !== taskTotal.value || !page.items.length) {
-        status.value = '任务已变化，请重新搜索以核对全部结果。';
-        taskTotal.value = tasks.value.length;
-        return;
-      }
-      tasks.value.push(...page.items);
-    } else {
-      const page = await api<SearchOutput>(
-        '/api/search/advanced',
-        'POST',
-        { query: term.value, mode: 'text', cursor: noteCursor.value },
-        { signal },
-      );
-      if (signal.aborted) return;
-      matches.value = mergeSearchResults(matches.value, textMatches(page));
-      noteCursor.value = page.nextCursor || '';
+    const page = await api<NoteTaskPage>(
+      '/api/to-doo/note-tasks',
+      'POST',
+      { q: term.value, offset: tasks.value.length },
+      { signal },
+    );
+    if (signal.aborted) return;
+    if (page.version !== taskVersion || page.total !== taskTotal.value || !page.items.length) {
+      status.value = '任务已变化，请重新搜索以核对全部结果。';
+      taskTotal.value = tasks.value.length;
+      return;
     }
+    tasks.value.push(...page.items);
   } catch {
     if (!signal.aborted) status.value = '加载更多失败，请重试或重新搜索。';
   } finally {
@@ -579,47 +605,25 @@ async function nextPage(group: 'hits' | 'tasks', signal: AbortSignal) {
   }
 }
 let manualSelection = false;
-watch([term, scope, creating], ([query, filter, editing], _, cleanup) => {
-  manualSelection = false;
-  limits.value = { hits: 15, targets: 12, actions: 6 };
-  taskTotal.value = 0;
-  noteCursor.value = '';
-  paging.value = '';
-  request = undefined;
-  active.value = 0;
-  tasks.value = [];
-  matches.value = [];
-  status.value = '';
-  const searchBody = filter === 'notes' || filter === 'all';
-  const searchTasks = filter === 'tasks' || filter === 'all';
-  loading.value = !!query && !editing && (searchBody || searchTasks);
-  results.value?.scrollTo(0, 0);
-  if (!loading.value) return;
-  const controller = new AbortController(),
-    signal = controller.signal;
-  request = signal;
-  const timer = setTimeout(async () => {
-    const noteRead =
-      searchBody &&
-      api<SearchOutput>('/api/search/advanced', 'POST', { query, mode: 'text' }, { signal })
-        .then((data) => {
-          if (signal.aborted) return;
-          matches.value = textMatches(data);
-          noteCursor.value = data.nextCursor || '';
-          if (
-            !matches.value.length &&
-            data.reasons?.some((reason) =>
-              ['TOKENIZER_UNAVAILABLE', 'NOT_PREPARED'].includes(reason),
-            )
-          )
-            status.value += ' 正文搜索未准备好。';
-        })
-        .catch(() => {
-          if (!signal.aborted) status.value += ' 正文搜索暂不可用。';
-        });
-    const taskRead =
-      searchTasks &&
-      api<NoteTaskPage>('/api/to-doo/note-tasks', 'POST', { q: query }, { signal })
+watch(
+  [term, scope, creating],
+  ([query, filter, editing], _, cleanup) => {
+    manualSelection = false;
+    limits.value = { hits: 15, targets: 12, actions: 6 };
+    taskTotal.value = 0;
+    paging.value = '';
+    request = undefined;
+    active.value = 0;
+    tasks.value = [];
+    status.value = '';
+    taskBusy.value = !!query && !editing && (filter === 'tasks' || filter === 'all');
+    results.value?.scrollTo(0, 0);
+    if (!taskBusy.value) return;
+    const controller = new AbortController(),
+      signal = controller.signal;
+    request = signal;
+    const timer = setTimeout(async () => {
+      await api<NoteTaskPage>('/api/to-doo/note-tasks', 'POST', { q: query }, { signal })
         .then((p) => {
           if (signal.aborted) return;
           tasks.value = p.items;
@@ -629,14 +633,15 @@ watch([term, scope, creating], ([query, filter, editing], _, cleanup) => {
         .catch(() => {
           if (!signal.aborted) status.value += ' 任务搜索暂不可用。';
         });
-    await Promise.all([noteRead, taskRead]);
-    if (!signal.aborted) loading.value = false;
-  }, 220);
-  cleanup(() => {
-    controller.abort();
-    clearTimeout(timer);
-  });
-});
+      if (!signal.aborted) taskBusy.value = false;
+    }, 220);
+    cleanup(() => {
+      controller.abort();
+      clearTimeout(timer);
+    });
+  },
+  { immediate: true },
+);
 watch(choices, (list, old) => {
   const key = old[active.value]?.key;
   active.value = manualSelection
@@ -757,7 +762,7 @@ onMounted(() => {
           aria-controls="quick-results"
           :aria-activedescendant="choices.length ? 'quick-row-' + active : undefined"
           aria-expanded="true"
-          placeholder="搜索笔记、任务、项目、工具或操作"
+          placeholder="搜索笔记、文件、任务、项目或操作"
           autocomplete="off"
           maxlength="256"
           @keydown="keydown"
@@ -773,6 +778,25 @@ onMounted(() => {
             {{ name }}
           </button>
         </div>
+        <div v-if="inLibrary && (term || directory || mode !== 'hybrid')" class="quick-library">
+          <select v-if="searchBody" v-model="mode" aria-label="检索方式">
+            <option value="hybrid">混合检索</option>
+            <option value="text">文本检索</option>
+            <option value="semantic">语义检索</option>
+          </select>
+          <DirectoryTreeSelect
+            v-model:value="directory"
+            :folders="folders"
+            label="筛选目录"
+            root-label="所有目录"
+          />
+          <AButton v-if="allowSidebar && term && searchBody" size="small" @click="emit('pin', term)"
+            >在侧栏查看</AButton
+          >
+        </div>
+        <p v-if="searchBody && library.feedback && term" role="status" class="hint">
+          {{ library.feedback }}
+        </p>
         <div
           class="hint"
           role="status"
@@ -839,6 +863,25 @@ onMounted(() => {
 }
 .hint {
   margin: 10px 0;
+}
+.quick-library {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 6px;
+}
+.quick-library select {
+  color: var(--text);
+  background: var(--panel);
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.quick-library :deep(.ant-select) {
+  flex: 1;
+  min-width: 115px;
+  max-width: 100%;
 }
 .quick-scopes {
   display: flex;
@@ -912,7 +955,23 @@ onMounted(() => {
   .keysOnly {
     display: none;
   }
+  .quick-scopes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .quick-library {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+  .quick-library .ant-btn {
+    grid-column: 1/-1;
+    min-height: 34px;
+  }
+  .quick-library :deep(.ant-select) {
+    min-width: 0;
+  }
   .quick-scopes button {
+    padding-inline: 3px;
     min-height: 40px;
   }
   .quick button[role='option'] {

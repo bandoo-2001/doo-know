@@ -12,6 +12,7 @@ import {
 } from '../../../shared/to-doo-contracts.js';
 import { allowed, hash } from './evidence.js';
 import { scheduleDisplayDate, dateTimeInstant } from '../../../packages/core/to-doo/recurrence.js';
+import { focusReport } from './focus.js';
 import { projectPeriod } from '../../../shared/ai-contracts.js';
 
 export const projectSchema = z.strictObject({
@@ -45,7 +46,7 @@ export function projectEvidence(
 ): ProjectSnapshot | undefined {
   const focus = input.project;
   if (!focus) return;
-  if (!binding) fail(409, 'AI_PROJECT', '当前知识库未关联工作台');
+  if (!binding) fail(409, 'AI_PROJECT', '当前知识库未关联项目空间');
   if (
     !['picked', 'none'].includes(input.scope) ||
     input.includeMemory ||
@@ -173,6 +174,11 @@ export function projectEvidence(
     if (omitted) warnings.push('已排除关联私人或失效笔记的任务与时间块');
     add('项目任务', lines, 5000);
     if (permitted.size) {
+      if (input.includeFocus) {
+        const summary = focusReport(db, period, timeZone, () => true, [...permitted.keys()]);
+        if (summary) add('项目专注', [summary], 300);
+        else warnings.push('未找到可计入项目的已结束专注记录');
+      }
       const blocks = db
         .prepare(
           `SELECT data FROM todo_entities

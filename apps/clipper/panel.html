@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DooKnow 知识助手</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 7C9 4 5 4 2 5v14c3-1 7-1 10 2 3-3 7-3 10-2v-8M12 7v14M6 9l3 1M6 13l3 1M18 2c.35 2.8 1.5 3.75 4 4.5-2.5.75-3.65 1.7-4 4.5-.35-2.8-1.5-3.75-4-4.5 2.5-.75 3.65-1.7 4-4.5Z"
+          /></svg
+        >DooKnow</strong
+      >
+      <button id="new" class="icon" title="新对话" aria-label="新对话">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+      </button>
+      <button id="legacy">原剪藏</button>
+      <select id="palette" title="外观" aria-label="外观">
+        <option value="auto">跟随</option>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+      </select>
+      <button id="full" class="icon" title="打开全屏助手" aria-label="打开全屏助手">
+        <svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6" /></svg>
+      </button>
+    </header>
+    <main>
+      <iframe hidden id="old" title="原剪藏工具" src="popup.html"></iframe>
+      <details id="connection" open>
+        <summary id="state">连接 DooKnow</summary>
+        <p>
+          打开自己的 DooKnow
+          并登录，在该标签页点击浏览器工具栏中的插件图标，然后连接。使用期间保持该标签页打开。
+        </p>
+        <div class="line">
+          <button id="connect">连接当前 DooKnow 标签页</button
+          ><button id="disconnect" hidden>断开</button>
+        </div>
+        <small>只在当前窗口使用此连接。断开或关闭已连接标签页后需要重新连接。</small>
+      </details>
+      <details id="libraryOptions">
+        <summary>学习专题与最近会话</summary>
+        <button id="topics">读取已关联专题和最近会话</button>
+        <label
+          >专题<select id="topic">
+            <option value="">不带专题</option>
+          </select></label
+        >
+        <label
+          >会话<select id="recent">
+            <option value="">新对话</option>
+          </select></label
+        >
+        <button id="resume">打开所选会话</button>
+        <small>选专题后会预览这篇笔记和本轮材料。只有手动追加才会修改专题。</small>
+      </details>
+      <details class="capture" id="attachmentTools" open>
+        <summary>添加当前页材料</summary>
+        <div class="tools">
+          <button id="selection">选中文字</button><button id="page">网页正文</button
+          ><button id="screen">框选截图</button><button id="video">视频位置</button>
+        </div>
+        <small>换网页后，先在目标标签页点插件图标授权。默认去掉网址查询参数和片段。</small>
+        <details>
+          <summary>手动添加摘录</summary>
+          <textarea id="manual" rows="4" placeholder="粘贴材料" maxlength="24000"></textarea
+          ><button id="add">添加摘录</button>
+        </details>
+        <div class="study">
+          <button id="explain">讲解所选内容</button><button id="compare">对照资料</button>
+          <button id="quiz">自测</button>
+        </div>
+        <div id="crop" hidden>
+          <p>拖动框选后添加，仅保留框内的像素。</p>
+          <canvas id="canvas"></canvas>
+          <div class="line">
+            <button id="cancelCrop">取消</button><button id="useCrop" disabled>添加选区</button>
+          </div>
+        </div>
+      </details>
+      <section id="basket" aria-label="本轮材料"></section>
+      <section id="chat" aria-label="本次对话"></section>
+      <section id="review" hidden>
+        <h2>核对发送内容</h2>
+        <p id="destination"></p>
+        <p id="questionText"></p>
+        <div id="refs"></div>
+        <small id="cost" role="status"></small>
+        <small id="notice"></small>
+      </section>
+    </main>
+    <footer>
+      <div id="status" role="status"></div>
+      <button id="cancelAnswer" hidden>停止生成</button>
+      <div id="compose">
+        <textarea
+          id="question"
+          aria-label="向助手提问"
+          rows="1"
+          maxlength="4000"
+          placeholder="结合上面的材料提问…"
+        ></textarea>
+        <div class="line choices">
+          <button id="pick" class="icon" title="添加材料" aria-label="添加材料">
+            <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
+          <label title="同时检索知识库"
+            ><input id="library" type="checkbox" aria-label="也检索知识库" />知识库</label
+          >
+          <select id="model" aria-label="回答模型">
+            <option value="">请先连接</option></select
+          ><button class="primary" id="preview" aria-label="预览发送" title="预览发送">预览</button>
+        </div>
+      </div>
+      <div class="line" id="actions" hidden>
+        <button id="back">返回修改</button><button class="primary" id="send">确认发送</button>
+      </div>
+    </footer>
+    <script type="module" src="panel.js"></script>
+  </body>
+</html>

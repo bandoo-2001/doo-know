@@ -1,9 +1,9 @@
 import type { TreeEntry } from '../../../shared/contracts';
 import type { BlogDashboard } from '../../../shared/blog-contracts';
 import type { PublicationList } from '../../../shared/folder-views';
-import type { FormOverview, SiteOverview } from '../../../shared/publication-overview';
+import type { SiteOverview } from '../../../shared/publication-overview';
 
-export type PublicationTarget = 'blog' | 'sites' | 'light-apps' | 'shares' | 'folders';
+export type PublicationTarget = 'blog' | 'sites' | 'shares' | 'folders';
 export type SharedSource = { id: string; path: string; permission: string; expires: number | null };
 export type PublicationRow = {
   key: string;
@@ -27,7 +27,6 @@ export function publicationRows(
     directories?: PublicationList;
     blog?: BlogDashboard;
     sites: SiteOverview[];
-    forms: FormOverview[];
   },
   now = Date.now(),
 ) {
@@ -129,19 +128,6 @@ export function publicationRows(
         manage: '管理站点',
       });
     }
-  }
-  for (const form of input.forms) {
-    rows.push({
-      key: 'form:' + form.id,
-      id: form.id,
-      target: 'light-apps',
-      name: form.title,
-      source: '表单 · 不公开表中记录',
-      manage: '管理表单',
-      public: form.published && !form.changed,
-      repair: form.changed,
-      status: form.changed ? '待重新授权' : form.published ? '仅允许提交' : '未公开',
-    });
   }
   return rows;
 }

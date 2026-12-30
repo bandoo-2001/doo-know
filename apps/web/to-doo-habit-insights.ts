@@ -1,6 +1,7 @@
 import type { ToDooEntityMap } from '../../shared/to-doo-contracts';
 import {
   getHabitGoalMode,
+  habitStreak,
   getHabitPeriod,
   getHabitRule,
   summarizeHabitPeriod,
@@ -140,5 +141,79 @@ export function buildHabitTrend(
     unit: comparable ? items[0]!.unit : null,
     delta: comparable ? sumHabitAmounts([current.total!, -previous.total!]) : null,
     estimated: items.some((day) => day.estimated),
+  };
+}
+
+export function habitTrend(entries: readonly HabitEntry[], habit: string, day: string) {
+  const records = new Set(
+    entries
+      .filter(
+        (h) =>
+          h.habitId === habit && !h.deletedAt && !h.skipped && h.amount !== 0 && h.localDate <= day,
+      )
+      .map((h) => h.localDate),
+  );
+  const days = Array.from({ length: 28 }, (_, i) => {
+    const date = shiftDate(day, i - 27);
+    return { date, hit: records.has(date) };
+  });
+  const recent = days.slice(-7).filter((d) => d.hit).length;
+  const before = days.slice(-14, -7).filter((d) => d.hit).length;
+  let streak = 0;
+  while (streak < records.size && records.has(shiftDate(day, -streak))) streak++;
+  return {
+    days,
+    streak,
+    recent,
+    change: recent - before,
+    forecast: Math.round(days.filter((d) => d.hit).length / 4),
+  };
+}
+export function habitInsight(
+  habit: ToDooEntityMap['habit'],
+  entries: readonly HabitEntry[],
+  date: string,
+) {
+  const actual = entries.filter(
+    (e) => e.habitId === habit.id && !e.deletedAt && e.localDate <= date,
+  );
+  const { summary, remaining, remainingUnit, recordableDates } = habitPeriodPlan(
+    habit,
+    actual,
+    date,
+    date,
+  );
+  const trend = buildHabitTrend(habit, actual, date, 28);
+  const streak = habitStreak(habit, actual, date);
+  const raw = habitTrend(actual, habit.id, date);
+  const sample = trend.days.filter((d) => d.date < date && d.scheduled && !d.paused);
+  const checkin = getHabitGoalMode(summary.rule) === 'checkin';
+  const total = trend.comparable ? sumHabitAmounts(sample.map((d) => d.amount)) : 0;
+  // A quantity habit can be logged repeatedly today. Don't extrapolate another
+  // whole day's quantity on top of a day already included in the actual total.
+  const opportunities = recordableDates.filter((d) => d !== date || !trend.days.at(-1)?.recorded);
+  const forecast =
+    sample.length && trend.comparable && summary.status === 'pending'
+      ? summary.amount + (total / sample.length) * opportunities.length
+      : null;
+  const formatted =
+    forecast === null ? null : checkin ? Math.floor(forecast) : Number(forecast.toFixed(2));
+  return {
+    name: habit.name,
+    id: habit.id,
+    date,
+    trend,
+    streak,
+    summary,
+    remaining,
+    remainingUnit,
+    recordedStreak: raw.streak,
+    recent: raw.recent,
+    change: raw.change,
+    estimate: formatted,
+    sampleDays: sample.length,
+    unit:
+      summary.rule.frequency === 'daily' ? '天' : summary.rule.frequency === 'weekly' ? '周' : '月',
+    targetImpossible: checkin && remaining > recordableDates.length,
   };
 }

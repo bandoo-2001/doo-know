@@ -116,6 +116,50 @@ test('renames a folder from the tree and rewrites a reference to a nested file',
   }
 });
 
+test('locates a malformed link and retries the folder move with cross-library references', async ({ page }) => {
+  const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
+  const root = join(config.knowledgeRoot, '00-Inbox');
+  const folder = join(root, 'DooKnow-Web'), parent = join(root, 'Doo');
+  const file = '交付与验收记录.md';
+  const content = '# 交付\n\n[验收](../../../../projects/docs/验收记录.md#截图)\n';
+  await mkdir(folder);
+  await mkdir(parent);
+  try {
+    await writeFile(join(folder, file), content.replace('验收记录.md', 'bad%ZZ.md'));
+    await page.goto('/?folder=00-Inbox%2FDooKnow-Web');
+    await expect(page.getByRole('heading', { name: 'DooKnow-Web', exact: true })).toBeVisible();
+    await showSidebar(page);
+    await page.locator('#notebook-navigation')
+      .getByRole('button', { name: 'DooKnow-Web 的更多操作', exact: true }).click();
+    await page.getByRole('menuitem', { name: '重命名或移动', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '重命名或移动文件夹' });
+    await dialog.locator('[aria-label="目标目录"]').click();
+    await dialog.getByRole('combobox', { name: '目标目录' }).fill('00-Inbox/Doo');
+    await page.locator('.directory-tree-popup:visible').getByTitle('Doo', { exact: true }).click();
+    const save = dialog.getByRole('button', { name: '保存位置' });
+    await save.click();
+    const alert = dialog.getByRole('alert');
+    await expect(alert).toContainText('00-Inbox/DooKnow-Web/' + file);
+    await expect(alert).toContainText('第 3 行');
+    await expect(alert).toContainText('百分号编码无效');
+    await expect(alert).not.toContainText('UNSUPPORTED_REFERENCE');
+    const opened = page.context().waitForEvent('page');
+    await alert.getByRole('link', { name: '打开出错笔记' }).click();
+    const source = await opened;
+    await expect(source).toHaveURL(/\?note=.+#L3$/);
+    await expect(source.locator('.cm-activeLine')).toContainText('bad%ZZ.md');
+    await source.close();
+    await writeFile(join(folder, file), content);
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(await readFile(join(parent, 'DooKnow-Web', file), 'utf8'))
+      .toBe(content.replace('../../../../projects', '../../../../../projects'));
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test('chooses a full archive from the tree and shows saved references before moving its attachment', async ({ page }) => {
   const config = JSON.parse(await readFile('.local/e2e-config.json', 'utf8'));
   const target = join(config.knowledgeRoot, '00-Inbox/引用文件.xlsx');
@@ -178,6 +222,7 @@ test('opens the selected path, remembers expanded folders and pages through ordi
     await page.route('**/api/search/advanced', (route) => route.fulfill({
       status: 503, json: { code: 'TOKENIZER_UNAVAILABLE' },
     }));
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     await sidebar.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill('local-match');
     const last = sidebar.getByRole('button', { name: /local-match-24\.bin/ });
     const more = sidebar.getByRole('button', { name: '加载更多搜索结果', exact: true });

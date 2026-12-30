@@ -142,12 +142,6 @@
   margin-inline-start: var(--todo-space-4);
   font-size: var(--todo-caption-size);
 }
-.todo-ant-density {
-  display: flex;
-  flex-direction: column;
-  gap: var(--todo-space-8);
-  font-size: var(--todo-caption-size);
-}
 
 .todo-ant-modal .ant-modal-body {
   max-height: calc(100dvh - var(--todo-header-height) - var(--todo-detail-footer-height) - 2 * var(--todo-space-24));
@@ -230,7 +224,7 @@
   }
 }
 
-.todo-ant-popup:is(.ant-picker-dropdown, .ant-select-dropdown) {
+.todo-ant-popup:is(.ant-picker-dropdown, .ant-select-dropdown, .ant-popover, .ant-dropdown) {
   translate: var(--todo-popup-translation, none);
 }
 /* These pickers are teleported to the document. Constrain the panel itself so Ant
@@ -319,8 +313,45 @@
   }
 }
 @media (pointer: coarse) {
-  :is(.to-doo-workspace, .todo-ant-modal, .todo-ant-popup) :is(.ant-btn, .ant-input, .ant-picker, .ant-input-number, .ant-select-single .ant-select-selector, .ant-dropdown-menu-item) {
-    min-height: var(--todo-touch-target);
+  :is(.to-doo-workspace, .todo-ant-modal, .todo-ant-popup)
+    :is(.ant-input, .ant-input-affix-wrapper, .ant-picker, .ant-input-number, .ant-select-single .ant-select-selector, .ant-dropdown-menu-item) {
+    min-height: var(--todo-control-height);
   }
+  /* The affix wrapper owns the field height including its two inset edges. */
+  :is(.to-doo-workspace, .todo-ant-modal, .todo-ant-popup) .ant-input-affix-wrapper > input.ant-input {
+    min-height: 0;
+    padding-block: 0;
+  }
+  /* Extend the hit area into the existing gap without enlarging the toolbar. */
+  .to-doo-workspace :is(.todo-topbar, .todo-page-heading, .todo-reader-header, .todo-detail-footer)
+    .ant-btn:not(:disabled)::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+  .to-doo-workspace .todo-calendar-toolbar .ant-btn:not(:disabled)::after { inset-block: -3px; }
   .to-doo-workspace .todo-quick-add-line { padding-block: 0; }
+  .to-doo-workspace .todo-quick-add-line .ant-input { min-height: var(--todo-nav-height); }
+}
+
+@media (max-width: 600px), (max-height: 500px) {
+  .todo-ant-popup.ant-popover:not(.todo-task-display-popup) .ant-popover-inner {
+    max-height: calc(var(--todo-visible-height, 100dvh) - 32px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 10px 12px;
+  }
+  .todo-ant-popup.ant-dropdown :is(.ant-dropdown-menu, .ant-dropdown-menu-sub) {
+    max-height: min(70dvh, calc(var(--todo-visible-height, 100dvh) - 24px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .todo-ant-popup .ant-dropdown-menu :is(.ant-dropdown-menu-item, .ant-dropdown-menu-submenu-title) {
+    min-height: 36px;
+    padding-block: 6px;
+  }
+  .todo-ant-popup .ant-dropdown-menu-title-content { min-width: 0; overflow-wrap: anywhere; }
+  .todo-ant-modal .todo-plan-tools { gap: 8px; margin-top: 0; }
+  .todo-ant-modal .todo-plan-tools .todo-ant-modal-actions { justify-content: flex-start; }
+  .todo-ant-modal .todo-ant-modal-actions .ant-btn { flex: 1 1 auto; }
 }

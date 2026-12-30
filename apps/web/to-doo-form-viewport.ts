@@ -6,7 +6,7 @@ export function bindToDooFormViewport() {
   const formScope = '.to-doo-workspace, .todo-ant-modal, .todo-focus-timer-drawer, .todo-ant-popup';
   let frame = 0;
   let adjusted = false;
-  const popupSelector = '.todo-ant-popup:is(.ant-picker-dropdown, .ant-select-dropdown)';
+  const popupSelector = '.todo-ant-popup:is(.ant-picker-dropdown, .ant-select-dropdown, .ant-popover, .ant-dropdown)';
   const moved = new Set<HTMLElement>();
   // Ant aligns portals after Vue mounts them, including when a field is already
   // focused. Observe only during keyboard use and leave its own transform intact.
@@ -85,7 +85,7 @@ export function bindToDooFormViewport() {
 
     if (!(active instanceof HTMLElement) || !active.closest(formScope)) return;
     const body = active.closest<HTMLElement>(
-      '.todo-ant-modal .ant-modal-body, .todo-detail-body, .todo-focus-timer-drawer .ant-drawer-body',
+      '.todo-ant-modal .ant-modal-body, .todo-detail-body, .todo-focus-timer-drawer .ant-drawer-body, .todo-ant-popup .ant-popover-inner',
     );
     if (!body || active.closest('.todo-form-footer, .todo-ant-modal-actions')) return;
     const field =

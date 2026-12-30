@@ -11,9 +11,9 @@ import {
   type AiPreferences,
   type AiConnection,
   type AiState,
-  type AiModel,
 } from '../../../shared/ai-contracts.js';
-import { invokeProvider, endpoint, maxTokens, estimate } from './providers.js';
+import { invokeProvider, endpoint, maxTokens, estimate, inputEstimate } from './providers.js';
+import { priceFor as priceOf, reserveFor, canSeePictures } from '../../../shared/ai-materials.js';
 import { fetchCatalog } from './catalog.js';
 import { cloudModel, modelName } from './model-info.js';
 
@@ -87,6 +87,16 @@ const schedule = z
     folder: folderPath,
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
     weekday: z.int().min(-1).max(6),
+    briefing: z.enum(['morning', 'evening', 'revisit', 'stale']).optional(),
+    quietFrom: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional(),
+    quietTo: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+      .optional(),
+    changesOnly: z.boolean().optional(),
     enabled: z.boolean(),
     includeTasks: z.boolean(),
   })
@@ -99,7 +109,20 @@ const prefs = z
     privateFolders: z.array(folderPath.refine(Boolean)).max(128),
     monthlyBudget: z.number().min(0).max(1e6),
     memory: z.string().max(4000),
-    schedules: z.array(schedule).max(16),
+    schedules: z
+      .array(
+        schedule.refine(
+          (s) =>
+            !!s.quietFrom === !!s.quietTo &&
+            (!s.quietFrom || s.quietFrom !== s.quietTo) &&
+            (!s.briefing ||
+              s.job ===
+                ({ morning: 'plan', evening: 'plan', revisit: 'review', stale: 'review' } as const)[
+                  s.briefing
+                ]),
+        ),
+      )
+      .max(16),
   })
   .strict();
 const defaults: AiPreferences = {
@@ -123,6 +146,7 @@ export function aiModels(db: AppDatabase, secret: string) {
       'CREATE TABLE IF NOT EXISTS ai_connections(owner TEXT,id TEXT,config TEXT NOT NULL,secret TEXT NOT NULL,revision TEXT NOT NULL,PRIMARY KEY(owner,id));' +
       'CREATE TABLE IF NOT EXISTS ai_usage(id TEXT PRIMARY KEY,owner TEXT,month TEXT,model TEXT,input INTEGER,output INTEGER,cost REAL,estimated INTEGER);' +
       'CREATE INDEX IF NOT EXISTS ai_usage_month ON ai_usage(owner,month);' +
+      'CREATE TABLE IF NOT EXISTS ai_timings(id TEXT PRIMARY KEY,elapsed INTEGER NOT NULL,outcome TEXT NOT NULL,label TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS ai_runs(owner TEXT,id TEXT,day TEXT,status TEXT,PRIMARY KEY(owner,id,day))',
   );
   const key = createHash('sha256').update('dooknow:ai:credential:v1\0').update(secret).digest();
@@ -348,8 +372,6 @@ export function aiModels(db: AppDatabase, secret: string) {
     }
   }
   let active = 0;
-  const priceOf = (m: AiModel, input: number, output: number) =>
-    (input * m.inputPrice + output * m.outputPrice) / 1e6;
   async function call(
     owner: string,
     id: string,
@@ -360,6 +382,7 @@ export function aiModels(db: AppDatabase, secret: string) {
       onText?: (chunk: string) => void;
       test?: boolean;
       schema?: unknown;
+      images?: string[];
       localOnly?: boolean;
     },
   ) {
@@ -373,9 +396,11 @@ export function aiModels(db: AppDatabase, secret: string) {
     const limit = args.test ? 128 : maxTokens;
     const request = randomUUID(),
       month = calendarDay().slice(0, 7);
-    const input = estimate(args.system + args.user);
+    if (args.images?.length && !canSeePictures(c.provider, m))
+      fail(400, 'AI_VISION', '所选模型不支持图片，请核对模型能力');
+    const input = inputEstimate(args);
     if (input > 70000) fail(413, 'AI_LIMIT', '请减少片段数量');
-    const reserve = priceOf(m, input * 2 + 128, limit);
+    const reserve = reserveFor(m, input, limit);
     db.transaction(() => {
       const cap = config(owner).preferences.monthlyBudget;
       if (cap > 0 && !c.local && (!m.inputPrice || !m.outputPrice))
@@ -400,6 +425,8 @@ export function aiModels(db: AppDatabase, secret: string) {
       AbortSignal.timeout(120000),
       ...(args.signal ? [args.signal] : []),
     ]);
+    const started = performance.now();
+    let outcome = 'success';
     active++;
     let generated = '',
       usage = { input: 0, output: 0, cost: 0, estimated: true };
@@ -410,6 +437,7 @@ export function aiModels(db: AppDatabase, secret: string) {
         key: token,
         system: args.system,
         user: args.user,
+        images: args.images,
         signal,
         limit,
         schema: args.schema,
@@ -426,6 +454,13 @@ export function aiModels(db: AppDatabase, secret: string) {
       };
       return { ...usage, text: result.text };
     } catch (e) {
+      outcome = args.signal?.aborted
+        ? 'cancelled'
+        : signal.aborted
+          ? 'timeout'
+          : e instanceof KnowledgeError
+            ? e.code
+            : 'provider';
       if (generated)
         usage = {
           input,
@@ -441,6 +476,12 @@ export function aiModels(db: AppDatabase, secret: string) {
       );
     } finally {
       active--;
+      db.prepare('INSERT INTO ai_timings(id,elapsed,outcome,label) VALUES(?,?,?,?)').run(
+        request,
+        Math.round(performance.now() - started),
+        outcome,
+        c.name + ' · ' + (m.label || m.name),
+      );
       db.prepare('UPDATE ai_usage SET input=?,output=?,cost=?,estimated=? WHERE id=?').run(
         usage.input,
         usage.output,

@@ -301,25 +301,11 @@
     padding-bottom: 8px;
     font-size: 18px;
   }
-  /* Keep installed extension actions from consuming the directory in landscape. */
   .workspace > #notebook-navigation .sidebar-tools {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-auto-rows: 36px;
-    max-height: 42px;
-    margin-bottom: 6px;
-    padding-top: 4px;
-    gap: 4px;
-    overflow-y: auto;
+    padding-block: 2px;
   }
-  .workspace > #notebook-navigation .sidebar-tools > .sidebar-section-title {
-    display: none;
-  }
-  .workspace > #notebook-navigation .sidebar-tool-button > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .workspace > #notebook-navigation .sidebar-tool-button {
+    height: 34px;
   }
   .workspace .blog-workspace.blog-admin .blog-picker {
     padding: 12px;

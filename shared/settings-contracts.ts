@@ -1,3 +1,4 @@
+export type LibraryTab = 'files' | 'storage' | 'audit';
 export type SettingsSection =
   | 'editor'
   | 'library'
@@ -11,6 +12,7 @@ export type SettingsSection =
   | 'about';
 export interface EditorPreferences {
   autoSaveSeconds?: number;
+  homeToday?: boolean;
   editorKind: 'document' | 'source';
   mode: 'edit' | 'preview' | 'split';
   wrap: boolean;

@@ -1,4 +1,4 @@
-import { openStudio, expectStudio } from '../support/studio-navigation';
+import { openStudio, switchStudio, expectStudio } from '../support/studio-navigation';
 import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
@@ -57,7 +57,7 @@ test('阅读路线保留进度，关系图按层展示，正文检查列出差�
   await expect(area.getByRole('group', { name: '邻近关系图' })).toBeVisible();
   await click('关系历史');
   await expect(area.getByText(/建立 · .* → 下一篇 →/)).toBeVisible();
-  await click('主题与审查');
+  await switchStudio(page, '知识发现');
   await area.getByRole('button', { name: /检查本批/ }).click();
   await expect(area.getByText('同名字段取值不同', { exact: true })).toBeVisible();
   await expect(area.getByRole('button', { name: /预算上限：500/ })).toBeVisible();

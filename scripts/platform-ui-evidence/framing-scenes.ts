@@ -65,6 +65,7 @@ export const framingScenes: Scene[] = [
       const note = await env.fixture.api('/api/notes/' + env.fixture.noteId);
       const fileName = note.relativePath.split('/').pop().replace(/\.md$/, '');
       const nav = env.page.locator('#notebook-navigation');
+      await env.page.keyboard.press('ControlOrMeta+Shift+f');
       await nav.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(fileName);
       const result = nav.locator('.search-result').filter({ hasText: fileName });
       await expect(result.first()).toBeVisible();

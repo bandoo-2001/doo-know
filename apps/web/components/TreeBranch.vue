@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import Icon from './Icon.vue';
 import { gitDecorations as decorations } from '../git/status';
@@ -8,7 +9,10 @@ const props = defineProps<{
   expanded: ReadonlySet<string>;
   depth?: number;
   menuPath?: string;
+  parent?: string;
+  sortEntries: (entries: TreeEntry[], parent: string) => TreeEntry[];
 }>();
+const ordered = computed(() => props.sortEntries(props.entries, props.parent ?? ''));
 const emit = defineEmits<{
   select: [entry: TreeEntry];
   menu: [entry: TreeEntry, event: MouseEvent | KeyboardEvent];
@@ -26,10 +30,11 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
 </script>
 <template>
   <ul class="tree-level">
-    <li v-for="entry in entries" :key="entry.path">
+    <li v-for="entry in ordered" :key="entry.path">
       <div
+        :data-library-path="entry.path"
         :class="['tree-row', 'is-' + entry.type, { selected: entry.path === selected }]"
-        :style="{ paddingLeft: `${10 + Math.min(depth || 0, 4) * 10}px` }"
+        :style="{ '--tree-indent': Math.min(depth || 0, 4) * 10 + 'px' }"
         @contextmenu.prevent.stop="emit('menu', entry, $event)"
         @keydown="menuKey(entry, $event)"
       >
@@ -44,12 +49,13 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
         ><span v-else class="tree-spacer"></span
         ><button
           class="tree-select"
+          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
           :aria-current="entry.path === selected ? 'page' : undefined"
           :title="entry.path"
           :aria-label="entry.name"
           @click="emit('select', entry)"
         >
-          <Icon
+          <Icon class="row-drag-icon"
             :name="
               entry.type === 'folder'
                 ? 'folder'
@@ -91,6 +97,8 @@ function menuKey(entry: TreeEntry, event: KeyboardEvent) {
       <TreeBranch
         v-if="entry.children?.length && expanded.has(entry.path)"
         :entries="entry.children"
+        :parent="entry.path"
+        :sort-entries="sortEntries"
         :selected="selected"
         :expanded="expanded"
         :depth="(depth || 0) + 1"

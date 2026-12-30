@@ -36,15 +36,11 @@ export async function api<T = any>(
   url: string,
   method = 'GET',
   body?: unknown,
-  options: { treeTag?: string; onTreeTag?:(value:string)=>void; studioTables?: string; studioWindow?: boolean; transcriptionOrigin?:string; notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
+  options: { treeTag?: string; onTreeTag?:(value:string)=>void; transcriptionOrigin?:string; notifySessionExpired?: boolean; uploadRequestId?: string; timeoutMs?: number; signal?: AbortSignal; ifMatch?: string; readStream?:(stream:ReadableStream<Uint8Array>)=>Promise<T> } = {},
 ): Promise<T> {
   const headers: Record<string, string> = url.startsWith('/api/auth/') ? { ...deskHeaders } : {};
   if (url === '/api/tree' && method === 'GET' && options.treeTag)
     headers['If-None-Match'] = options.treeTag;
-  if (options.studioTables && url === '/api/studio' && method === 'GET')
-    headers['x-dooknow-studio-tables'] = options.studioTables;
-  if (options.studioWindow && options.studioTables && url === '/api/studio' && method === 'GET')
-    headers['x-dooknow-studio-window'] = '1';
   if (options.transcriptionOrigin && url==='/api/studio/transcription') headers['x-confirm-transcription']=options.transcriptionOrigin;
   if (options.ifMatch) headers['If-Match'] = options.ifMatch;
   if (options.uploadRequestId) headers['x-dooknow-upload-id'] = options.uploadRequestId;
@@ -57,7 +53,7 @@ export async function api<T = any>(
   }
   const timeout = AbortSignal.timeout(
     Number.isFinite(options.timeoutMs) && options.timeoutMs! > 0
-      ? Math.min(options.timeoutMs!, 180000)
+      ? Math.min(options.timeoutMs!, url==='/api/ai/answer'?520000:180000)
       : 15000,
   );
   const r = await fetch(url, {

@@ -45,6 +45,7 @@ test('search and history expose their remaining pages', async ({ page, context }
       { timeout: 30000 },
     )
     .toBe(12);
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByPlaceholder('搜索笔记与目录').fill(keyword);
   await expect(page.locator('.search-result')).toHaveCount(10, { timeout: 30000 });
   await page.getByRole('button', { name: '加载更多搜索结果', exact: true }).click();

@@ -8,9 +8,8 @@ test('opens the authenticated workspace and apps without the secure-context UUID
   });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/?view=apps');
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /打开.*To Doo/ }).click();
+  await page.goto('/');
+  await page.locator(':is(.workspace-tabbar,.workspace-footer) button[title="To Doo"]:visible').first().click();
   await expect(page.locator('.to-doo-workspace')).toBeVisible();
   expect(errors).toEqual([]);
 });

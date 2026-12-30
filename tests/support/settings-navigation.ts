@@ -107,3 +107,11 @@ export async function openLegacyMcpSettings(page: Page) {
   if (await summary.isVisible() && !await summary.evaluate(el => (el.parentElement as HTMLDetailsElement).open))
     await summary.click();
 }
+
+/** The phone's overflow already contains all secondary destinations. */
+export async function openSecondary(page: Page, name: '知识图谱' | '知识助手' | '分享与发布') {
+  await showMainMenu(page);
+  const compact = await page.locator('.workspace-tabbar').isVisible();
+  if (!compact) await page.locator('.workspace-footer').getByRole('button', { name: '更多', exact: true }).click();
+  await page.locator(compact ? '.workspace-footer' : '.navigation-tools').getByRole('button', {name, exact: true}).click();
+}

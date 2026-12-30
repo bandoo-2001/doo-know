@@ -3,6 +3,17 @@ const shell = self.__DOOKNOW_SHELL__;
 const prefix = 'dooknow-shell-';
 const cacheName = shell && prefix + shell.version;
 const files = new Map(shell?.entries);
+// Shared files are short lived, one-shot handles. They never enter the offline shell.
+const sharedFiles = new Map();
+if (shell) self.addEventListener('message', (event) => {
+  const data=event.data;
+  if(data?.type!=='dooknow-take-share'||!event.ports[0]||!event.source?.url)return;
+  const url=new URL(event.source.url);
+  if(url.origin!==self.location.origin||url.pathname!=='/')return;
+  const share=sharedFiles.get(data.id);
+  sharedFiles.delete(data.id);
+  event.ports[0].postMessage(share && share.expires>Date.now() ? share : null);
+});
 if (shell) self.addEventListener('message', (event) => {
   if (event.data?.type === 'dooknow-shell-version')
     event.ports?.[0]?.postMessage(shell.version);
@@ -69,6 +80,17 @@ if (shell)
     if (request.method === 'POST' && request.mode === 'navigate' &&
         request.url === self.location.origin + '/receive-share') {
       event.respondWith(request.formData().then(form => {
+        const incoming=form.getAll('materials').filter(x=>x instanceof File && x.name);
+        if(incoming.length){
+          const id=crypto.randomUUID();
+          const error=incoming.length>8||incoming.reduce((sum,f)=>sum+f.size,0)>48*1024*1024;
+          if(sharedFiles.size>=2)sharedFiles.delete(sharedFiles.keys().next().value);
+          sharedFiles.set(id,{files:error?[]:incoming,expires:Date.now()+60000,
+            text:String(form.get('text')||'').slice(0,24000),
+            error:error?'一次最多接收 8 份、合计 48 MiB，请减少文件后重试。':''});
+          setTimeout(()=>sharedFiles.delete(id),60000);
+          return Response.redirect(self.location.origin+'/?view=apps&app=assistant#share-files='+id,303);
+        }
         const params = new URLSearchParams();
         for (const key of ['title', 'url', 'text']) params.set(key, String(form.get(key) || '').slice(0, 60000));
         return Response.redirect(self.location.origin + '/#clip?' + params, 303);

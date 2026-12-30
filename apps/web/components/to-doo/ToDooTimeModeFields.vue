@@ -49,7 +49,7 @@ function setMode(value: string) {
 </script>
 
 <template>
-  <div class="todo-form-grid">
+  <div class="todo-form-grid todo-time-mode-fields">
     <label>
       {{ label }}时间方式
       <ToDooSelect

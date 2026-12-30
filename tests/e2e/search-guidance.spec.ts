@@ -22,6 +22,7 @@ test('候选预算已满时明确提示缩小范围，不误报组件未准备�
   } }));
   await page.goto('/');
   await showSidebar(page);
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill('候选预算-'+crypto.randomUUID());
   const feedback = page.locator('.tree-scroll').getByRole('status').filter({ hasText: '候选上限' });
   await expect(feedback).toBeVisible();
@@ -60,6 +61,7 @@ test('limited content search explains an empty result and keeps the query when r
     page.locator('.sidebar-create').getByRole('button', { name: '新建笔记', exact: true }),
   ).toBeEnabled();
   const query = '本次尚未索引的内容-' + crypto.randomUUID();
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(query);
   await expect(page.locator('.tree-scroll')).toContainText(
     '部分内容搜索或索引尚未准备好，结果可能不完整。',
@@ -79,6 +81,7 @@ test('limited content search explains an empty result and keeps the query when r
   await expect(page.getByRole('button', { name: '检查搜索设置', exact: true })).toBeVisible();
   await expect(page.getByText('没有匹配的笔记', { exact: true })).toHaveCount(0);
   limited = false;
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(query + '-新查询');
   await expect(page.getByText('没有匹配的笔记', { exact: true })).toBeVisible();
   await expect(
@@ -163,6 +166,7 @@ test('a missing search component can be prepared and the original filtered searc
     page.locator('.sidebar-create').getByRole('button', { name: '新建笔记', exact: true }),
   ).toBeEnabled();
   const query = '入门指南';
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(query);
   await selectSearchOption(page, '搜索模式', '文本检索');
   const directory = page.getByRole('combobox', { name: '搜索目录', exact: true });
@@ -232,6 +236,7 @@ test('unprepared semantic search offers settings and a preserved query without r
     page.locator('.sidebar-create').getByRole('button', { name: '新建笔记', exact: true }),
   ).toBeEnabled();
   const query = '按意思寻找旧笔记';
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(query);
   await selectSearchOption(page, '搜索模式', '语义检索（需准备）');
   await expect(page.locator('.tree-scroll').getByRole('alert')).toContainText(

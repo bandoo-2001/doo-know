@@ -172,6 +172,7 @@ test('a delayed source adapter keeps newer sidebar typing focus', async ({ page,
     await page.getByRole('button', { name: 'Markdown 源码', exact: true }).click();
     await expect.poll(() => held).toBe(true);
     await showSidebar(page);
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     const input = page.getByRole('textbox', { name: '搜索笔记与目录', exact: true });
     await input.fill('侧栏继续输入');
     release();
@@ -242,6 +243,7 @@ for (const mode of ['document', 'source', 'read'] as const) {
       }),
     );
     await showSidebar(page);
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(query);
     await page.locator('.search-result').filter({ hasText: secondHit }).click();
     await expect(page).toHaveURL(new RegExp(`note=${targetNote.id}#L${matchLine}$`));
@@ -288,6 +290,7 @@ test('table controls leave the document when focus moves to search or the sideba
   await cell.click();
   await expect(tools).toBeVisible();
   await showSidebar(page);
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).focus();
   await expect(tools).toBeHidden();
 });

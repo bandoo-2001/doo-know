@@ -10,10 +10,24 @@ export const antTheme: ThemeConfig = {
   token: platformAntTokens('light'),
 };
 
-export function toDooAntTheme(mode: PlatformThemeMode, density: ToDooDensity = 'comfortable', touchTargets = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches): ThemeConfig {
+export function toDooAntTheme(
+  mode: PlatformThemeMode,
+  density: ToDooDensity = 'comfortable',
+  touchTargets = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches,
+  phone = typeof window !== 'undefined' && window.innerWidth <= 600,
+): ThemeConfig {
+  const height = phone ? toDooUiScale.phoneControlHeight : toDooUiScale.touchTarget;
   return {
     algorithm: mode === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
-    token: { ...toDooAntTokens(mode, density), ...(touchTargets ? { controlHeight: toDooUiScale.touchTarget, controlHeightSM: toDooUiScale.touchTarget } : {}) },
+    // Keep button and field geometry in sync with the CSS used by body-mounted dialogs.
+    components: {
+      Button: {
+        controlHeight: touchTargets ? toDooUiScale.controlHeight : toDooUiScale.compactControlHeight,
+        controlHeightSM: toDooUiScale.compactControlHeight,
+        paddingContentHorizontal: 10,
+      },
+    },
+    token: { ...toDooAntTokens(mode, density), ...(touchTargets ? { controlHeight: height, controlHeightSM: phone ? toDooUiScale.controlHeight : height } : {}) },
   };
 }
 

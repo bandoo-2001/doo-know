@@ -31,8 +31,8 @@ test('项目资料返回原项目，历史前进后退可恢复选择，快捷�
     { id: other, name: name + '二', notes: [], files: [], tasks: [], journal: [] },
   );
   expect((await page.request.put('/api/studio', { headers, data: state })).ok()).toBe(true);
-  await page.goto('/?view=apps');
-  await expect(page.locator('.apps-grid > article')).toHaveCount(9);
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const area = await switchStudio(page, '项目空间');
   const selector = area.getByLabel('项目', { exact: true });
   await selector.selectOption(other);
@@ -52,7 +52,10 @@ test('项目资料返回原项目，历史前进后退可恢复选择，快捷�
   await page.reload();
   await expect(selector).toHaveValue(project);
   await area.locator('.back-apps').click();
-  await expect(page.locator('.apps-home')).toBeVisible();
-  await page.getByRole('button', { name: '打开项目空间', exact: true }).click();
+  await expect(page.locator('.notebook-home')).toBeVisible();
+  await page
+    .locator(':is(.workspace-tabbar,.workspace-footer) button[title="项目空间"]:visible')
+    .first()
+    .click();
   await expect(selector).toHaveValue(project);
 });

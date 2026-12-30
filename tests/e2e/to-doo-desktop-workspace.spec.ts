@@ -190,8 +190,11 @@ test('wide focus, board, calendar and matrix use the desktop workspace on direct
   expect(wideTimer.x + wideTimer.width).toBeLessThanOrEqual(wideProjects.x);
   const main = (await page.locator('.todo-main').boundingBox())!;
   const focusArea = (await page.locator('.todo-focus-workspace').boundingBox())!;
-  expect(focusArea.width).toBeGreaterThanOrEqual(main.width * .85);
-  expect(focusArea.x - main.x).toBeLessThanOrEqual(112);
+  // Wide screens keep both panes inside the same reading column as the other modules.
+  expect(focusArea.width).toBeCloseTo(1120, 0);
+  expect(Math.abs(focusArea.x + focusArea.width / 2 - main.x - main.width / 2)).toBeLessThanOrEqual(8);
+  expect(wideProjects.width).toBeGreaterThanOrEqual(740);
+  expect((await page.locator('.todo-page-heading').boundingBox())!.x).toBeCloseTo(focusArea.x, 0);
   await page.setViewportSize({ width: 1366, height: 768 });
   const laptopTimer = (await timer.boundingBox())!;
   expect(laptopTimer.y + laptopTimer.height).toBeLessThanOrEqual((await projects.boundingBox())!.y);

@@ -134,7 +134,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: var(--todo-icon-button-size) repeat(6, minmax(0, 1fr));
+  grid-template-rows: 30px repeat(6, minmax(0, 1fr));
   border-radius: var(--todo-radius);
 }
 .to-doo-workspace.todo-page-calendar .todo-weekday {
@@ -168,7 +168,7 @@
 .to-doo-workspace.todo-page-calendar .todo-week-viewport { height: 100%; max-height: none; }
 .todo-page-calendar .todo-mobile-agenda { flex: 1; min-height: 0; overflow: auto; }
 .todo-page-calendar .todo-mobile-agenda > :is(.todo-agenda-toolbar, .todo-agenda-day) { flex: 0 0 auto; }
-.todo-page-calendar .todo-calendar-habits { flex: 0 0 auto; max-height: calc(var(--todo-control-height) * 2); overflow: auto; margin-top: var(--todo-space-8); padding: var(--todo-space-8) var(--todo-space-12); }
+.todo-page-timeline .todo-calendar-habits { flex: 0 0 auto; max-height: calc(var(--todo-control-height) * 2); overflow: auto; margin-top: var(--todo-space-8); padding: var(--todo-space-8) var(--todo-space-12); }
 .to-doo-workspace.todo-page-timeline .todo-timeline-scroll { flex: 1; min-height: 0; overflow: auto; }
 .todo-page-timeline .todo-timeline-track .todo-deadline {
   min-height: var(--todo-control-height);
@@ -253,26 +253,6 @@
   display: inline-block;
 }
 @container (max-width: 650px) {
-  .to-doo-workspace.todo-page-calendar .todo-calendar-toolbar {
-    gap: var(--todo-space-8) var(--todo-space-4);
-    margin-bottom: var(--todo-space-4);
-  }
-  .todo-page-calendar .todo-calendar-toolbar .todo-mobile-calendar-choice {
-    margin: 0;
-  }
-  .todo-page-calendar .todo-calendar-toolbar .todo-calendar-tools {
-    flex-basis: 100%;
-    justify-content: space-between;
-  }
-  .todo-page-calendar .todo-calendar-tools .todo-calendar-long-label { display: none; }
-  .to-doo-workspace.todo-page-calendar .todo-calendar-tools .ant-btn {
-    min-width: var(--todo-touch-target);
-    min-height: var(--todo-touch-target);
-    padding-inline: var(--todo-space-8);
-  }
-  .todo-page-calendar .todo-calendar-toolbar > .todo-actions:first-child .ant-btn {
-    padding-inline: var(--todo-space-8);
-  }
   .to-doo-workspace.todo-page-calendar .todo-calendar-grid-scroll.is-mobile-grid > .todo-month {
     min-width: 728px;
   }
@@ -663,4 +643,153 @@
     padding-inline: 6px;
   }
   .to-doo-workspace .todo-board.is-single .todo-board-column:not(.board-current) {max-height:88px}
+}
+
+/* The calendar's date controls and create action share the title row. */
+.to-doo-workspace.todo-page-calendar .todo-page-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px 12px;
+}
+.todo-calendar-toolbar-host { min-width: 0; }
+.to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar {
+  margin: 0;
+  gap: 6px;
+}
+.to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar > .todo-actions {
+  gap: 5px;
+  flex-wrap: nowrap;
+  margin: 0;
+}
+.to-doo-workspace .todo-calendar-toolbar-host .todo-actions h2 {
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--todo-button-height);
+  min-height: var(--todo-button-height);
+  min-width: var(--todo-button-height);
+  gap: 0;
+  padding: 0 10px;
+  font-size: var(--todo-font-size);
+  white-space: nowrap;
+}
+.to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .ant-btn-text {
+  padding: 0;
+}
+.to-doo-workspace .todo-calendar-toolbar-host .ant-segmented-item-label {
+  line-height: calc(var(--todo-button-height) - 4px);
+  min-height: 0;
+}
+.to-doo-workspace.todo-page-calendar .todo-page {
+  padding-block: 12px;
+}
+@container (max-width: 960px) {
+  .todo-calendar-toolbar-host .todo-calendar-long-label { display: none; }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .ant-btn { padding-inline: 6px; }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-actions h2 { font-size: 14px; }
+  .to-doo-workspace.todo-page-calendar .todo-page-heading { column-gap: 6px; }
+}
+@container (max-width: 760px) {
+  .to-doo-workspace.todo-page-calendar .todo-page-heading {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: 'title period period create' 'mode mode tools tools';
+    gap: 6px 4px;
+  }
+  .todo-page-calendar .todo-page-heading-copy { grid-area: title; }
+  .todo-page-calendar .todo-page-heading > .todo-actions { grid-area: create; }
+  .to-doo-workspace .todo-calendar-toolbar-host,
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar { display: contents; }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar > .todo-actions:first-child {
+    grid-area: period;
+    justify-content: center;
+    gap: 2px;
+  }
+  .todo-calendar-toolbar-host .todo-mobile-calendar-choice {
+    grid-area: mode;
+    margin: 0;
+  }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .todo-calendar-tools {
+    grid-area: tools;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .to-doo-workspace .todo-calendar-toolbar-host .ant-segmented-item-label { padding-inline: 7px; }
+}
+@container (max-width: 450px) {
+  .to-doo-workspace.todo-page-calendar .todo-page { padding-block: 8px; }
+  .todo-page-calendar .todo-create-task-label { display: none; }
+  .to-doo-workspace.todo-page-calendar .todo-page-heading .todo-task-create-primary {
+    width: var(--todo-button-height);
+    padding-inline: 0;
+  }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-actions h2 { font-size: 13px; }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .ant-btn {
+    padding-inline: 4px;
+    min-width: 32px;
+    font-size: 13px;
+  }
+  .to-doo-workspace .todo-calendar-toolbar-host .ant-segmented-item-label { padding-inline: 6px; }
+}
+@container (max-width: 360px) {
+  .to-doo-workspace .todo-calendar-toolbar-host .ant-segmented-item-label { padding-inline: 4px; }
+  .to-doo-workspace .todo-calendar-toolbar-host .todo-calendar-toolbar .todo-calendar-tools { gap: 2px; }
+}
+@media (max-height: 460px) {
+  .to-doo-workspace.todo-page-calendar .todo-page { padding-block: 4px; }
+}
+
+.todo-timeline-period-short { display: none; }
+@media (max-width: 600px) {
+  .to-doo-workspace.todo-page-timeline .todo-page { padding-block: 8px; }
+  .todo-page-timeline .todo-timeline-period-wide { display: none; }
+  .todo-page-timeline .todo-timeline-period-short { display: inline; white-space: nowrap; }
+  .to-doo-workspace.todo-page-timeline .todo-calendar-toolbar {
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .to-doo-workspace.todo-page-timeline .todo-calendar-toolbar > .todo-actions {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+  .to-doo-workspace.todo-page-timeline .todo-calendar-toolbar .ant-btn {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+  .to-doo-workspace.todo-page-timeline .todo-calendar-toolbar .ant-btn-text {
+    min-width: 32px;
+    width: 32px;
+    padding-inline: 0;
+  }
+  .to-doo-workspace.todo-page-timeline .todo-calendar-tools .todo-calendar-long-label { display: none; }
+  .to-doo-workspace.todo-page-timeline .todo-timeline-toolbar.todo-task-toolbar {
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .todo-page-timeline .todo-timeline-toolbar .ant-segmented-item-label { padding-inline: 7px; }
+  .to-doo-workspace.todo-page-timeline .todo-timeline-toolbar .todo-view-picker { width: 94px; }
+  .todo-page-timeline .todo-timeline-hint { font-size: 11px; }
+  .to-doo-workspace .todo-page-matrix { padding-bottom: 6px; }
+  .todo-page-matrix .todo-matrix-tabs { margin-bottom: 6px; }
+  .todo-page-matrix .todo-matrix-tabs > button { min-height: var(--todo-button-height); font-size: 13px; }
+  .to-doo-workspace .todo-board-jumps .ant-btn { min-height: var(--todo-button-height); height: var(--todo-button-height); }
+  .to-doo-workspace .todo-board.is-single .todo-board-column { padding: 6px; }
+  .to-doo-workspace .todo-board .todo-board-card { padding: 6px; gap: 5px; }
+  .todo-page-calendar .todo-agenda-day .todo-panel-header { padding: 6px 10px; }
+  .todo-page-calendar .todo-agenda-day > .todo-link.ant-btn { min-height: var(--todo-button-height); }
+}
+
+@container (max-width: 380px) {
+  /* Fixed board groups fit without scrolling. Custom lists still pan. */
+  .to-doo-workspace .todo-board-jumps:is([data-grouping="status"], [data-grouping="priority"]) .ant-btn {
+    flex: 1 0 auto;
+    font-size: 12px;
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  .todo-board-jumps .todo-task-value-icon { display: none; }
 }

@@ -1,3 +1,4 @@
+import { openSecondary } from '../support/settings-navigation';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 import { showMainMenu, showSidebar, closeSidebar } from '../support/settings-navigation';
@@ -24,7 +25,7 @@ async function expectApplicationLayout(page: Page, mobile: boolean) {
     await expect(menu.getByRole('button', { name: '返回 DooKnow', exact: true })).toBeInViewport();
     await expect(menu.getByRole('button', { name: '站点设置', exact: true })).toBeInViewport();
   } else {
-    await expect(menu.getByRole('button', { name: '应用', exact: true })).toHaveAttribute(
+    await expect(menu.getByRole('button', { name: '阅读中心', exact: true })).toHaveAttribute(
       'aria-current',
       'page',
     );
@@ -41,7 +42,7 @@ async function expectApplicationLayout(page: Page, mobile: boolean) {
 }
 
 for (const [title, route] of [
-  ['应用首页', '/?view=apps'],
+  ['阅读中心', '/?view=apps&app=reading'],
   ['博客概览', '/?view=apps&app=blog'],
   ['博客文章', '/?view=apps&app=blog&appSection=articles'],
 ] as const) {
@@ -51,12 +52,12 @@ for (const [title, route] of [
     if (info.project.name === 'desktop') await page.setViewportSize({ width: 1878, height: 900 });
     await page.goto(route);
     await expect(
-      page.locator(title === '应用首页' ? '.apps-home' : '.blog-workspace'),
+      page.locator(title === '阅读中心' ? '.reading-view' : '.blog-workspace'),
     ).toBeVisible();
     await expectApplicationLayout(page, info.project.name === 'mobile');
     await page.reload();
     await expect(
-      page.locator(title === '应用首页' ? '.apps-home' : '.blog-workspace'),
+      page.locator(title === '阅读中心' ? '.reading-view' : '.blog-workspace'),
     ).toBeVisible();
     await expectApplicationLayout(page, info.project.name === 'mobile');
     await page.screenshot({
@@ -78,13 +79,9 @@ test('application navigation retains the mounted note, expanded directories and 
   const handle = await editor.elementHandle();
   await showSidebar(page);
   await expandFolderPath(page, '00-Inbox');
-  await showMainMenu(page);
-  await page.locator('.sidebar-footer').getByRole('button', { name: '应用', exact: true }).click();
-  await expect(page.locator('.apps-home')).toBeVisible();
-  const publishing = page.getByRole('button', { name: '打开发布中心', exact: true });
-  await publishing.click();
+  await openSecondary(page, '分享与发布');
   await page
-    .getByRole('navigation', { name: '发布中心功能', exact: true })
+    .getByRole('navigation', { name: '分享与发布功能', exact: true })
     .getByRole('button', { name: '博客', exact: true })
     .click();
   await expect(page.locator('.blog-workspace')).toBeVisible();
@@ -101,12 +98,10 @@ test('application navigation retains the mounted note, expanded directories and 
     'aria-expanded',
     'true',
   );
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   const search = page.getByPlaceholder('搜索笔记与目录');
   await search.fill('保留搜索条件');
-  await showMainMenu(page);
-  await page.locator('.sidebar-footer').getByRole('button', { name: '应用', exact: true }).click();
-  await expect(page.locator('.apps-home')).toBeVisible();
-  await publishing.click();
+  await openSecondary(page, '分享与发布');
   await expect(page.locator('.blog-workspace')).toBeVisible();
   await expectApplicationLayout(page, info.project.name === 'mobile');
   await showMainMenu(page);

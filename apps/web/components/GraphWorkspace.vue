@@ -51,7 +51,7 @@ import { graphNavigation } from './graph/graph-navigation';
 import { useWorkspaceMainMenu } from '../workspace-main-menu';
 import '../graph.css';
 const props = defineProps<{ tree: TreeEntry[]; noteId?:string; initialFocus?:string; initialPanel?:string }>();
-const emit = defineEmits<{ back: []; relations: [id?:string]; ready: []; 'open-note': [id: string, line?: number]; 'menu-select': [] }>();
+const emit = defineEmits<{ back: []; relations: [id?:string]; ready: []; 'open-note': [id: string, line?: number]; 'menu-select': []; 'ask-assistant':[request:import('../../../shared/ai-contracts').AiLaunch] }>();
 const model = createGraphWorkbench(graphApi),
   { state } = model;
 const canvas = ref<HTMLElement>();
@@ -112,8 +112,24 @@ const node = computed(() => state.result?.nodes.find((n) => n.id === state.selec
 const edge = computed(() => state.result?.edges.find((e) => e.id === state.selectedId));
 const canvasHint=computed(()=> node.value || localGraph.value?.root);
 const pinnedEvidence=computed(()=>node.value?.evidence[0] || edge.value?.evidence[0]);
+const questionNotes=computed(()=>{
+  const selected=node.value;
+  if(selected?.kind==='note')return [selected.id];
+  const evidence=selected?.evidence??edge.value?.evidence??[];
+  return [...new Set(evidence.map(e=>e.noteId).filter((id):id is string=>!!id))].slice(0,8);
+});
+function continueInAssistant(){
+  if(!question.value.trim())return;
+  if(!questionNotes.value.length&&!confirm('当前没有可引用的图谱原文。要在知识助手中预览全库检索结果吗？'))return;
+  emit('ask-assistant',{job:'ask',question:question.value.trim(),noteIds:questionNotes.value.slice()});
+}
 
 const expandedTools = ref(false);
+const graphLocation = defineModel<import('../app-catalog').AppLocation>('graphLocation');
+watch(() => graphLocation.value?.graphView, mode => {
+  const next = mode === 'notes' ? 'notes' : 'knowledge';
+  if (state.query.view !== next) {state.query.view=next;refresh();}
+});
 const anchorNote = computed(() => {
   if (node.value?.kind === 'note') return node.value.id;
   if (pinnedEvidence.value?.noteId) return pinnedEvidence.value.noteId;
@@ -168,6 +184,10 @@ async function requestLeave(): Promise<boolean> {
 }
 async function selectHostedMenu(id: string) {
   if (id === 'relations') return openMap();
+  if (id === 'discover') {
+    graphLocation.value = { tool: 'discover', graphNote: anchorNote.value };
+    return;
+  }
   if (id === 'knowledge' || id === 'notes') {
     if (!await requestLeave() || disposed) return;
     panel.value = '';
@@ -276,6 +296,7 @@ const panelDescription = computed(
 function changeGraphView(value: string | number) {
   if (value === 'notes' || value === 'knowledge') {
     state.query.view = value;
+    graphLocation.value = { graphView: value, graphNote: anchorNote.value };
     refresh();
   }
 }
@@ -696,7 +717,7 @@ onMounted(() => {
   window.addEventListener('resize', screen);
   const startPanel = props.initialPanel;
   if (props.initialFocus) state.query.focus = props.initialFocus;
-  if (startPanel === 'notes') state.query.view = 'notes';
+  if (graphLocation.value?.graphView === 'notes' || startPanel === 'notes') state.query.view = 'notes';
   emit('ready');
   void model.initialize().then(() => {
     if (disposed) return;
@@ -726,7 +747,7 @@ onBeforeUnmount(() => {
     <header class="graph-header">
       <ASpace :size="12" align="center">
         <AButton type="text" class="graph-back" @click="emit('back')"
-          ><Icon name="back" :size="16" />返回应用</AButton
+          ><Icon name="back" :size="16" />返回</AButton
         >
         <div class="graph-heading">
           <h1 id="graph-title">知识图谱</h1>
@@ -756,10 +777,11 @@ onBeforeUnmount(() => {
         <Icon name="filter" :size="16" />{{ expandedTools ? '收起工具' : '更多工具' }}
       </button>
       <span v-if="!expandedTools">{{state.result?.nodes.length || 0}} 个节点 · {{state.result?.edges.length || 0}} 条关系</span>
-      <button type="button" @click="openMap" :disabled="state.busy">打开关系地图</button>
+      <button type="button" @click="openMap" :disabled="state.busy">手工关系</button>
     </div>
     <nav class="graph-toolbar" aria-label="图谱工具栏">
       <ASegmented
+        v-if="!hostedNavigation"
         :value="state.query.view || 'knowledge'"
         :options="[
           { label: '知识', value: 'knowledge' },
@@ -841,7 +863,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="provenance" class="graph-provenance">
       <span>本次加载 · {{ provenance }}</span>
-      <button type="button" :disabled="state.busy" @click="openMap">{{ anchorNote ? '从这篇笔记探索关系' : '进入关系地图' }}</button>
+      <button type="button" :disabled="state.busy" @click="openMap">{{ anchorNote ? '从这篇笔记探索关系' : '进入手工关系' }}</button>
     </div>
     <details v-if="state.result?.truncated && view==='list'" class="graph-explanation">
       <summary>有限子图的显示范围</summary>
@@ -1512,19 +1534,20 @@ onBeforeUnmount(() => {
                 :maxlength="2000"
                 show-count
                 placeholder="这些概念之间有什么联系？" /></AFormItem
-            ><AButton
-              type="primary"
-              :loading="state.busy"
-              :disabled="!question.trim() || !state.settings || state.settings.provider === 'none'"
-              @click="model.ask(question)"
-              >提问</AButton
-            ></AForm
+            ><AButton type="primary" :disabled="state.busy || !question.trim()" @click="continueInAssistant">
+              {{questionNotes.length?'在知识助手核对原文（'+questionNotes.length+'）':'在知识助手预览全库检索'}}
+            </AButton>
+            <div v-if="state.settings && state.settings.provider!=='none'" class="graph-legacy-ask">
+              <small>沿用图谱原模型 · {{state.settings.provider}} · {{state.settings.model}}，单独发送</small>
+              <AButton :loading="state.busy" :disabled="!question.trim()" @click="model.ask(question)">提问</AButton>
+            </div>
+            </AForm
           >
           <AAlert
             v-if="!state.settings || state.settings.provider === 'none'"
             type="warning"
             show-icon
-            message="请先配置模型，基础词项分析不会生成答案。"
+            message="可使用知识助手统一核对模型、范围和用量。仅独立图谱问答需要另外配置模型。"
             ><template #action
               ><AButton type="link" size="small" @click="openPanel('model')"
                 >模型设置</AButton
@@ -1558,7 +1581,9 @@ onBeforeUnmount(() => {
       kind="drawer"
       :width="380"
       @update:show="select('')"
-      ><GraphInspectorContent
+    >
+      <AButton block :disabled="state.busy" @click="openPanel('ask')">图谱问答</AButton>
+      <GraphInspectorContent
         :node="node"
         :edge="edge"
         :nodes="state.result?.nodes || []"

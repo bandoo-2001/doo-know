@@ -14,6 +14,18 @@ export async function captureGraph(page: Page, project: string, name: string) {
 }
 
 export async function chooseGraphMode(page: Page, label: '图谱类型' | '显示方式', choice: string) {
+  if (
+    label === '图谱类型' &&
+    (await page.locator('.workspace-main-menu[data-menu-id="graph"]').count())
+  ) {
+    const tab = page
+      .locator(':is(.workspace-tabbar,.rail-notes-navigation) button:visible')
+      .filter({ hasText: choice === '笔记' ? '笔记关系' : '概念关系' })
+      .first();
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-current', 'page');
+    return;
+  }
   const group = page.getByRole('group', { name: label, exact: true });
   await group.getByText(choice, { exact: true }).click();
   await expect(group.getByRole('radio', { name: choice, exact: true })).toBeChecked();
@@ -31,7 +43,10 @@ export async function openGraphPanel(page: Page, label: '模型' | '视图' | '�
   const title = { 模型: '模型设置', 视图: '视图与导出', 问答: '图谱问答', 审核: '关系审核' }[label];
   if (await page.locator('.workspace-main-menu[data-menu-id="graph"]').count()) {
     await showMainMenu(page);
-    const menu = page.getByRole('navigation', { name: label === '模型' ? '知识图谱 工具' : '知识图谱 主菜单', exact: true });
+    const menu = page.getByRole('navigation', {
+      name: label === '模型' ? '知识图谱 工具' : '知识图谱 主菜单',
+      exact: true,
+    });
     await menu.getByRole('button', { name: title, exact: true }).click();
     return;
   }

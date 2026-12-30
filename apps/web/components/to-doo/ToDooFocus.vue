@@ -58,6 +58,7 @@ const props = defineProps<{
   occurrenceId?: string;
   context?: string;
   contextualNavigation?: boolean;
+  paneTarget?: HTMLElement;
   historyRequest?: number;
   historyRange?: { from: string; to: string };
   historySessionId?: string;
@@ -158,13 +159,14 @@ const narrowTimer = useMediaQuery('(max-width: 600px)'),
 // The available pane can shrink without a window resize, e.g. when a reader opens.
 watch(focusRoot, (root, _, cleanup) => {
   if (!root) return;
+  const pane = root.closest?.<HTMLElement>('.todo-main') ?? root;
   const measure = () => {
-    if (root.clientWidth) wideFocus.value = root.clientWidth >= 1320;
+    if (pane.clientWidth) wideFocus.value = pane.clientWidth >= 1400;
   };
   measure();
   if (typeof ResizeObserver === 'undefined') return;
   const observer = new ResizeObserver(measure);
-  observer.observe(root);
+  observer.observe(pane);
   cleanup(() => observer.disconnect());
 });
 watch(narrowTimer, (narrow) => {
@@ -1440,16 +1442,17 @@ async function discardRetainedNote(key: string) {
       </section>
     </div>
     <div class="todo-focus-library">
-      <ASegmented
-        v-if="!contextualNavigation"
-        v-model:value="mobilePane"
-        class="todo-focus-mobile-panes"
-        aria-label="专注页面"
-        :options="[
-          { label: '专注', value: 'projects' },
-          { label: '历史', value: 'history' },
-        ]"
-      />
+      <Teleport v-if="!contextualNavigation && visible" :to="paneTarget" :disabled="!paneTarget">
+        <ASegmented
+          v-model:value="mobilePane"
+          class="todo-focus-mobile-panes"
+          aria-label="专注页面"
+          :options="[
+            { label: '专注', value: 'projects' },
+            { label: '历史', value: 'history' },
+          ]"
+        />
+      </Teleport>
       <div class="todo-focus-panels">
         <section
           ref="projectsSection"

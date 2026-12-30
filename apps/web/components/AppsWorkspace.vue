@@ -1,25 +1,21 @@
 <script setup lang="ts">
 import type { AiLaunch, AiCitation, AiOrganization } from '../../../shared/ai-contracts';
 import type { TaskIdea } from '../../../shared/studio-targets';
-import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
 import type { ToDooFilter } from '../../../shared/to-doo-contracts';
 import type { MediaSource } from '../studio/media-source';
 import { asyncPanel } from '../async-panel';
 import { computed, watch, ref, defineAsyncComponent, defineComponent, h } from 'vue';
 import { graphNavigation } from './graph/graph-navigation';
-import AppsHome from './AppsHome.vue';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { BlogSection, BlogWorkbench } from '../blog-workbench';
 import type { ToDooAppSection, ToDooRouteSelection, WorkspaceRoute } from '../navigation';
 import { studioPage } from '../studio/pages';
 import '../blog.css';
 import '../to-doo-tokens.css';
-import { type AppLocation, type WorkspaceAppId } from '../app-shortcuts';
+import { type AppLocation } from '../app-shortcuts';
 import { useWorkspaceMainMenu, type WorkspaceMainMenuDefinition } from '../workspace-main-menu';
 import ToDooLoadingState from './to-doo/ToDooLoadingState.vue';
 import ToDooAppLoadError from './to-doo/ToDooAppLoadError.vue';
-const ToolWorkspace = asyncPanel(() => import('../studio/tools/ToolWorkspace.vue'));
-const toolWorkspace = ref<InstanceType<typeof ToolWorkspace>>();
 const Studio = asyncPanel(() => import('../studio/Studio.vue'));
 const studio = ref<InstanceType<typeof Studio>>();
 const AssistantWorkspace = asyncPanel(() => import('./ai/AssistantWorkspace.vue'));
@@ -55,21 +51,13 @@ const toDooRef = ref<{
 }>();
 const graphRef = ref<InstanceType<typeof GraphWorkspace>>();
 const currentApp = computed(
-  () =>
-    toolWorkspace.value ||
-    studio.value ||
-    management.value ||
-    assistant.value ||
-    toDooRef.value ||
-    graphRef.value,
+  () => studio.value || management.value || assistant.value || toDooRef.value || graphRef.value,
 );
 const props = defineProps<{
-  recentVisits?: string[];
   refreshTree?: () => Promise<void>;
   mediaSource?: MediaSource;
   noteId?: string;
   originLabel?: string;
-  compact: boolean;
   launch?: AiLaunch;
   location: AppLocation;
   draftScope?: import('../drafts').DraftScope;
@@ -78,7 +66,6 @@ const props = defineProps<{
   selection?: Selection;
   tree: TreeEntry[];
   model: BlogWorkbench;
-  pinnedApps: readonly WorkspaceAppId[];
 }>();
 
 const emit = defineEmits<{
@@ -94,14 +81,7 @@ const emit = defineEmits<{
   'note-created': [id: string];
   refresh: [];
   'task-drafts': [items: TaskIdea[]];
-  reminder: [card: ToDooReminderCard];
-  conflict: [id?: string];
-  recognize: [source: MediaSource];
   insert: [text: string];
-  'toggle-pin': [app: WorkspaceAppId];
-  favorite: [id?: WorkspaceAppId];
-  reorder: [id: WorkspaceAppId, step: -1 | 1];
-  shortcut: [id: WorkspaceAppId];
   go: [route: WorkspaceRoute];
   locate: [location: AppLocation, replace?: boolean];
   cite: [source: AiCitation];
@@ -141,14 +121,11 @@ const backLabel = computed(() => {
         plannerOrigin.value.appSection || ''
       ] || '任务')
     );
-  if (props.location.tool === 'relations') return '返回图谱';
-  if (props.location.event) return '返回工作台';
-  if (['cross', 'offline', 'sync'].includes(props.location.tool || '') || props.mediaSource)
-    return props.originLabel;
-  return '';
+  if (props.app === 'graph') return '返回概念关系';
+  return props.originLabel;
 });
 function fromPage(route: WorkspaceRoute) {
-  if (props.location.tool === 'relations' && !route.tool && (!route.app || route.app === 'graph')) {
+  if (props.app === 'graph' && !route.tool && (!route.app || route.app === 'graph')) {
     emit('go', { app: 'graph', graphNote: props.location.graphNote });
     return;
   }
@@ -167,10 +144,7 @@ function fromPage(route: WorkspaceRoute) {
     );
     return;
   }
-  if (!route.app && !route.tool) {
-    if (props.location.event) return emit('go', { tool: 'today' });
-    if (backLabel.value) return emit('return-app');
-  }
+  if (!route.app && !route.tool) return emit('return-app');
   emit('go', route);
 }
 watch(
@@ -193,11 +167,16 @@ defineExpose({
 });
 const hostedNavigation = useWorkspaceMainMenu(
   computed<WorkspaceMainMenuDefinition | undefined>(() => {
-    if (props.location.tool === 'relations')
-      return graphNavigation('relations', (id) => {
-        if (id === 'relations') return;
+    if (props.app === 'graph' && props.location.tool)
+      return graphNavigation(props.location.tool, (id) => {
+        if (id === props.location.tool) return;
+        const graphNote = props.location.graphNote;
+        if (id === 'relations' || id === 'discover')
+          return emit('go', { app: 'graph', tool: id, graphNote });
+        if (id === 'notes' || id === 'knowledge')
+          return emit('go', { app: 'graph', graphNote, graphView: id });
         graphDestination.value = id;
-        fromPage({ app: 'graph' });
+        emit('go', { app: 'graph', graphNote });
       });
     if (props.location.tool === 'planner')
       return {
@@ -206,16 +185,9 @@ const hostedNavigation = useWorkspaceMainMenu(
         icon: 'task',
         activeId: 'planner',
         items: [
-          { id: 'today', label: '今天', icon: 'calendar' },
-          { id: 'inbox', label: '收集箱', icon: 'download' },
+          { id: 'tasks', label: '任务', icon: 'task' },
           { id: 'calendar', label: '日历', icon: 'calendar' },
           { id: 'planner', label: '排期', icon: 'stats' },
-          { id: 'tasks', label: '任务', icon: 'task' },
-          { id: 'timeline', label: '时间线', icon: 'list' },
-          { id: 'matrix', label: '四象限', icon: 'matrix' },
-          { id: 'focus', label: '专注', icon: 'focus' },
-          { id: 'habits', label: '习惯', icon: 'habits' },
-          { id: 'anniversaries', label: '纪念日', icon: 'anniversaries' },
           { id: 'stats', label: '复盘', icon: 'stats' },
         ],
         utilities: [
@@ -224,10 +196,6 @@ const hostedNavigation = useWorkspaceMainMenu(
         ],
         onSelect(id) {
           if (id === 'planner') return;
-          if (id === 'today' || id === 'inbox') {
-            emit('navigate', 'to-doo', 'tasks', { taskFilter: id });
-            return;
-          }
           if (plannerOrigin.value?.appSection === id) return fromPage({ app: 'to-doo' });
           const source = plannerOrigin.value || props.selection;
           const selection =
@@ -239,11 +207,9 @@ const hostedNavigation = useWorkspaceMainMenu(
       };
     if (props.location.tool || (props.app !== 'blog' && props.app !== 'to-doo')) return undefined;
     if (props.app === 'to-doo') {
-      const activeId = ['tasks', 'board', 'overview'].includes(props.section)
+      const activeId = ['tasks', 'board', 'matrix', 'timeline', 'overview'].includes(props.section)
         ? 'tasks'
-        : props.section === 'timeline'
-          ? 'calendar'
-          : props.section;
+        : props.section;
       return {
         id: 'to-doo',
         label: 'To Doo',
@@ -253,7 +219,6 @@ const hostedNavigation = useWorkspaceMainMenu(
         items: [
           { id: 'tasks', label: '任务', icon: 'task' },
           { id: 'calendar', label: '日历', icon: 'calendar' },
-          { id: 'matrix', label: '四象限', icon: 'matrix' },
           { id: 'focus', label: '专注', icon: 'focus' },
           { id: 'habits', label: '习惯', icon: 'habits' },
           { id: 'anniversaries', label: '纪念日', icon: 'anniversaries' },
@@ -283,7 +248,7 @@ const hostedNavigation = useWorkspaceMainMenu(
         { id: 'articles', label: '文章', icon: 'file' },
         { id: 'design', label: '装修主页', icon: 'monitor' },
         { id: 'taxonomy', label: '分类与标签', icon: 'list' },
-        { id: 'publish', label: '发布中心', icon: 'monitor', separated: true },
+        { id: 'publish', label: '分享与发布', icon: 'monitor', separated: true },
       ],
       utilities: [{ id: 'settings', label: '站点设置', icon: 'settings' }],
       onSelect: (id) =>
@@ -309,31 +274,18 @@ watch(
 );
 </script>
 <template>
-  <ToolWorkspace
-    v-if="app === 'light-apps' && location.run"
-    :key="location.run"
-    :id="location.run"
-    :view-id="location.toolView"
-    @select-view="(toolView, replace) => emit('locate', {run: location.run, toolView}, replace)"
-    ref="toolWorkspace"
-    @go="emit('go', $event)"
-  />
   <Studio
-    v-else-if="page"
-    :key="app || (location.tool === 'inbox' ? 'today' : location.tool)"
+    v-if="page"
+    :key="app || location.tool"
     ref="studio"
     :page="page"
     :destination="destination"
     :previous="plannerOrigin || selection"
     :back-label="backLabel"
     :media-source="mediaSource"
-    @recognize="(s) => emit('recognize', s)"
     @insert="(text) => emit('insert', text)"
-    @reminder="(card) => emit('reminder', card)"
-    @conflict="(id) => emit('conflict', id)"
     @task-drafts="(items) => emit('task-drafts', items)"
     :tree="tree"
-    :recent-visits="recentVisits"
     :refresh-tree="refreshTree"
     :draft-scope="draftScope"
     @go="fromPage"
@@ -344,7 +296,6 @@ watch(
     @ask="(req) => emit('ask', req)"
     @open="(id, line) => emit('open-note', id, line)"
     @quick="(id) => emit('quick', id)"
-    @settings="(id) => emit('settings', id)"
     @task="
       (id, occurrence) =>
         emit('navigate', 'to-doo', 'tasks', id ? { task: id, occurrence } : undefined)
@@ -354,10 +305,7 @@ watch(
     v-else-if="location.tool"
     ref="management"
     :destination="destination"
-    @go="emit('go', $event)"
-    @open="emit('open-note', $event)"
-    @changed="emit('refresh')"
-    @settings="emit('settings', $event)"
+    @go="fromPage"
   />
   <AssistantWorkspace
     v-else-if="app === 'assistant'"
@@ -379,13 +327,14 @@ watch(
     :model="model"
     :hosted-navigation="hostedNavigation"
     @section="emit('navigate', 'blog', $event)"
-    @back="emit('navigate', undefined)"
+    @back="emit('return-app')"
     @open-note="emit('open-note', $event)"
   />
   <ToDooWorkspace
     v-else-if="app === 'to-doo'"
     ref="toDooRef"
     @planner="plan"
+    @project="(id) => emit('go', { app: 'projects', project: id })"
     :initial-filter="plannerFilter"
     :section="section as ToDooAppSection"
     :selection="selection"
@@ -399,9 +348,18 @@ watch(
   />
   <GraphWorkspace
     v-else-if="app === 'graph'"
+    @ask-assistant="request=>emit('ask',request)"
     ref="graphRef"
     :note-id="graphAnchor"
     :initial-focus="location.graphNote"
+    :graph-location="location"
+    @update:graph-location="
+      (next) => {
+        if (next?.tool)
+          emit('go', { app: 'graph', ...next, graphNote: next.graphNote || graphAnchor });
+        else if (next) emit('locate', next);
+      }
+    "
     :initial-panel="graphDestination"
     @ready="graphDestination = undefined"
     @relations="
@@ -409,17 +367,7 @@ watch(
     "
     :tree="tree"
     @menu-select="emit('menu-select')"
-    @back="emit('navigate', undefined)"
+    @back="emit('return-app')"
     @open-note="(id, line) => emit('open-note', id, line)"
-  />
-  <AppsHome
-    v-else
-    :pinned-apps="pinnedApps"
-    :compact="compact"
-    @workbench="emit('go', { tool: 'today' })"
-    @open="(id) => emit('shortcut', id)"
-    @reorder="(id, step) => emit('reorder', id, step)"
-    @favorite="(id) => emit('favorite', id)"
-    @pin="(id) => emit('toggle-pin', id)"
   />
 </template>

@@ -7,14 +7,13 @@ import { syncMessage } from './sync';
 import type { AiThread } from '../../../shared/ai-contracts';
 import type { WriteConflictList } from '../../../shared/knowledge-contracts';
 import type { ToDooReminderCard, ToDooReminderFeed } from '../../../shared/to-doo-reminders';
-import type { FlowItem } from '../../../shared/light-apps';
-const props = defineProps<{ scope: string }>();
+import './studio.css';
 const emit = defineEmits<{
   thread: [id: string];
   action: [key: string, id?: string];
   reminder: [card: ToDooReminderCard];
 }>();
-const sources = { conflict: '冲突', task: '提醒', flow: '流程', ai: '助手' };
+const sources = { conflict: '冲突', task: '提醒', ai: '助手' };
 type Source = keyof typeof sources;
 type Notice = {
   key: string;
@@ -24,8 +23,8 @@ type Notice = {
   target?: string;
   card?: ToDooReminderCard;
 };
-const order: Source[] = ['conflict', 'task', 'flow', 'ai'];
-const groups = ref<Record<Source, Notice[]>>({ conflict: [], task: [], flow: [], ai: [] });
+const order: Source[] = ['conflict', 'task', 'ai'];
+const groups = ref<Record<Source, Notice[]>>({ conflict: [], task: [], ai: [] });
 const seen = ref<string[]>([]);
 const source = ref<Source | ''>('');
 const unreadOnly = ref(false);
@@ -75,7 +74,9 @@ watch([source, unreadOnly], () => {
   expanded.value = false;
   limit.value = 20;
 });
-const key = 'dooknow.notice.read:' + props.scope;
+let key = '';
+const scopeError = ref(false);
+let active = true;
 let stop: (() => void) | undefined;
 function loadRead() {
   try {
@@ -89,13 +90,24 @@ function loadRead() {
 function storageChanged(event: StorageEvent) {
   if (event.key === key) loadRead();
 }
-onMounted(() => {
+async function initialize() {
+  scopeError.value = false;
+  try {
+    const { scope } = await api<{ scope: string }>('/api/studio/revision');
+    if (!active) return;
+    key = 'dooknow.notice.read:' + scope;
+  } catch {
+    scopeError.value = true;
+    return;
+  }
   loadRead();
   window.addEventListener('storage', storageChanged);
   window.addEventListener('focus', refresh);
   stop = startVisiblePoll(refresh, 60000);
-});
+}
+onMounted(initialize);
 onBeforeUnmount(() => {
+  active = false;
   stop?.();
   window.removeEventListener('storage', storageChanged);
   window.removeEventListener('focus', refresh);
@@ -137,21 +149,19 @@ async function fetchPage(s: Source, offset = 0) {
           route: 'notifications',
           card,
         });
-    } else if (s === 'flow') {
-      const result = await api<{ events: FlowItem[]; nextOffset?: number }>(
-        '/api/studio/apps?summary=1' + (offset ? '&offset=' + offset : ''),
-      );
-      cursor = result.nextOffset;
-      for (const flow of result.events)
-        if (flow.steps.length > flow.done.length)
+    } else {
+      if (!offset) {
+        const due = await api<
+          { thread: string; due: string; seq: number; revision: number; question: string }[]
+        >('/api/ai/alerts').catch(() => []);
+        for (const item of due)
           list.push({
             source: s,
-            key: 'flow:' + flow.id + ':' + flow.done.length,
-            route: 'flow',
-            target: flow.id,
-            title: flow.title + ' · 待处理' + flow.steps[flow.done.length],
+            key: ['review', item.thread, item.seq, item.due, item.revision].join(':'),
+            title: '到期复习 · ' + item.question,
+            route: 'ai:' + item.thread,
           });
-    } else {
+      }
       const result = await api<AiThread[]>('/api/ai/conversations?offset=' + offset);
       if (result.length > 30) cursor = offset + 30;
       for (const thread of result.slice(0, 30))
@@ -211,104 +221,117 @@ function open(item: (typeof alerts.value)[number]) {
 }
 </script>
 <template>
-  <p v-if="syncMessage">{{ syncMessage }}</p>
-  <div v-if="staged.length" class="notice-banner" role="status">
-    <span>{{ newCount ? '有 ' + newCount + ' 条新消息' : '通知有变化' }}</span>
-    <button type="button" class="quiet" @click="acceptIncoming">显示最新</button>
-  </div>
-  <div v-for="s in failed" :key="s" class="notice-controls" role="status">
-    <span>{{ sources[s] }}暂不可用</span>
-    <button class="quiet" :disabled="loading[s]" @click="fetchPage(s, retryOffset[s])">
-      重试{{ sources[s] }}
-    </button>
-  </div>
-  <div v-if="alerts.length || source || unreadOnly" class="notice-filters">
-    <select v-model="source" aria-label="通知来源">
-      <option value="">全部来源</option>
-      <option v-for="(label, value) in sources" :key="value" :value="value">{{ label }}</option>
-    </select>
-    <button :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">
-      仅未读 · {{ unread.length }}
-    </button>
-  </div>
-  <p v-if="source === 'ai'" class="hint">最近会话，已读状态只在本机生效。</p>
-  <p v-if="(!source || source === 'task') && missed" class="hint">
-    另有 {{ missed }} 条较早的提醒，可在全部任务提醒中核对。
-  </p>
-  <p v-if="!ready" role="status">等待获取通知…</p>
-  <p v-else-if="!filtered.length && (source || unreadOnly)">
-    当前条件下没有通知
+  <div class="studio notice-center">
+    <p v-if="scopeError" role="alert">
+      无法读取当前知识库。<button @click="initialize">重试</button>
+    </p>
+    <p v-if="syncMessage">{{ syncMessage }}</p>
+    <div v-if="staged.length" class="notice-banner" role="status">
+      <span>{{ newCount ? '有 ' + newCount + ' 条新消息' : '通知有变化' }}</span>
+      <button type="button" class="quiet" @click="acceptIncoming">显示最新</button>
+    </div>
+    <div v-for="s in failed" :key="s" class="notice-controls" role="status">
+      <span>{{ sources[s] }}暂不可用</span>
+      <button class="quiet" :disabled="loading[s]" @click="fetchPage(s, retryOffset[s])">
+        重试{{ sources[s] }}
+      </button>
+    </div>
+    <div v-if="alerts.length || source || unreadOnly" class="notice-filters">
+      <select v-model="source" aria-label="通知来源">
+        <option value="">全部来源</option>
+        <option v-for="(label, value) in sources" :key="value" :value="value">{{ label }}</option>
+      </select>
+      <button :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">
+        仅未读 · {{ unread.length }}
+      </button>
+    </div>
+    <p v-if="source === 'ai'" class="hint">最近会话，已读状态只在本机生效。</p>
+    <p v-if="(!source || source === 'task') && missed" class="hint">
+      另有 {{ missed }} 条较早的提醒，可在全部任务提醒中核对。
+    </p>
+    <p v-if="!ready && !scopeError" role="status">等待获取通知…</p>
+    <p v-else-if="!filtered.length && (source || unreadOnly)">
+      当前条件下没有通知
+      <button
+        class="quiet"
+        @click="
+          source = '';
+          unreadOnly = false;
+        "
+      >
+        清除筛选
+      </button>
+    </p>
+    <p v-else-if="ready && !alerts.length && !failed.length">暂无提醒</p>
     <button
-      class="quiet"
-      @click="
-        source = '';
-        unreadOnly = false;
-      "
+      class="item notice-item"
+      v-for="item in preview"
+      :key="item.key"
+      :class="{ unread: !readKeys.has(item.key) }"
+      @click="open(item)"
     >
-      清除筛选
+      <span
+        class="notice-source"
+        :aria-label="(readKeys.has(item.key) ? '已读' : '未读') + sources[item.source]"
+        >{{ item.source === 'ai' ? '会话' : sources[item.source] }}</span
+      >
+      <span>{{ item.title }}</span>
+      <Icon name="forward" :size="14" />
     </button>
-  </p>
-  <p v-else-if="!alerts.length && !failed.length">暂无提醒</p>
-  <button
-    class="item notice-item"
-    v-for="item in preview"
-    :key="item.key"
-    :class="{ unread: !readKeys.has(item.key) }"
-    @click="open(item)"
-  >
-    <span
-      class="notice-source"
-      :aria-label="(readKeys.has(item.key) ? '已读' : '未读') + sources[item.source]"
-      >{{ item.source === 'ai' ? '会话' : sources[item.source] }}</span
+    <div
+      v-if="filtered.length > 4 || unread.length || pending.length || expanded"
+      class="notice-controls"
     >
-    <span>{{ item.title }}</span>
-    <Icon name="forward" :size="14" />
-  </button>
-  <div
-    v-if="filtered.length > 4 || unread.length || pending.length || expanded"
-    class="notice-controls"
-  >
-    <button
-      v-if="filtered.length > 4 || expanded"
-      class="quiet"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      {{ expanded ? '收起' : hasMore ? '展开通知' : '查看全部 ' + filtered.length + ' 项' }}
-    </button>
-    <button
-      v-if="hasMore && (expanded || filtered.length <= 4)"
-      class="quiet"
-      :disabled="pending.some((s) => loading[s]) || !!staged.length"
-      @click="
-        expanded = true;
-        more();
-      "
-    >
-      加载更多通知
-    </button>
-    <button
-      v-if="onScreen.length && onScreen.length < unread.length"
-      class="quiet"
-      @click="mark(onScreen.map((i) => i.key))"
-    >
-      仅标记可见 {{ onScreen.length }} 项已读
-    </button>
-    <button v-if="unread.length" class="quiet" @click="mark(unread.map((i) => i.key))">
-      {{ source ? '本机标记该来源已读' : '本机标为已读' }} · 已载入 {{ unread.length }} 项
-    </button>
-  </div>
-  <p v-if="expanded" class="hint" role="status">
-    当前显示 {{ preview.length }} 项 · 已载入 {{ filtered.length }} 项{{
-      pending.length ? '，还有后续消息' : ''
-    }}
-  </p>
-  <div class="notice-controls">
-    <button @click="emit('action', 'notifications')">全部任务提醒</button>
-    <button @click="emit('action', 'status')">后台状态</button>
+      <button
+        v-if="filtered.length > 4 || expanded"
+        class="quiet"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? '收起' : hasMore ? '展开通知' : '查看全部 ' + filtered.length + ' 项' }}
+      </button>
+      <button
+        v-if="hasMore && (expanded || filtered.length <= 4)"
+        class="quiet"
+        :disabled="pending.some((s) => loading[s]) || !!staged.length"
+        @click="
+          expanded = true;
+          more();
+        "
+      >
+        加载更多通知
+      </button>
+      <button
+        v-if="onScreen.length && onScreen.length < unread.length"
+        class="quiet"
+        @click="mark(onScreen.map((i) => i.key))"
+      >
+        仅标记可见 {{ onScreen.length }} 项已读
+      </button>
+      <button v-if="unread.length" class="quiet" @click="mark(unread.map((i) => i.key))">
+        {{ source ? '本机标记该来源已读' : '本机标为已读' }} · 已载入 {{ unread.length }} 项
+      </button>
+    </div>
+    <p v-if="expanded" class="hint" role="status">
+      当前显示 {{ preview.length }} 项 · 已载入 {{ filtered.length }} 项{{
+        pending.length ? '，还有后续消息' : ''
+      }}
+    </p>
+    <div class="notice-controls">
+      <button @click="emit('action', 'notifications')">全部任务提醒</button>
+      <button @click="emit('action', 'status')">后台状态</button>
+    </div>
   </div>
 </template>
 <style scoped>
+.notice-center {
+  max-height: 66dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.notice-item span {
+  overflow-wrap: anywhere;
+}
 .notice-banner {
   display: flex;
   align-items: center;
@@ -339,14 +362,16 @@ function open(item: (typeof alerts.value)[number]) {
 .notice-controls button {
   flex: 1 1 auto;
 }
-.studio .today-grid .item.notice-item {
+.studio button.item.notice-item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
+  white-space: normal;
+  padding-block: 12px;
   color: var(--muted);
 }
-.studio .today-grid .notice-item.unread {
+.studio button.notice-item.unread {
   color: var(--text);
 }
 .notice-source {

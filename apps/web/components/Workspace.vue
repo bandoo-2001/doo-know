@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { startVisiblePoll } from '../visible-poll';
 import type { CapturedText } from '../ai';
+import { appendAtHeading, type PrepareInsertion } from './ai/assistant-writing';
 import type { AiCitation, AiOrganization, AiLaunch } from '../../../shared/ai-contracts';
 import { asyncPanel } from '../async-panel';
 import { attachmentAccept } from '../../../shared/media';
 import { restoreHistory } from '../diagrams/history-restore';
 import NoteCopyDialog from './NoteCopyDialog.vue';
-import MoveReferenceReview from './MoveReferenceReview.vue';
-import type { DirectoryInfo, OrganizeInput, OrganizationReply } from '../../../shared/organization-contracts';
+import MoveLocationFields from './MoveLocationFields.vue';
+import { referenceIssueMessage, type DirectoryInfo, type OrganizeInput, type OrganizationReply, type ReferenceIssue } from '../../../shared/organization-contracts';
 import '../whiteboards/whiteboards.css';
 import { createPrimaryDocument, pendingCreation, cancelCreation, type PendingCreation } from '../diagrams/primary-creation';
 import { diagramFences, isDiagramKind } from '../../../shared/diagram-fences';
@@ -42,6 +43,10 @@ import { copyText } from '../copy-text';
 import Icon from './Icon.vue';
 import LoadingState from './LoadingState.vue';
 import TreeBranch from './TreeBranch.vue';
+import { parentPath, useLibraryOrder } from '../library-order';
+import { useLibraryDrag } from '../library-drag';
+import TreePullRefresh from './TreePullRefresh.vue';
+import '../library-drag.css';
 import TreeContextMenu, { type TreeAction } from './TreeContextMenu.vue';
 import CollectionWorkspace from './CollectionWorkspace.vue';
 import NotebookHome from './NotebookHome.vue';
@@ -82,7 +87,7 @@ import ToDooReminderCards from './to-doo/ToDooReminderCards.vue';
 import type { ToDooReminderCard } from '../../../shared/to-doo-reminders';
 import { toDooReminderSelection } from '../to-doo-reminders';
 import {
-  provideShortcuts, appCommands, appHome, appLocation, moveAppPin, pinnedApps, setAppPinned, setMobileFavorite,
+  provideShortcuts, appCommands, appHome, appLocation, pinnedApps, setAppPinned, setMobileFavorite,
   workspaceApps, type AppLocation, type WorkspaceAppId,
 } from '../app-shortcuts';
 import { createBlogWorkbench, type BlogSection } from '../blog-workbench';
@@ -92,8 +97,8 @@ import { toDooCommandSchema, type ToDooCommand, type ToDooSnapshot } from '../..
 import { settingsSections, normalizeSettingsSection } from '../settings';
 import { editorPreferences, setEditorPreferences } from '../preferences';
 import { createEditorViewTransitions } from '../editor/view-transitions';
-import type { SettingsSection } from '../../../shared/settings-contracts';
-import GitCommitDialog from './GitCommitDialog.vue';
+import type { LibraryTab, SettingsSection } from '../../../shared/settings-contracts';
+import GitSyncDrawer from './GitSyncDrawer.vue';
 import { gitUnsaved, type WorkspaceChangeDetail } from '../git-sync';
 import NoteActions from './NoteActions.vue';
 import SidebarResizer from './SidebarResizer.vue';
@@ -119,17 +124,18 @@ import {
   type ToDooAppSection,
 } from '../navigation';
 import { refreshFeatures, clearFeatures, features } from '../features';
-import { clearGitStatus, refreshGitStatus } from '../git/status';
+import { clearGitStatus, gitStatus, refreshGitStatus } from '../git/status';
 import type { NoteInfo, FileReply, OutlinePage, FileOperation, SearchOutput, MoveNoteResult } from '../../../shared/knowledge-contracts';
 const TransferPanel = asyncPanel(() => import('./settings/TransferPanel.vue'));
 const TrashWorkspace = asyncPanel(() => import('./TrashWorkspace.vue'));
-const GitRemotePanel = asyncPanel(() => import('./GitRemotePanel.vue'));
 const DocumentProperties=defineAsyncComponent(()=>import('./DocumentProperties.vue'));
 const QuickCenter=asyncPanel(()=>import('./QuickCenter.vue'));
 const AiPanel=asyncPanel(()=>import('./ai/AiPanel.vue'));
 const aiOpen=ref(false),aiMounted=ref(false);
 const aiLaunch=ref<AiLaunch>();
 const LinkedTasks=asyncPanel(()=>import('./LinkedTasks.vue'));
+const NavigationTools = asyncPanel(() => import('./NavigationTools.vue'));
+const navigationToolsOpen = ref<'more' | 'settings'>();
 const quickCenter=ref(false),linkedTasks=ref(false);
 type TaskIdea = import('../../../shared/studio-targets').TaskIdea;
 type MediaSource = import('../studio/media-source').MediaSource;
@@ -244,13 +250,39 @@ const mediaSource=ref<MediaSource>();
 const mediaOrigin=shallowRef<WorkspaceRoute>();
 const settingsOrigin=shallowRef<WorkspaceRoute>();
 const conflictId=ref<string>();
+const settingsRef = ref<InstanceType<typeof SettingsWorkspace>>();
+const libraryTab = ref<LibraryTab>(initialWorkspace.libraryTab || 'files');
+let confirmedSettingsLeave = -1;
+function allowSettingsLeave(intent: number) {
+  if (panel.value !== 'settings' || confirmedSettingsLeave === intent) return true;
+  if (settingsRef.value?.requestLeave() === false) return false;
+  confirmedSettingsLeave = intent;
+  return true;
+}
+const Notifications = asyncPanel(() => import('../studio/Notifications.vue'));
+const noticesOpen = ref(false);
+function openNotifications() {
+  drawer.value = false;
+  noticesOpen.value = true;
+}
+function noticeAction(key: string, id?: string) {
+  noticesOpen.value = false;
+  if (key === 'status') void openConflict(id);
+  else void openReminderTarget();
+}
+function openOfficePage(id: string, page?: number) {
+  return run(async () => {
+    await openOfficeById(id);
+    if (activeOffice.value?.id === id) officeCitation.value = { id, page: page || 1 };
+  });
+}
 const settingsReturnLabel=computed(()=>settingsOrigin.value?
-  '返回'+(workspaceApps.find(item=>item.id===settingsOrigin.value?.app)?.name || '工作台'):'返回笔记');
+  '返回'+(workspaceApps.find(item=>item.id===settingsOrigin.value?.app)?.name || '笔记'):'返回笔记');
 const appOriginLabel=computed(()=>{
  const tool=appsLocation.value.tool;
  if(tool==='sync')return '返回设置';
- if(tool==='offline'||tool==='cross'||mediaSource.value?.noteId)return '返回笔记';
- if(mediaSource.value?.path)return mediaOrigin.value?.app==='library'?'返回文件检查':'返回笔记';
+ if(mediaSource.value && mediaOrigin.value?.section==='library')return '返回文件检查';
+ if(tool==='offline'||tool==='cross'||tool==='inbox'||tool==='ocr'||mediaSource.value)return '返回笔记';
  return '';
 });
 
@@ -261,8 +293,7 @@ const toDooSelection = ref<ToDooSelection>(toDooRouteSelection(initialWorkspace)
 const appsRef = ref<InstanceType<typeof AppsWorkspace>>();
 const appTitle = computed(() =>
   workspaceApps.find(item => item.id === appsApp.value)?.name ??
-  (appsLocation.value.tool === 'today' || appsLocation.value.tool === 'inbox' ? '个人工作台' :
-    appsLocation.value.tool === 'sync' ? '设置' : appsLocation.value.tool ? '笔记' : '应用'));
+  (appsLocation.value.tool === 'sync' ? '设置' : appsLocation.value.tool ? '笔记' : 'DooKnow'));
 const OfficeFileView = defineAsyncComponent(() => import('./OfficeFileView.vue'));
 const ReferencePane=defineAsyncComponent(()=>import('./ReferencePane.vue'));
 const referenceMounted=ref(false),referenceOpen=ref(false);
@@ -271,9 +302,6 @@ function openReference(){
  aiOpen.value=false;drawer.value=false;
  referenceMounted.value=true;
  referenceOpen.value=true;
-}
-function openReferencePdf(id:string,page:number){
- void run(async()=>{await openOfficeById(id);if(activeOffice.value?.id===id)officeCitation.value={id,page};});
 }
 async function insertReference(source:{path:string;line:number;text:string;pdf:boolean}){
  const editor=editorRef.value,doc=note.value;
@@ -335,7 +363,7 @@ async function returnFromApp() {
     if(appsLocation.value.tool==='sync') {
       await backFromSettings(intent,{view:'settings',section:'git'});return;
     }
-    if(['offline','cross'].includes(appsLocation.value.tool||'')){
+    if(!mediaSource.value && ['inbox','offline','cross','ocr'].includes(appsLocation.value.tool||'')){
       await backFromSettings(intent,returnRoute);return;
     }
     if(mediaSource.value&&mediaOrigin.value){
@@ -535,7 +563,7 @@ async function goApp(destination: WorkspaceRoute, launch?:AiLaunch) {
   });
 }
 // Child selection events have already passed that editor's leave check.
-// Keep the mounted editor when only the selected project, table or view changes.
+// Keep the mounted editor when only the selected project, site or article changes.
 function locateInApp(next: AppLocation, replace = false) {
   if (panel.value !== 'apps') return;
   const app = appsApp.value;
@@ -581,7 +609,8 @@ const mainRef = ref<HTMLElement>();
 const noteOpening = ref(false),
   editorGeneration = ref(0),
   editorTransfer = ref(false);
-const moveTarget = ref<NoteDocument>();
+const moveTarget = ref<Pick<NoteDocument, 'id' | 'relativePath' | 'modifiedAt'>>();
+let movingNoteFromList = false;
 const copyTarget=ref<TreeEntry>(),copyOpen=ref(false);
 let copyIntent=0;
 async function copied(result:{id:string;relativePath:string}){
@@ -605,15 +634,16 @@ function returnGitSave() {
   openNotes();
 }
 const gitSyncOpen = ref(false);
-const gitSyncOverlay = ref<InstanceType<typeof SettingsOverlay>>();
-const gitPanelBusy = ref(false), gitPanelDirty = ref(false);
+const gitSyncOverlay = ref<InstanceType<typeof GitSyncDrawer>>();
 const gitAvailable = computed(() => features.value.git?.state === 'enabled');
-const mcpAvailable = computed(() => features.value.mcp?.state === 'enabled');
-const gitCommitOpen = ref(false);
+const gitChangeCount = computed(() =>
+  gitStatus.value?.repository === 'ready' && !gitStatus.value.code
+    ? gitStatus.value.changes?.length
+    : undefined,
+);
 watch(gitAvailable, (enabled) => {
   if (enabled) void refreshGitStatus().catch(() => {});
   else {
-    gitCommitOpen.value = false;
     gitSyncOpen.value = false;
     clearGitStatus();
   }
@@ -636,6 +666,7 @@ const uploadMenuOpen = ref(false);
 const libraryUpload = ref<{ folder: string; total: number; processed: number }>();
 const libraryFileAction = ref<{ kind: 'move' | 'delete'; entry: TreeEntry; folder: string; name: string }>();
 const libraryFileBusy = ref(false), libraryFileError = ref('');
+const libraryReferenceHref = ref('');
 const libraryReferencesReady = ref(false);
 const updateLibraryReferences = ref(true);
 let libraryMoveRequestId = '';
@@ -764,6 +795,7 @@ async function applyLibraryFileAction() {
       if (!to) throw Error('无法核对文件夹的新位置');
       const map = (path: string) => path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
       expandedFolders.value = new Set([...expandedFolders.value].map(map));
+      recordRelocation(from, to);
       libraryFileAction.value = undefined;
       tell('文件夹已整理');
       await run(async () => {
@@ -790,6 +822,7 @@ async function applyLibraryFileAction() {
     const result = await withOperationPreviews(() =>
       api<{ path?: string }>('/api/library-files/' + (moving ? 'move' : 'trash'), 'POST', payload, { timeoutMs: 60000 }),
     );
+    if (moving && result.path) recordRelocation(target.entry.path, result.path);
     libraryFileAction.value = undefined;
     tell(moving ? '文件已整理' : '文件已移入回收站');
     await run(async () => {
@@ -801,7 +834,21 @@ async function applyLibraryFileAction() {
     });
   } catch (cause) {
     libraryFileError.value = cause instanceof Error ? cause.message : String(cause);
+    libraryReferenceHref.value = '';
+    if (cause instanceof ApiError && cause.data.code === 'UNSUPPORTED_REFERENCE') {
+      const issue = cause.data.reference as ReferenceIssue | undefined;
+      libraryFileError.value = referenceIssueMessage(issue);
+      const source = issue && flat.value.find((item) => item.type === 'note' && item.path === issue.sourcePath);
+      if (source?.id)
+        libraryReferenceHref.value = '/?note=' + encodeURIComponent(source.id) + (issue?.line ? '#L' + issue.line : '');
+      // A failed job is terminal. A retry after correcting the note needs a new
+      // subtree revision and request ID, even if the destination is unchanged.
+      pendingFolderMove = undefined;
+      libraryMoveRequestId = crypto.randomUUID();
+      return;
+    }
     const messages: Record<string, string> = {
+      WORKSPACE_BUSY: '知识库正在处理其他操作，请稍后重试。',
       NAME_CONFLICT: '目标目录已有同名项目，请换一个名称。',
       DIRECTORY_CYCLE: '文件夹不能移动到它的子目录中。',
       SAME_PATH: '名称和位置没有变化。',
@@ -938,7 +985,7 @@ function folderRowKey(entry: TreeEntry, event: KeyboardEvent) {
     showTreeMenu(entry, event);
   }
 }
-async function treeAction(entry: TreeEntry, action: TreeAction) {
+async function treeAction(entry: TreeEntry, action: TreeAction, destination?: string) {
   await run(async () => {
     if (action === 'favorite' && entry.id) {
       await toggleFavorite(entry.id);
@@ -994,7 +1041,7 @@ async function treeAction(entry: TreeEntry, action: TreeAction) {
         updateLibraryReferences.value = true;
         libraryMoveRequestId = crypto.randomUUID();
         pendingFolderMove = undefined;
-        libraryFileAction.value = { kind: action, entry, folder: entry.path.split('/').slice(0, -1).join('/'), name: entry.name };
+        libraryFileAction.value = { kind: action, entry, folder: destination ?? parentPath(entry.path), name: entry.name };
       };
       if ((entry.type === 'folder' && (note.value?.relativePath.startsWith(entry.path + '/') ||
           activeOffice.value?.relativePath?.startsWith(entry.path + '/'))) ||
@@ -1008,6 +1055,18 @@ async function treeAction(entry: TreeEntry, action: TreeAction) {
       };
       if (note.value?.relativePath.startsWith(entry.path + '/') || (panel.value === 'office' && activeOffice.value?.relativePath?.startsWith(entry.path + '/'))) await guard(confirm, ++navigationIntent);
       else await confirm();
+    } else if (action === 'move' && destination !== undefined && entry.type === 'note' && entry.id) {
+      const intent = ++navigationIntent;
+      await guard(async () => {
+        const target = await api<NoteInfo>('/api/notes/' + encodeURIComponent(entry.id!) + '/meta');
+        if (!currentIntent(intent)) return;
+        if (target.relativePath !== entry.path || target.publication)
+          throw Error('笔记位置已变化或仍在保存，请刷新后再移动。');
+        moveTarget.value = target;
+        movingNoteFromList = true;
+        moveSuggestion.value = destination;
+        moveOpen.value = true;
+      }, intent);
     } else if ((action === 'move' || action === 'delete') && entry.id) {
       const apply = async () => {
         if (note.value?.id !== entry.id) await openNote(entry.id!);
@@ -1087,9 +1146,30 @@ const query = ref(''),
   results = ref<WorkspaceSearchResult[]>([]),
   assets = ref<any[]>([]);
 const searchShortcutLabel = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⇧ ⌘ F' : 'Ctrl ⇧ F';
-const searching = computed(() => !!query.value.trim());
+const sidebarSearch = ref(false);
+const globalSearchButton = ref<HTMLButtonElement>();
+let searchTrigger: HTMLElement | undefined;
+const searching = computed(() => !quickCenter.value && !!query.value.trim());
+const globalShortcutLabel = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘ K' : 'Ctrl K';
+const searchOrigin = ref<{ query: string; mode: typeof searchMode.value; directory: string }>();
+watch(quickCenter, shown => {
+  if (shown || !searchOrigin.value) return;
+  const original = searchOrigin.value;
+  searchOrigin.value = undefined;
+  query.value = original.query;
+  searchMode.value = original.mode;
+  searchDirectory.value = original.directory;
+}, { flush: 'sync' });
+function pinLibrarySearch(value: string) {
+  searchOrigin.value = undefined;
+  query.value = value;
+  quickCenter.value = false;
+  void focusNotebookSearch();
+}
+
 const searchInput = ref<{ focus: (options?: { cursor: 'all' }) => void }>();
 const treeScroll = ref<HTMLElement>();
+const treePullHandle = ref<HTMLElement>();
 const searchHighlight = computed(() => searchHighlightPattern(query.value));
 const searchScopeLabel = computed(() => {
   if (!contentSearchReady.value)
@@ -1232,7 +1312,7 @@ async function browseRoot() {
   );
 }
 const navigation = createWorkspaceNavigation({
-  dirty: () => historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value || !!embeddedPrimaryId.value || !!appsRef.value?.hasUnsavedChanges(),
+  dirty: () => !!settingsRef.value?.hasUnsavedChanges() || historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value || !!embeddedPrimaryId.value || !!appsRef.value?.hasUnsavedChanges(),
   canPreserveDraft: (route) => !annotationsDirty.value && !historyWriteLocked.value && !embeddedPrimaryId.value && (
     panel.value === 'office' ||
     (panel.value === 'apps' && (!!route.view || !dirty.value || route.note === note.value?.id)) ||
@@ -1293,6 +1373,7 @@ function initializeDrafts(force = false): Promise<boolean> {
   return draftIdentityRequest;
 }
 async function applyRoute(route: WorkspaceRoute, intent = ++navigationIntent) {
+  if (!(route.view === 'settings' && route.section === activeSetting.value) && !allowSettingsLeave(intent)) return false;
   if (route.file !== activeOffice.value?.id && !allowOfficeLeave(intent)) return false;
   if (historyWriteLocked.value) return false;
   if (!currentIntent(intent)) return false;
@@ -1336,7 +1417,7 @@ async function applyRoute(route: WorkspaceRoute, intent = ++navigationIntent) {
     return openApps(false, intent);
   }
   if (route.view === 'trash') return openTrash(false, intent);
-  if (route.view === 'settings') return settings(route.section, false, intent);
+  if (route.view === 'settings') return settings(route.section, false, intent, route.libraryTab || 'files');
   if (route.folder && !treeLoaded.value) await refresh();
   if (!currentIntent(intent) || (route.folder && !treeLoaded.value)) return;
   const entry = route.folder
@@ -1436,20 +1517,30 @@ const folderEntries = computed(() => {
   if (!folder.value) return [];
   return flat.value.find((x) => x.path === folder.value)?.children || [];
 });
-const folderSort = ref<'name-asc' | 'name-desc' | 'modified-desc' | 'modified-asc'>('name-asc');
-const folderNameOrder = new Intl.Collator('zh-CN', { numeric: true });
-const sortedFolderEntries = computed(() => [...folderEntries.value].sort((a, b) => {
-  if ((a.type === 'folder') !== (b.type === 'folder')) return a.type === 'folder' ? -1 : 1;
-  const nameOrder = folderNameOrder.compare(a.name, b.name);
-  if (folderSort.value === 'name-asc') return nameOrder;
-  if (folderSort.value === 'name-desc') return -nameOrder;
-  const aTime = Date.parse(a.updatedAt || '');
-  const bTime = Date.parse(b.updatedAt || '');
-  if (Number.isNaN(aTime) && Number.isNaN(bTime)) return nameOrder;
-  if (Number.isNaN(aTime)) return 1;
-  if (Number.isNaN(bTime)) return -1;
-  return (folderSort.value === 'modified-desc' ? bTime - aTime : aTime - bTime) || nameOrder;
-}));
+const libraryOrder = useLibraryOrder(draftScope, folder, tell);
+const { folderSort, rootManual, sortEntries } = libraryOrder;
+const sortedFolderEntries = computed(() => sortEntries(folderEntries.value, folder.value));
+const entriesByPath = computed(() => new Map(flat.value.map(entry => [entry.path, entry])));
+function expandPath(path: string) {
+  if (!path || expandedFolders.value.has(path)) return;
+  const parts = path.split('/');
+  const expanded = new Set(expandedFolders.value);
+  for (let n = 1; n <= parts.length; n++) expanded.add(parts.slice(0, n).join('/'));
+  expandedFolders.value = expanded;
+}
+function recordRelocation(from: string, to: string) {
+  libraryOrder.relocated(from, to);
+  if (parentPath(from) !== parentPath(to)) expandPath(parentPath(to));
+}
+const { pointerdown: libraryPointerDown, keydown: libraryOrderKey } = useLibraryDrag({
+  enabled: () => !!draftScope.value && treeLoaded.value && !treeRefreshing.value && !busy.value &&
+    !noteOpening.value && !libraryFileBusy.value && !libraryFileAction.value && !moveOpen.value,
+  entry: path => entriesByPath.value.get(path),
+  siblings: parent => sortEntries(parent ? entriesByPath.value.get(parent)?.children ?? [] : tree.value, parent),
+  reorder: libraryOrder.reorder,
+  move: (entry, destination) => void treeAction(entry, 'move', destination),
+  expand: expandPath,
+});
 const folderFilter = ref('');
 const folderMode=ref<'files'|'table'|'cards'|'board'|'calendar'>('files');
 const folderModeKey=computed(()=>draftScope.value && 'dooknow.folder-view:'+JSON.stringify([draftScope.value.ownerId,draftScope.value.knowledgeId,folder.value]));
@@ -1520,7 +1611,7 @@ function openEditorLink(url: string) {
   if (destination?.kind === 'local') {
     const target = notesByPath.value.get(destination.path), asset = assetsByPath.value.get(destination.path);
     const pdf=flat.value.find(e=>e.path===destination.path&&e.type==='office'&&e.fileType==='pdf');
-    if(pdf?.id){openReferencePdf(pdf.id,Number(destination.fragment.match(/^#page=([1-9]\d{0,5})$/)?.[1])||1);return;}
+    if(pdf?.id){openOfficePage(pdf.id,Number(destination.fragment.match(/^#page=([1-9]\d{0,5})$/)?.[1])||1);return;}
     if (target?.id) { void run(() => openMarkdownNote(target.id!, destination.fragment)); return; }
     if (asset) { window.open(`/api/assets/${asset.id}`,'_blank','noopener,noreferrer'); return; }
 
@@ -1878,7 +1969,7 @@ async function select(entry: TreeEntry, syncUrl = true, intent = entry.type === 
 const leaveOpen = ref(false);
 let pendingNavigation: (() => Promise<void>) | undefined;
 async function guard(fn: () => Promise<void>, intent = navigationIntent) {
-  if (!allowAnnotationLeave() || !allowOfficeLeave(intent)) return;
+  if (!allowSettingsLeave(intent) || !allowAnnotationLeave() || !allowOfficeLeave(intent)) return;
   if (historyWriteLocked.value) return;
   if (panel.value === 'apps' && !await confirmAppLeave(intent)) return;
   if(embeddedPrimaryId.value){await embeddedPrimaryRef.value?.requestClose();return;}
@@ -2540,7 +2631,7 @@ watch(() => panel.value === 'apps' && appsApp.value === 'assistant', active => {
   if (!active) assistantLaunch.value = undefined;
 });
 
-watch([panel, appsApp, () => appsLocation.value.tool, () => appsLocation.value.run], ([active]) => {
+watch([panel, appsApp, () => appsLocation.value.tool], ([active]) => {
   if (active === 'apps' && mainRef.value) mainRef.value.scrollTop=0;
 }, {flush:'post'});
 watch([canAutoSave, draft, () => note.value?.id, () => editorPreferences.autoSaveSeconds],
@@ -2665,8 +2756,9 @@ async function openApps(syncUrl = true, intent = ++navigationIntent) {
     if (syncUrl) navigation.commit({ view: 'apps', ...(appsApp.value ? { app: appsApp.value, appSection: appsSection.value, ...(appsApp.value === 'to-doo' ? toDooSelection.value : {}) } : {}) });
   });
 }
-function openAppsHome() {
-  return goApp({});
+function openNavigationTools(fromBookmark = false) {
+  drawer.value = false;
+  navigationToolsOpen.value = compactSidebar.value && !fromBookmark ? 'settings' : 'more';
 }
 function openReminderTarget(card?: ToDooReminderCard) {
   return goApp({
@@ -2687,10 +2779,7 @@ function toggleAppPin(id: WorkspaceAppId) {
 }
 function changeFavorite(id?: WorkspaceAppId) {
   const saved = setMobileFavorite(id);
-  tell((id ? '已加入底栏，收藏可从更多打开' : '已恢复底栏的收藏') + (saved ? '' : '，仅本次有效'));
-}
-function reorderApp(id: WorkspaceAppId, step:-1|1) {
-  if (!moveAppPin(id, step)) tell('本次调整仅在当前会话有效');
+  tell((id ? '已更新底栏常用入口' : '已恢复底栏默认顺序') + (saved ? '' : '，仅本次有效'));
 }
 function openAppShortcut(id: WorkspaceAppId) {
   return goApp(appNavigationMemory.recall(id) || appHome(id));
@@ -2705,7 +2794,7 @@ async function openTrash(syncUrl = true, intent = ++navigationIntent) {
   });
 }
 async function retainNoteContext(intent = navigationIntent) {
-  if (!allowAnnotationLeave() || !allowOfficeLeave(intent)) return false;
+  if (!allowSettingsLeave(intent) || !allowAnnotationLeave() || !allowOfficeLeave(intent)) return false;
   if (historyWriteLocked.value) return false;
   if (panel.value === 'apps' && !await confirmAppLeave(intent)) return false;
   if(noteInfo.value?.editorMode === 'full') await editorRef.value?.flush();
@@ -2797,14 +2886,20 @@ function rememberedSetting(): SettingsSection {
     return 'editor';
   }
 }
-function scrollSetting(section: SettingsSection, syncUrl = true) {
+function selectLibraryTab(tab: LibraryTab) {
+  libraryTab.value = tab;
+  navigation.commit({ view: 'settings', section: 'library', libraryTab: tab });
+  if (mainRef.value) mainRef.value.scrollTop = 0;
+}
+function scrollSetting(section: SettingsSection, syncUrl = true, tab?: LibraryTab) {
   const changedSection = activeSetting.value !== section;
   const restoreMainFocus = compactSidebar.value && !!sidebarRef.value?.contains(document.activeElement);
   activeSetting.value = section;
+  libraryTab.value = tab || (changedSection ? 'files' : libraryTab.value);
   try {
     sessionStorage.setItem('dooknow.lastSettings', section);
   } catch {}
-  if (syncUrl && panel.value === 'settings') navigation.commit({ view: 'settings', section });
+  if (syncUrl && panel.value === 'settings') navigation.commit({ view: 'settings', section, libraryTab: libraryTab.value });
   drawer.value = false;
   if (changedSection || restoreMainFocus) void nextTick(() => {
     if (panel.value !== 'settings' || activeSetting.value !== section || !mainRef.value) return;
@@ -2812,21 +2907,23 @@ function scrollSetting(section: SettingsSection, syncUrl = true) {
     if (restoreMainFocus) mainRef.value.focus({ preventScroll: true });
   });
 }
-async function settings(section?: string, syncUrl = true, intent = ++navigationIntent) {
+async function settings(section?: string, syncUrl = true, intent = ++navigationIntent, tab?: LibraryTab) {
   if (!currentIntent(intent)) return;
   const target = section ? normalizeSettingsSection(section) : rememberedSetting();
   if (panel.value === 'settings') {
-    scrollSetting(target, syncUrl);
+    if (activeSetting.value !== target && !allowSettingsLeave(intent)) return false;
+    scrollSetting(target, syncUrl, tab);
     return;
   }
   await run(async () => {
     if (await retainNoteContext(intent) === false) return;
     if (!currentIntent(intent)) return;
-    settingsOrigin.value=panel.value==='apps' ? navigation.currentRoute():undefined;
+    const returningFromMedia = mediaOrigin.value?.section === 'library' && target === 'library';
+    if (!returningFromMedia)
+      settingsOrigin.value = panel.value === 'apps' ? navigation.currentRoute() : undefined;
     panel.value = 'settings';
     drawer.value = false;
-    scrollSetting(target, false);
-    if (syncUrl) navigation.commit({ view: 'settings', section: target });
+    scrollSetting(target, syncUrl, tab || 'files');
   });
 }
 async function openConflict(id?:string){
@@ -2843,6 +2940,7 @@ async function backFromSettings(intent = ++navigationIntent, destination: Worksp
   if (historyWriteLocked.value) return;
   if (panel.value === 'apps' && !await confirmAppLeave(intent)) return;
   if (!currentIntent(intent)) return;
+  if (!allowSettingsLeave(intent)) return;
   if (destination.note && note.value?.id === destination.note) {
     if (!await initializeDrafts() || !currentIntent(intent)) return;
     panel.value = 'note';
@@ -2903,14 +3001,17 @@ async function showMove(expectedId = note.value?.id, suggestedFolder?:string) {
     if (!note.value || note.value.id !== expectedId)
       throw new Error('笔记已切换，请重新打开菜单后再整理。');
     moveTarget.value = { ...note.value };
+    movingNoteFromList = false;
     moveSuggestion.value=suggestedFolder;
     moveOpen.value = true;
   });
 }
 async function moved(result: MoveNoteResult) {
   await run(async () => {
+    const keepView = movingNoteFromList && note.value?.id !== result.id;
+    recordRelocation(result.previousRelativePath, result.relativePath);
     await refresh();
-    await openNote(result.id);
+    if (!keepView) await openNote(result.id);
     tell('笔记已整理，历史和分享链接保持关联');
   });
 }
@@ -3388,7 +3489,7 @@ function clickPreview(event: MouseEvent) {
   const href = a?.getAttribute('href');
   if (!a || !href) return;
   if (a.dataset.pdfId) {
-    event.preventDefault();openReferencePdf(a.dataset.pdfId,Number(href.match(/#page=([1-9]\d{0,5})$/)?.[1])||1);
+    event.preventDefault();openOfficePage(a.dataset.pdfId,Number(href.match(/#page=([1-9]\d{0,5})$/)?.[1])||1);
   } else if (a.dataset.noteId) {
     event.preventDefault();
     const fragment = href.includes('#') ? href.slice(href.indexOf('#')) : '';
@@ -3560,6 +3661,7 @@ watch(flat, () => {
   );
 });
 async function focusNotebookSearch() {
+  sidebarSearch.value = true;
   sidebarCollapsed.value = false;
   if (compactSidebar.value && !drawer.value) {
     searchOpenedDrawer = document.activeElement === mobileSearchButton.value;
@@ -3575,11 +3677,24 @@ function prepareTaskDrafts(items:TaskIdea[]){
 }
 function showQuickCenter(action?:'task'|'schedule'|Event){
   if (!treeLoaded.value||!draftIdentityReady.value||historyWriteLocked.value)return;
+  if (!quickCenter.value) {
+    searchOrigin.value = { query: query.value, mode: searchMode.value, directory: searchDirectory.value };
+    const target = action instanceof Event ? action.currentTarget : document.activeElement;
+    searchTrigger = target instanceof HTMLElement ? target : undefined;
+  }
   quickDrafts.value=[];
   quickInitial.value=action==='task'||action==='schedule'?action:undefined;
   drawer.value=false;
   createMenuOpen.value=false;
   quickCenter.value=true;
+}
+async function dismissQuickCenter() {
+  const target = searchTrigger;
+  searchTrigger = undefined;
+  quickCenter.value = false;
+  await nextTick();
+  if (!quickCenter.value && target?.isConnected && target.getClientRects().length)
+    target.focus({ preventScroll: true });
 }
 async function showLinkedTasks(){
   const target=note.value?.id;
@@ -3630,7 +3745,7 @@ async function recognizeMedia(value:MediaSource){
  imageSourceOpen.value=false;
  mediaOrigin.value=navigation.currentRoute();
  mediaSource.value=value;
- await goApp(audio?{app:'reading',tool:'media'}:{app:'library',tool:'ocr'});
+ await goApp(audio?{app:'reading',tool:'media'}:{tool:'ocr'});
  if(panel.value!=='apps'||!['media','ocr'].includes(appsLocation.value.tool||''))mediaSource.value=undefined;
 }
 watch([panel,()=>appsLocation.value.tool],([p,tool])=>{
@@ -3650,6 +3765,28 @@ async function insertRecognition(text:string){
  await backFromSettings(intent,{note:target.id});
  tell('已插入笔记草稿，请核对后保存。');
 }
+const insertAssistantText:PrepareInsertion=async id=>{
+  const editor=editorRef.value,kind=editorKind.value;
+  const valid=()=>editor===editorRef.value&&aiNote.value?.id===id&&!formatDisabled.value&&panel.value==='note'&&editorKind.value===kind;
+  if(!editor||!valid())return;
+  const state=await editor.flush();
+  if(!valid()||state.noteId!==id||draft.value!==state.markdown)return;
+  const at=editor.selection(),headings=normalOutline.value.slice();
+  return {headings,async apply(body,position){
+    if(!valid())return false;
+    const snapshot=await editor.flush();
+    if(!valid()||snapshot.noteId!==id||snapshot.markdown!==state.markdown||snapshot.generation!==state.generation||snapshot.revision!==state.revision)return false;
+    if(position==='cursor'){
+      const offset=Math.max(at.anchor,at.head);
+      if(!editor.insertSourceSnippet(body,state.markdown,{...at,anchor:offset,head:offset}))return false;
+    }else{
+      const next=appendAtHeading(state.markdown,headings,position,body);
+      if(!next||!editor.replaceMarkdown(next.text,state.markdown,{anchor:next.anchor,head:next.anchor,affinity:'after'}))return false;
+    }
+    if(window.innerWidth<1120)aiOpen.value=false;
+    return true;
+  }};
+};
 async function captureAiText(): Promise<CapturedText|undefined> {
   const editor=editorRef.value;
   if(!editor || !aiNote.value || formatDisabled.value)return;
@@ -3733,7 +3870,9 @@ async function quickCommand(id:string){
   else if(id==='clip')openWebCapture();
   else if(id==='whiteboard')create('whiteboard');
   else if(id==='ai')await showAssistant();
-  else if(id==='notifications')await openReminderTarget();
+  else if(id==='notifications')openNotifications();
+  else if(id==='storage'||id==='audit'||id==='transfer')
+    await settings('library', true, ++navigationIntent, id === 'transfer' ? 'files' : id);
   else if(id==='daily'||id==='weekly'||id==='monthly')openTemplate(id);
   else if(id==='template')openTemplate('meeting');
   else if(id==='tasks'||id==='calendar')await openTaskTarget(undefined,id);
@@ -3742,7 +3881,7 @@ async function quickCommand(id:string){
   else if(id==='settings')await settings();
   else if(id==='favorites')await showCollection('favorites');
   else if(id==='trash')await openTrash();
-  else if(id==='apps')await openAppsHome();
+  else if(id==='more')openNavigationTools();
 }
 function searchShortcut(event: KeyboardEvent) {
   if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.defaultPrevented&&!event.isComposing&&event.key.toLowerCase()==='k'){
@@ -3769,11 +3908,18 @@ function searchKey(event: KeyboardEvent, index = -1) {
   if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey ||
       event.altKey || event.shiftKey) return;
   const row = index >= 0;
-  if (event.key === 'Escape' && (row || query.value)) {
+  if (event.key === 'Escape' && (row || query.value || sidebarSearch.value)) {
     event.preventDefault();
     event.stopPropagation();
-    if (!row) query.value = '';
-    searchInput.value?.focus();
+    if (row) searchInput.value?.focus();
+    else if (query.value) {
+      sidebarSearch.value = true;
+      query.value = '';
+      searchInput.value?.focus();
+    } else {
+      sidebarSearch.value = false;
+      void nextTick(() => globalSearchButton.value?.focus());
+    }
     return;
   }
   if (!searching.value || !results.value.length) return;
@@ -3805,7 +3951,7 @@ function shortcut(e: KeyboardEvent) {
 }
 function hasPendingEdits() {
   return historyWriteLocked.value || dirty.value || annotationsDirty.value || officeDirty.value ||
-    !!appsRef.value?.hasUnsavedChanges() || blogModel.hasPendingEdits();
+    !!settingsRef.value?.hasUnsavedChanges() || !!appsRef.value?.hasUnsavedChanges() || blogModel.hasPendingEdits();
 }
 function blockUpdate() {
   return hasPendingEdits() || busy.value || !!pendingSave.value || noteOpening.value ||
@@ -3833,7 +3979,10 @@ onMounted(() => {
   stopCollectionPoll = startVisiblePoll(refreshCollection, 5000, false);
   window.addEventListener('focus', refreshCollection);
   window.addEventListener('dooknow-workspace-changed', workspaceChanged);
-  stopGitPoll = startVisiblePoll(() => refreshGitStatus().catch(() => {}), 10_000, false);
+  stopGitPoll = startVisiblePoll(async () => {
+    if (!moveOpen.value && !libraryFileAction.value && !gitSyncOpen.value)
+      await refreshGitStatus().catch(() => {});
+  }, 10_000, false);
   void run(async () => {
     const intent = navigationIntent;
     await refresh();
@@ -3844,9 +3993,17 @@ onMounted(() => {
     }
     if (!currentIntent(intent)) return;
     const legacy = new URLSearchParams(window.location.search);
-    if (legacy.get('view') === 'apps' && legacy.get('app') === 'office') navigation.commit({}, true);
-    await applyRoute(readWorkspaceRoute(), intent);
+    const route = readWorkspaceRoute();
+    const wasDirectory = route.view === 'apps' && !route.app && !route.tool;
+    if (wasDirectory) {
+      delete route.view;
+      navigation.commit(route,true);
+    }
+    if (legacy.get('view') === 'apps' &&
+        (route.view !== 'apps' || legacy.get('app') === 'library')) navigation.commit(route, true);
+    await applyRoute(route, intent);
     if (!currentIntent(intent)) return;
+    if (wasDirectory && !legacy.has('app')) openNavigationTools(true);
     void tpl.runAuto(()=>alive&&draftIdentityReady.value)
       .then(async ({changed,missing})=>{
         if(changed&&alive)await refresh();
@@ -3948,9 +4105,8 @@ async function closeNotebookDrawer() {
     <VersionNotice :blocked="blockUpdate" />
     <WorkspaceHeader
       v-if="!notesMode && activeAppMenu?.id !== 'to-doo'"
-      :context="panel === 'settings' ? '设置' : panel === 'trash' ? '回收站' : activeAppMenu?.label || (appsLocation.tool==='sync'?'设置':appsApp==='assistant'||appsLocation.run?appTitle:appsLocation.tool==='cross'||appsLocation.tool==='offline'?'笔记':'应用')"
+      :context="panel === 'settings' ? '设置' : panel === 'trash' ? '回收站' : activeAppMenu?.label || appTitle"
       :app="!!activeAppMenu"
-      :status="activeAppMenu ? '应用工作空间' : undefined"
       :drawer-open="drawer"
       @open-sidebar="openNotebookDrawer"
       @return-app="returnFromApp"
@@ -3979,14 +4135,19 @@ async function closeNotebookDrawer() {
           v-for="item in settingsSections"
           :key="item.key"
           :aria-current="activeSetting === item.key ? 'page' : undefined"
-          @click="scrollSetting(item.key)"
+          @click="settings(item.key)"
         >
           <Icon :name="item.icon" :size="18" /><span>{{ item.label }}</span>
         </button>
       </nav>
       <div v-show="panel !== 'settings' && panel !== 'apps'" class="notebook-sidebar-content">
         <div class="sidebar-actions">
+          <button v-if="!sidebarSearch && !searching" ref="globalSearchButton" class="global-search-trigger" type="button"
+            aria-label="统一搜索与快捷操作" title="搜索笔记、文件、项目、任务和操作" @click="showQuickCenter">
+            <Icon name="search" :size="16"/><span>统一搜索</span><kbd v-if="!compactSidebar" class="search-shortcut">{{ globalShortcutLabel }}</kbd>
+          </button>
           <AInput
+            v-else
             ref="searchInput"
             v-model:value="query"
             allow-clear
@@ -4040,7 +4201,6 @@ async function closeNotebookDrawer() {
                     <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('files')"><Icon name="upload" />上传文件</button>
                     <button :disabled="!treeLoaded || !!libraryUpload" @click="pickLibraryFiles('folder')"><Icon name="folder" />上传文件夹</button>
                   </section>
-                  <button class="open-publications" @click="createMenuOpen=false;goApp({app:'blog',tool:'folders'})"><Icon name="share" />已发布目录<Icon name="forward" :size="14"/></button>
                 </div></template
               >
               <button
@@ -4057,17 +4217,21 @@ async function closeNotebookDrawer() {
           </div>
         </div>
         <div class="tree-heading">
-          <button type="button" class="icon-button" aria-label="统一搜索与快捷操作" title="统一搜索与快捷操作 (Ctrl / ⌘ K)" :disabled="!treeLoaded" @click="showQuickCenter"><Icon name="search" :size="16"/></button>
+          <button v-if="sidebarSearch || searching" type="button" class="icon-button" aria-label="统一搜索与快捷操作" title="统一搜索与快捷操作 (Ctrl / ⌘ K)" :disabled="!treeLoaded" @click="showQuickCenter"><Icon name="search" :size="16"/></button>
           <span v-if="searching">搜索结果</span>
           <APopover v-else trigger="click" placement="bottomLeft" v-model:open="noteViewsOpen">
             <template #content>
               <div class="create-menu" role="group" aria-label="笔记视图">
+                <button type="button" @click="noteViewsOpen=false;goApp({tool:'inbox'})"><Icon name="download"/>统一收集箱</button>
+                <button type="button" @click="noteViewsOpen=false;goApp({app:'graph', graphView:'notes',graphNote:panel==='note'?note?.id:undefined})"><Icon name="graph"/>知识图谱</button>
                 <button type="button" @click="noteViewsOpen=false;goApp({tool:'cross'})"><Icon name="list"/>跨目录笔记</button>
                 <button type="button" @click="noteViewsOpen=false;goApp({tool:'offline'})"><Icon name="hard-drive"/>离线笔记</button>
+                <button v-if="rootManual" type="button" @click="noteViewsOpen=false;libraryOrder.setMode('', 'name-asc')"><Icon name="ordered"/>恢复顶层默认排序</button>
               </div>
             </template>
-            <button class="note-views" type="button" aria-label="笔记本视图" :aria-expanded="noteViewsOpen">笔记本<Icon name="chevron" :size="12"/></button>
+            <button class="note-views" data-library-folder="" type="button" aria-label="笔记本视图" :aria-expanded="noteViewsOpen">笔记本<Icon name="chevron" :size="12"/></button>
           </APopover>
+          <span v-if="!searching" ref="treePullHandle" class="tree-pull-handle" title="向下拖动刷新目录" aria-hidden="true"></span>
           <button v-if="!searching" type="button" class="icon-button" aria-label="打开知识助手" title="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="16"/></button>
           <button v-if="searching && (searchDirectory || searchMode !== 'hybrid')" class="text-link search-reset"
             type="button" @click="searchDirectory = ''; searchMode = 'hybrid'; searchInput?.focus()">重置筛选</button>
@@ -4079,7 +4243,7 @@ async function closeNotebookDrawer() {
             @click="create('folder')"
           >
             <Icon name="plus" /></button
-          ><button v-if="!searching" class="icon-button" aria-label="刷新目录" :disabled="treeRefreshing" :aria-busy="treeRefreshing" @click="run(refresh)">
+          ><button v-if="!searching" class="icon-button" aria-label="刷新目录" title="刷新目录，也可在目录顶部下拉刷新" :disabled="treeRefreshing" :aria-busy="treeRefreshing" @click="run(refresh)">
             <Icon name="refresh" :size="17" />
           </button>
         </div>
@@ -4103,7 +4267,10 @@ async function closeNotebookDrawer() {
             root-label="所有目录"
           />
         </div>
-        <div ref="treeScroll" class="tree-scroll" :aria-busy="searching ? searchBusy || searchWaiting : treeRefreshing">
+        <TreePullRefresh v-if="!searching && treeLoaded" :scroller="treeScroll" :handle="treePullHandle"
+          :disabled="treeRefreshing || busy || !!treeMenuPath || moveOpen" :refresh="() => run(refresh)" />
+        <div ref="treeScroll" class="tree-scroll" :aria-busy="searching ? searchBusy || searchWaiting : treeRefreshing"
+          @pointerdown="libraryPointerDown" @keydown="libraryOrderKey">
           <template v-if="searching">
             <p class="search-scope" :role="searchBusy || searchWaiting ? undefined : 'status'">{{ searchScopeLabel }}</p>
             <p v-if="searchDegraded && !searchError" class="search-feedback" role="status">
@@ -4183,6 +4350,7 @@ async function closeNotebookDrawer() {
           </div><TreeBranch
             v-else
             :entries="tree"
+            :sort-entries="sortEntries"
             :selected="selected"
             :expanded="expandedFolders"
             :menu-path="treeMenuPath"
@@ -4191,21 +4359,16 @@ async function closeNotebookDrawer() {
             @toggle="toggleExpandedFolder"
           />
         </div>
-        <div v-if="gitAvailable || mcpAvailable" class="sidebar-tools">
-          <button
-            v-if="gitAvailable"
-            type="button"
-            class="sidebar-tool-button"
-            @click="gitSyncOpen = true"
-          >
-            <Icon name="refresh" :size="17" /><span>云端同步</span>
-            <Icon class="sidebar-tool-chevron" name="chevron" :size="13" />
-          </button>
-          <button v-if="gitAvailable" type="button" class="sidebar-tool-button" @click="gitCommitOpen = true">
-            <Icon name="clock" :size="17" /><span>提交全部变更</span>
-          </button>
-          <button v-if="mcpAvailable" type="button" class="sidebar-tool-button" @click="settings('mcp')">
-            <Icon name="link" :size="17" /><span>MCP 连接</span>
+        <div v-if="gitAvailable" class="sidebar-tools">
+          <button type="button" class="sidebar-tool-button"
+            aria-label="同步与提交" title="同步与提交" aria-haspopup="dialog"
+            :aria-expanded="gitSyncOpen" @click="gitSyncOpen = true">
+            <Icon name="git-branch" :size="16" />
+            <span>同步与提交</span>
+            <small v-if="gitChangeCount !== undefined" :class="{ 'has-changes': gitChangeCount > 0 }">
+              {{ gitChangeCount ? gitChangeCount + ' 项变更' : '无变更' }}
+            </small>
+            <Icon name="chevron" :size="13" />
           </button>
         </div>
       </div>
@@ -4219,57 +4382,52 @@ async function closeNotebookDrawer() {
       :active-app="appsApp"
       :compact="compactSidebar"
       :tool="appsLocation.tool"
-      @tool="tool=>goApp({tool})"
       @quick-center="showQuickCenter"
+      @notifications="openNotifications"
       @collection="showCollection"
       @settings="settings"
       @trash="openTrash()"
       @logout="logout"
       @notes="openNotes"
-      @apps="openAppsHome"
+      @more="openNavigationTools"
       @open-app="openAppShortcut"
       @return-app="returnFromApp"
+      @order-not-saved="tell('侧栏顺序仅在本次会话中有效')"
+      @order-changed="tell('侧栏已在其他标签页更新，请按最新顺序重新拖动')"
     />
-    <SettingsOverlay
-      ref="gitSyncOverlay"
-      v-model:show="gitSyncOpen"
-      title="云端同步"
-      description="查看同步状态，管理云端关联并检查本次提交。"
-      icon="refresh"
-      kind="drawer"
-      :width="900"
-      :busy="gitPanelBusy"
-      :dirty="gitPanelDirty"
-      @after-leave="
-        gitPanelBusy = false;
-        gitPanelDirty = false;
-      "
-    >
-      <GitRemotePanel
-        v-if="gitSyncOpen"
-        inline
-        @return-save="returnGitSave"
-        @busy-change="gitPanelBusy = $event"
-        @dirty-change="gitPanelDirty = $event"
+    <NavigationTools v-if="navigationToolsOpen" :settings="navigationToolsOpen === 'settings'" :compact="compactSidebar" :pinned-apps="pinnedApps"
+      @close="navigationToolsOpen=undefined" @open="openAppShortcut" @pin="toggleAppPin"
+      @favorite="changeFavorite" @collection="showCollection" />
+    <NModal v-model:show="noticesOpen" preset="card" title="通知中心" aria-label="通知中心" class="dialog-card">
+      <Notifications v-if="noticesOpen"
+        @thread="id=>{noticesOpen=false;goApp({app:'assistant'},{threadId:id,job:'ask',question:'',noteIds:[]})}"
+        @reminder="card=>{noticesOpen=false;openReminderTarget(card)}"
+        @action="noticeAction"
       />
-    </SettingsOverlay>
+    </NModal>
+    <GitSyncDrawer v-if="gitAvailable" ref="gitSyncOverlay" v-model:show="gitSyncOpen" @return-save="returnGitSave" />
     <DocumentProperties v-if="propertiesOpen" :markdown="propertiesSource" :read-only="formatDisabled" @apply="applyProperties" @close="propertiesOpen=false" />
     <ReferencePane v-if="referenceMounted&&note" v-show="referenceOpen&&panel==='note'" :visible="referenceOpen&&panel==='note'" :entries="flat" :note-id="note.id" :disabled="formatDisabled" @quote="insertReference" @close="referenceOpen=false" />
     <AiPanel :draft-scope="draftScope" v-if="aiMounted" v-show="aiOpen&&notesMode" :visible="aiOpen&&notesMode" :entries="flat" :launch="aiLaunch"
       :note-id="aiNote?.id" :folder="aiFolder" :folders="folders" :dirty="dirty" :capture="captureAiText"
+      :insert="insertAssistantText"
       @expand="request=>goApp({app:'assistant'},request)"
       @close="aiOpen=false" @settings="settings('ai')" @cite="openAiCitation" @refresh="run(refresh)"
       @organize="organizeAiNote" @move="reviewAiMove" />
-    <QuickCenter v-if="quickCenter" :entries="flat" :task-drafts="quickDrafts" :draft-scope="draftScope" :recent-visits="recentVisits"
+    <QuickCenter v-if="quickCenter" :initial-query="searchOrigin?.query || ''" :allow-sidebar="notesMode"
+      :folders="folders" v-model:mode="searchMode" v-model:directory="searchDirectory"
+      :library="{query,hits:results,busy:searchBusy||searchWaiting,feedback:searchError||(searchDegraded?searchFeedback:''),more:!!searchCursor||moreLocalMatches,loadMore:moreSearch}"
+      @library-query="value=>query=value" @pin="pinLibrarySearch"
+      :entries="flat" :task-drafts="quickDrafts" :draft-scope="draftScope" :recent-visits="recentVisits"
       @go="next=>{quickCenter=false;goApp(next)}" :initial-action="quickInitial" :has-note="panel==='note'&&!!note&&!primaryDiagram"
       @schedule="date=>openTaskTarget(undefined,'calendar',date)"
-      @close="quickCenter=false" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
+      @close="dismissQuickCenter" @command="quickCommand" @open="openSearchResult" @task="openTaskTarget" />
     <LinkedTasks v-if="linkedTasks&&note" :key="note.id" :note-id="note.id" :checks="uncheckedLines" :all-checks="allChecks" :sync-check="syncCheck" :pinned="tasksPinned" @pin="toggleTaskPin"
       @open="openTaskTarget" @close="linkedTasks=false" @capture="captureNoteTask" />
     <ResourcePublication v-if="publishFolder!==undefined" :key="publishFolder" :folder="publishFolder" @close="publishFolder=undefined" />
     <NoteBacklinks v-if="backlinksOpen && note" :note-id="note.id" @open="openBacklink" @close="backlinksOpen=false" />
     <DiagramSaveDialog v-if="diagramSaveContext" :needs="diagramSaveContext.needs" :busy="diagramSaveBusy" :error="diagramSaveError" @generate="finishDiagramSave(true)" @source-only="finishDiagramSave(false)" @close="diagramSaveContext=undefined" />
-    <SidebarResizer v-if="!appOwnsNavigation" v-model="sidebarWidth" :default-width="240" @commit="saveSidebarWidth" />
+    <SidebarResizer v-if="!appOwnsNavigation" v-model="sidebarWidth" :default-size="240" @commit="saveSidebarWidth" />
     <main
       ref="mainRef"
       :class="['main-content', { 'utility-scroll': ['settings', 'trash', 'apps'].includes(panel) }]"
@@ -4279,7 +4437,7 @@ async function closeNotebookDrawer() {
 
       <div v-if="notesMode && compactSidebar && !(note && panel === 'note')" class="notes-directory-entry">
         <button id="workspace-note-sidebar-toggle" type="button" class="icon-button" aria-label="打开侧栏" aria-controls="notebook-navigation" :aria-expanded="drawer" @click="openNotebookDrawer"><Icon name="sidebar" :size="18" /><span>目录</span></button>
-        <button ref="mobileSearchButton" type="button" class="icon-button" aria-label="搜索知识库" aria-controls="notebook-navigation" :aria-expanded="drawer" @click="focusNotebookSearch">
+        <button ref="mobileSearchButton" type="button" class="icon-button" aria-label="搜索知识库" aria-haspopup="dialog" :aria-expanded="quickCenter" @click="showQuickCenter">
           <Icon name="search" :size="18" /><span>搜索</span>
         </button>
         <button type="button" class="icon-button" aria-label="AI 知识助手" @click="showAssistant"><Icon name="sparkles" :size="18"/><span>AI</span></button>
@@ -4445,6 +4603,7 @@ async function closeNotebookDrawer() {
                   </div>
                   <div class="note-extra-paired">
                     <button type="button" :disabled="formatDisabled" @click="closeNoteMenu();openReference()"><Icon name="book"/>对照阅读</button>
+                    <button type="button" @click="closeNoteMenu();goApp({app:'graph',graphView:'notes',graphNote:note?.id})"><Icon name="graph"/>查看笔记关系</button>
                     <button v-if="noteImages.length" type="button" :disabled="formatDisabled" @click="closeNoteMenu();imageSourceOpen=true"><Icon name="image"/>识别图片文字</button>
                   </div>
                 </template>
@@ -4493,19 +4652,19 @@ async function closeNotebookDrawer() {
                 <button
                   :aria-pressed="mode === 'edit'"
                   :class="{ active: mode === 'edit' }"
-                  @click="mode = 'edit'"
+                  @click="changeNoteView('edit')"
                 >
                   编辑</button
                 ><button
                   :aria-pressed="mode === 'preview'"
                   :class="{ active: mode === 'preview' }"
-                  @click="mode = 'preview'"
+                  @click="changeNoteView('preview')"
                 >
                   预览</button
                 ><button
                   :aria-pressed="mode === 'split'"
                   :class="{ active: mode === 'split' }"
-                  @click="mode = 'split'"
+                  @click="changeNoteView('split')"
                 >
                   分屏
                 </button>
@@ -4562,7 +4721,7 @@ async function closeNotebookDrawer() {
             </div>
           </div>
         </header>
-        <LiveBlocks v-if="panel==='note' && noteInfo?.editorMode==='full' && /\{\{(数据库|项目):/.test(draft)" :key="note.id" :content="draft" :tree="tree" />
+        <LiveBlocks v-if="panel==='note' && noteInfo?.editorMode==='full' && /\{\{项目:/.test(draft)" :key="note.id" :content="draft" />
         <LinkedTasks v-if="tasksPinned&&!linkedTasks&&panel==='note'" :key="note.id" inline pinned
           :note-id="note.id" :checks="[]" @pin="toggleTaskPin" @open="openTaskTarget" @capture="captureNoteTask"/>
         <LargeFileWorkspace
@@ -4650,7 +4809,7 @@ async function closeNotebookDrawer() {
                 side="right"
                 :min="200"
                 :max="420"
-                :default-width="228"
+                :default-size="228"
                 label="调整章节目录宽度"
                 controls="document-outline"
                 @commit="saveOutlineWidth"
@@ -4685,6 +4844,9 @@ async function closeNotebookDrawer() {
         <NotebookHome
           v-else
           @ask="showAssistant"
+          :recent-visits="recentVisits"
+          @task="(id,list)=>openTaskTarget({task:id,list})"
+          @today="goApp({app:'to-doo',appSection:'tasks',taskFilter:'today'})"
           :roots="tree"
           :entries="flat"
           :favorites="favoriteIds"
@@ -4700,7 +4862,8 @@ async function closeNotebookDrawer() {
           @create="create($event, '')"
         />
       </section>
-      <section v-else-if="panel === 'folder' && folder" :key="folder" class="folder-view">
+      <section v-else-if="panel === 'folder' && folder" :key="folder" class="folder-view"
+        @pointerdown="libraryPointerDown" @keydown="libraryOrderKey">
         <header class="folder-header">
           <FolderNavigation
             v-model="folderFilter"
@@ -4710,6 +4873,7 @@ async function closeNotebookDrawer() {
             @folder="select"
           >
             <select v-model="folderSort" aria-label="文件夹排序" class="folder-sort">
+              <option value="manual">手动排序</option>
               <option value="name-asc">名称升序</option>
               <option value="name-desc">名称降序</option>
               <option value="modified-desc">最近修改</option>
@@ -4787,13 +4951,14 @@ async function closeNotebookDrawer() {
             <tr
               v-for="entry in filteredEntries"
               :key="entry.path"
+              :data-library-path="entry.path"
               :class="{ 'menu-open': treeMenuPath === entry.path }"
               @contextmenu.prevent.stop="showTreeMenu(entry, $event)"
               @keydown="folderRowKey(entry, $event)"
             >
               <td>
-                <button type="button" class="folder-entry-open" :title="entry.name" @click="select(entry)">
-                  <Icon :name="entry.type === 'folder' ? 'folder' : entry.documentType==='mindmap'?'graph':entry.documentType==='flowchart'?'code':entry.documentType==='whiteboard'?'whiteboard':'file'" :size="23" /><span>{{
+                <button type="button" class="folder-entry-open" :title="entry.name" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" @click="select(entry)">
+                  <Icon class="row-drag-icon" :name="entry.type === 'folder' ? 'folder' : entry.documentType==='mindmap'?'graph':entry.documentType==='flowchart'?'code':entry.documentType==='whiteboard'?'whiteboard':'file'" :size="23" /><span>{{
                     entry.name
                   }}</span>
                 </button>
@@ -4832,7 +4997,7 @@ async function closeNotebookDrawer() {
           <p>当前文件夹没有匹配项</p>
           <AButton @click="folderFilter = ''">显示全部内容</AButton>
         </div>
-        <div v-else class="folder-empty">
+        <div v-else class="folder-empty" :data-library-folder="folder">
           <Icon name="folder" :size="40" />
           <p>这个文件夹为空</p>
         </div>
@@ -4841,17 +5006,12 @@ async function closeNotebookDrawer() {
         v-else-if="panel === 'apps'"
         ref="appsRef"
         :refresh-tree="refreshStudioTree"
-        :recent-visits="recentVisits"
         :draft-scope="draftScope"
-        :pinned-apps="pinnedApps"
-        @toggle-pin="toggleAppPin"
-        :compact="compactSidebar"
         :location="appsLocation" :note-id="note?.id" :origin-label="appOriginLabel" :media-source="mediaSource"
-        @recognize="recognizeMedia" @insert="insertRecognition"
-        @task-drafts="prepareTaskDrafts" @reminder="openReminderTarget" @conflict="openConflict"
+        @insert="insertRecognition"
+        @task-drafts="prepareTaskDrafts"
         :launch="assistantLaunch"
-        @go="goApp" @locate="locateInApp" @shortcut="openAppShortcut"
-        @reorder="reorderApp" @favorite="changeFavorite"
+        @go="goApp" @locate="locateInApp"
         @cite="openAiCitation" @organize="organizeAiNote" @move="reviewAiMove"
         :app="appsApp"
         :section="appsSection"
@@ -4866,7 +5026,7 @@ async function closeNotebookDrawer() {
         @clip="clip=>{incomingClip=clip;openWebCapture()}"
         @ask="request=>goApp({app:'assistant'},request)"
         @open-mcp-settings="settings('mcp')"
-        @open-file="(id,page)=>run(async()=>{await openOfficeById(id);officeCitation={id,page:page||1}})"
+        @open-file="openOfficePage"
         @open-note="openBlogNote"
         @note-created="run(refresh)"
         @refresh="run(refresh)"
@@ -4879,6 +5039,8 @@ async function closeNotebookDrawer() {
       />
       <SettingsWorkspace
         v-else-if="panel === 'settings'"
+        ref="settingsRef" :library-tab="libraryTab" @update:library-tab="selectLibraryTab"
+        @open-file="openOfficePage" @recognize="recognizeMedia"
         :section="activeSetting" :conflict-id="conflictId" :back-label="settingsReturnLabel"
         @open-thread="id=>goApp({app:'assistant'},{threadId:id,job:'ask',question:'',noteIds:[]})"
         @sync-settings="goApp({tool:'sync'})"
@@ -4903,6 +5065,7 @@ async function closeNotebookDrawer() {
       :show="!!libraryFileAction"
       preset="card"
       class="dialog-card"
+      :class="{ 'move-dialog': libraryFileAction?.kind === 'move' }"
       :title="libraryFileAction?.kind === 'move' ? (libraryFileAction.entry.type === 'folder' ? '重命名或移动文件夹' : '重命名或移动文件') : '文件移入回收站？'"
       :aria-label="libraryFileAction?.kind === 'move' ? (libraryFileAction.entry.type === 'folder' ? '重命名或移动文件夹' : '重命名或移动文件') : '文件移入回收站？'"
       :mask-closable="!libraryFileBusy"
@@ -4910,27 +5073,38 @@ async function closeNotebookDrawer() {
       :closable="!libraryFileBusy"
       @update:show="libraryFileAction = undefined"
     >
-      <form v-if="libraryFileAction" @submit.prevent="applyLibraryFileAction">
-        <p>{{ libraryFileAction.entry.path }}</p>
-        <template v-if="libraryFileAction.kind === 'move'">
-          <MoveReferenceReview :path="libraryFileAction.entry.path" :subtree="libraryFileAction.entry.type === 'folder'" @ready="libraryReferencesReady = $event" />
-          <label><input v-model="updateLibraryReferences" type="checkbox" :disabled="libraryFileBusy" /> 同时更新引用链接</label>
-          <DirectoryTreeSelect v-model:value="libraryFileAction.folder"
-            :folders="libraryFileAction.entry.type === 'folder'
-              ? folders.filter(({ value }) => value !== libraryFileAction?.entry.path && !value.startsWith(libraryFileAction?.entry.path + '/'))
-              : folders"
-            label="目标目录" :disabled="libraryFileBusy" />
-          <AInput v-model:value="libraryFileAction.name" :aria-label="libraryFileAction.entry.type === 'folder' ? '文件夹名' : '文件名'" :maxlength="180" :disabled="libraryFileBusy" />
-        </template>
-        <AAlert v-if="libraryFileError" type="error" :message="libraryFileError" role="alert" />
-        <div class="dialog-actions">
+      <form v-if="libraryFileAction" id="library-file-action" @submit.prevent="applyLibraryFileAction">
+        <MoveLocationFields
+          v-if="libraryFileAction.kind === 'move'"
+          v-model:folder="libraryFileAction.folder"
+          v-model:name="libraryFileAction.name"
+          v-model:update-references="updateLibraryReferences"
+          :path="libraryFileAction.entry.path"
+          :subtree="libraryFileAction.entry.type === 'folder'"
+          :folders="libraryFileAction.entry.type === 'folder'
+            ? folders.filter(({ value }) => value !== libraryFileAction?.entry.path && !value.startsWith(libraryFileAction?.entry.path + '/'))
+            : folders"
+          :busy="libraryFileBusy"
+          @ready="libraryReferencesReady = $event"
+        />
+        <p v-else>{{ libraryFileAction.entry.path }}</p>
+        <AAlert v-if="libraryFileError" type="error" role="alert">
+          <template #message>
+            <span style="overflow-wrap: anywhere">{{ libraryFileError }}</span>
+            <a v-if="libraryReferenceHref" :href="libraryReferenceHref" target="_blank" rel="noopener noreferrer">打开出错笔记</a>
+          </template>
+        </AAlert>
+      </form>
+      <template #footer>
+        <div v-if="libraryFileAction" class="dialog-actions">
           <AButton :disabled="libraryFileBusy" @click="libraryFileAction = undefined">取消</AButton>
           <AButton type="primary" :danger="libraryFileAction.kind === 'delete'" :loading="libraryFileBusy"
-            :disabled="libraryFileAction.kind === 'move' && !libraryReferencesReady" html-type="submit">
+            :disabled="libraryFileAction.kind === 'move' && (!libraryReferencesReady || !libraryFileAction.name.trim())"
+            form="library-file-action" html-type="submit">
             {{ libraryFileAction.kind === 'move' ? '保存位置' : '移入回收站' }}
           </AButton>
         </div>
-      </form>
+      </template>
     </NModal>
     <NoteMoveDialog
       v-model:show="moveOpen"
@@ -5028,10 +5202,11 @@ async function closeNotebookDrawer() {
     <WebCaptureDialog
       v-if="webCaptureOpen"
        :initial="incomingClip"
+      :entries="flat" :active="note?.id" :dirty="dirty"
+      @ask="clip=>{webCaptureOpen=false;incomingClip=undefined;goApp({app:'assistant'},{job:'ask',question:'',noteIds:[],excerpt:{title:clip.title.trim().slice(0,180)||'网页摘录',text:clip.markdown,location:clip.sourceUrl.split(/[?#]/)[0].slice(0,220)}})}"
       @close="webCaptureOpen = false; incomingClip=undefined"
       @saved="webCaptureSaved"
     />
-    <GitCommitDialog v-if="gitAvailable" v-model="gitCommitOpen" />
     <ToDooReminderCards
       :show-missed-summary="activeAppMenu?.id !== 'to-doo'"
       @open="openReminderTarget"

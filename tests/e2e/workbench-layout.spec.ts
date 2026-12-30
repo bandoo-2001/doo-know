@@ -15,7 +15,7 @@ test('search and creation have separate rows and folder actions create in the cu
 }, info) => {
   await showSidebar(page);
   const search = (await page
-    .getByRole('textbox', { name: '搜索笔记与目录', exact: true })
+    .locator('.global-search-trigger')
     .boundingBox())!;
   const create = (await page
     .locator('.sidebar-create')

@@ -10,8 +10,8 @@ test.beforeEach(async ({ context }) => {
 async function enterGraph(page: import('@playwright/test').Page) {
   await page.goto('/?view=apps');
   await page
-    .locator('.app-card')
-    .filter({ has: page.getByRole('heading', { name: '知识图谱', exact: true }) })
+    .locator('.navigation-tools')
+    .getByRole('button', { name: '知识图谱', exact: true })
     .click();
   await expect(page.locator('.graph-workspace')).toBeVisible();
 }
@@ -22,14 +22,10 @@ test('graph owns the shared menu and opens its own model settings from the botto
   await enterGraph(page);
   await showMainMenu(page);
   const menu = page.getByRole('navigation', { name: '知识图谱 主菜单', exact: true });
-  await expect(menu.getByRole('button', { name: '笔记图谱', exact: true })).toBeVisible();
-  await menu.getByRole('button', { name: '笔记图谱', exact: true }).click();
+  await expect(menu.getByRole('button', { name: '笔记关系', exact: true })).toBeVisible();
+  await menu.getByRole('button', { name: '笔记关系', exact: true }).click();
   await closeSidebar(page);
-  await expect(
-    page
-      .getByRole('group', { name: '图谱类型', exact: true })
-      .getByRole('radio', { name: '笔记', exact: true }),
-  ).toBeChecked();
+  await expect(page).toHaveURL((url) => url.searchParams.get('graphView') === 'notes');
   await showMainMenu(page);
   await page
     .getByRole('navigation', { name: '知识图谱 工具', exact: true })
@@ -83,8 +79,8 @@ test('cancelled browser back keeps the model draft and URL, a later discard perm
   await page.goBack();
   await expect(settings.getByText('有未保存的更改', { exact: true })).toBeVisible();
   await settings.getByRole('button', { name: '放弃更改', exact: true }).click();
-  await expect(page).toHaveURL(/\?view=apps$/);
-  await expect(page.getByRole('heading', { name: '应用', exact: true })).toBeVisible();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('app'));
+  await expect(page.locator('.notebook-home')).toBeVisible();
 });
 
 test('saving model settings blocks back navigation until the request has completed', async ({
@@ -119,7 +115,7 @@ test('saving model settings blocks back navigation until the request has complet
     await expect(settings.getByRole('status')).toContainText('设置已保存');
     await settings.getByRole('button', { name: '关闭模型设置' }).click();
     await page.goBack();
-    await expect(page).toHaveURL(/\?view=apps$/);
+    await expect(page).toHaveURL((url) => !url.searchParams.has('app'));
   } finally {
     release();
   }

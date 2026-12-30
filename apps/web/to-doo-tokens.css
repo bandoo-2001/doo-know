@@ -2,6 +2,7 @@
    Keep only semantic aliases and responsive/density selection here. */
 :root {
   --todo-space: var(--todo-space-8);
+  --todo-button-height: var(--todo-compact-control-height);
   --todo-control-height: var(--todo-comfort-control-height);
   --todo-row-min-height: var(--todo-comfort-row-height);
   --todo-row-padding-block: var(--todo-comfort-row-padding);
@@ -30,17 +31,43 @@ body:has(.to-doo-workspace.todo-compact) :is(.todo-ant-modal, .todo-ant-popup) {
 @media (max-width: 768px) {
   .to-doo-workspace {
     --todo-page-padding: var(--todo-narrow-page-padding);
+    --todo-global-header-height: 48px;
   }
 }
 
 @media (pointer: coarse) {
   :is(.to-doo-workspace, .todo-ant-modal, .todo-ant-popup),
   body:has(.to-doo-workspace.todo-compact) :is(.todo-ant-modal, .todo-ant-popup) {
-    --todo-icon-button-size: var(--todo-touch-target);
+    --todo-button-height: var(--todo-comfort-control-height);
+    --todo-icon-button-size: var(--todo-button-height);
     --todo-control-height: var(--todo-touch-target);
     --todo-row-min-height: var(--todo-touch-target);
     --todo-row-padding-block: 0px;
-    --todo-nav-height: var(--todo-touch-target);
+    --todo-nav-height: var(--todo-comfort-nav-height);
+  }
+}
+
+@media (max-width: 600px) and (pointer: coarse) {
+  :is(.to-doo-workspace, .todo-ant-modal, .todo-ant-popup, .todo-focus-timer-drawer),
+  body:has(.to-doo-workspace.todo-compact) :is(.todo-ant-modal, .todo-ant-popup) {
+    --todo-control-height: var(--todo-phone-control-height);
+    --todo-nav-height: var(--todo-phone-control-height);
+  }
+}
+@media (max-width: 600px), (max-width: 960px) and (max-height: 500px) {
+  .workspace.app-navigation-embedded:has(.to-doo-workspace) {
+    --workspace-bottom-inset: calc(56px + env(safe-area-inset-bottom, 0px));
+  }
+  .to-doo-workspace .todo-bottom-navigation {
+    padding-block: 3px calc(3px + env(safe-area-inset-bottom, 0px));
+  }
+  .to-doo-workspace .todo-bottom-navigation > button.ant-btn {
+    height: 46px;
+    gap: 2px;
+    padding: 2px;
+  }
+  .to-doo-workspace .todo-topbar {
+    padding-block: 3px;
   }
 }
 

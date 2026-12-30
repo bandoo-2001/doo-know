@@ -11,6 +11,7 @@ defineProps<{ title: string; description?: string }>();
       <slot name="scope" />
       <p v-if="description">{{ description }}</p>
     </div>
+    <slot name="toolbar" />
     <div v-if="$slots.actions" class="todo-actions" role="group" :aria-label="title + '操作'"><slot name="actions" /></div>
   </header>
 </template>

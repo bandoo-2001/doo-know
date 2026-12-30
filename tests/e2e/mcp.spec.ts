@@ -27,7 +27,8 @@ test('loads the built-in MCP settings and exposes connection requirements on des
   await expect(page.getByRole('region', { name: 'API Key 客户端', exact: true })).toBeVisible();
   await returnToNotes(page);
   await showSidebar(page);
-  await page.getByRole('button', { name: 'MCP 连接', exact: true }).click();
+  await expect(page.locator('#notebook-navigation')).not.toContainText('MCP 连接');
+  await openSettingsSection(page, 'MCP 连接');
   await expect(page.getByRole('region', { name: 'MCP 服务设置', exact: true })).toBeVisible();
   await setFeatureSwitch(page, 'MCP 服务', false);
   await returnToNotes(page);

@@ -12,7 +12,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--todo-space-8) var(--todo-space-16);
-  min-height: var(--todo-header-height);
+  min-height: var(--todo-nav-height);
   margin-bottom: var(--todo-space-8);
   background: var(--todo-bg);
 }
@@ -28,10 +28,71 @@
   letter-spacing: normal;
   overflow-wrap: anywhere;
 }
-.todo-task-heading {
+.todo-task-heading,
+.todo-module-heading {
   display: flex;
   align-items: center;
   gap: var(--todo-space-8);
+}
+.to-doo-workspace .todo-page.todo-module-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(1120px + 2 * var(--todo-page-padding));
+  margin-inline: auto;
+  padding: var(--todo-space-24) var(--todo-page-padding) 40px;
+}
+.to-doo-workspace .todo-module-page > .todo-page-heading { margin-bottom: var(--todo-space-16); }
+.to-doo-workspace .todo-module-page .todo-page-heading > .todo-actions > .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--todo-space-4);
+  box-shadow: none;
+}
+.todo-module-page .todo-page-heading > .todo-actions:empty { display: none; }
+.to-doo-workspace .todo-module-page .todo-page-heading .todo-mark-all:not(:disabled) {
+  color: var(--todo-accent);
+}
+.to-doo-workspace .todo-module-page :is(.todo-life-toolbar, .todo-notification-toolbar) {
+  margin-bottom: var(--todo-space-16);
+}
+/* The statistics and notification tabs retain their native tab keyboard navigation. */
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) > .ant-tabs-nav {
+  margin: 0;
+}
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) > .ant-tabs-nav::before,
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) .ant-tabs-ink-bar {
+  display: none;
+}
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) .ant-tabs-nav-list {
+  padding: 2px;
+  border-radius: var(--todo-radius);
+  background: var(--todo-soft);
+}
+.to-doo-workspace .todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) .ant-tabs-tab {
+  min-height: var(--todo-compact-control-height);
+  margin: 0;
+  padding: 0 var(--todo-space-12);
+  color: var(--todo-muted);
+  border-radius: var(--todo-control-radius);
+  font-size: var(--todo-font-size);
+}
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) .ant-tabs-tab-active {
+  background: var(--todo-paper);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--todo-ink) 12%, transparent);
+}
+.todo-module-page :is(.todo-review-view-tabs, .todo-notification-tabs) .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--todo-ink);
+  text-shadow: none;
+}
+@media (max-width: 768px) {
+  .to-doo-workspace .todo-page.todo-module-page {
+    padding-block: var(--todo-space-8) var(--todo-space-16);
+  }
+  .to-doo-workspace .todo-module-page :is(.todo-life-toolbar, .todo-notification-toolbar) {
+    margin-bottom: var(--todo-space-8);
+  }
+  .to-doo-workspace .todo-module-page .todo-page-heading-copy { flex: 1 1 0; }
+  .todo-module-heading .todo-task-scope-icon { display: none; }
 }
 .todo-task-scope-icon {
   flex: none;
@@ -49,7 +110,7 @@
   white-space: nowrap;
 }
 @media (min-width: 1001px) and (orientation: landscape) {
-  .to-doo-workspace :is(.todo-page-tasks, .todo-page-focus) {
+  .to-doo-workspace .todo-page-tasks {
     /* Base the gutter on the main pane. Opening the reader returns space to the list. */
     --todo-work-gutter: clamp(var(--todo-page-padding), calc(var(--todo-page-padding) + (100cqi - 1280px) / 8), 80px);
     box-sizing: border-box;
@@ -79,10 +140,10 @@
   gap: var(--todo-space-8);
 }
 .to-doo-workspace .todo-page-heading > .todo-actions .ant-btn {
-  min-height: var(--todo-control-height);
-  height: var(--todo-control-height);
+  min-height: var(--todo-button-height);
+  height: var(--todo-button-height);
   padding-block: 0;
-  padding-inline: var(--todo-space-12);
+  padding-inline: 10px;
   font-size: var(--todo-font-size);
   line-height: var(--todo-body-line-height);
   border-radius: var(--todo-control-radius);
@@ -112,7 +173,7 @@
   justify-content: center;
   gap: var(--todo-space-4);
   width: auto;
-  min-width: var(--todo-control-height);
+  min-width: var(--todo-button-height);
   padding-inline: var(--todo-space-8);
   color: var(--todo-muted);
 }
@@ -133,7 +194,7 @@
   font-size: var(--todo-font-size);
 }
 .to-doo-workspace .todo-page-toolbar .ant-btn:not(.todo-icon-button):not(.ant-btn-sm) {
-  min-height: var(--todo-control-height);
+  min-height: var(--todo-button-height);
 }
 .to-doo-workspace .todo-page-toolbar .ant-segmented {
   border-radius: var(--todo-control-radius);
@@ -207,8 +268,11 @@
   margin-block: var(--todo-space-8);
 }
 @media (max-width: 768px) {
+  .to-doo-workspace .todo-topbar { padding: 4px var(--todo-page-padding); }
+  .to-doo-workspace .todo-page,
+  .to-doo-workspace.todo-task-page .todo-page { padding: 8px var(--todo-page-padding) 12px; }
   .to-doo-workspace .todo-page-heading {
-    gap: var(--todo-space-8);
+    gap: var(--todo-space-4);
   }
   .to-doo-workspace .todo-page-heading > .todo-actions {
     flex-shrink: 1;
@@ -290,7 +354,7 @@
 /* Give the title enough room before the split action and the three toolbar buttons. */
 @container (max-width: 560px) {
   .to-doo-workspace .todo-page-heading-copy:has(.todo-task-heading) {
-    flex-basis: 116px;
+    flex-basis: 80px;
   }
   .to-doo-workspace .todo-page-heading .todo-task-list-create .todo-task-create-primary {
     padding-inline: var(--todo-space-8);
@@ -308,12 +372,14 @@
     flex-basis: 64px;
   }
   .todo-task-heading .todo-task-scope-icon { display: none; }
+  .todo-task-list-create .todo-create-task-label { display: none; }
+  .to-doo-workspace .todo-page-heading .todo-task-list-create .todo-task-create-primary {
+    min-width: var(--todo-button-height);
+    padding-inline: 0;
+  }
   .to-doo-workspace .todo-page-tasks .todo-page-heading { column-gap: var(--todo-space-4); }
 }
 
-@media (max-width: 360px) {
-  .to-doo-workspace .todo-topbar .todo-return { margin-inline-start: auto; }
-}
 @container (max-width: 650px) {
   .to-doo-workspace .todo-tree .todo-task-body .todo-task-name {
     display: -webkit-box;
@@ -364,4 +430,74 @@
 @media (pointer:coarse) {
   .to-doo-workspace .todo-view-scope { min-height:40px }
   .todo-view-scope-menu.ant-dropdown-menu .ant-dropdown-menu-item { min-height:44px }
+}
+
+@media (max-width: 600px) {
+  .to-doo-workspace .todo-page .todo-page-heading {
+    min-height: var(--todo-button-height);
+    margin-bottom: 6px;
+  }
+  .to-doo-workspace .todo-page-heading h1 {
+    font-size: 18px;
+    line-height: 26px;
+  }
+  .to-doo-workspace .todo-page-heading:has(.todo-view-scope, .todo-rhythm-toolbar-host) {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .to-doo-workspace .todo-page-heading-copy:has(.todo-view-scope) {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .to-doo-workspace .todo-page-heading-copy:has(.todo-view-scope) h1 { flex: none; }
+  .to-doo-workspace .todo-page-heading .todo-view-scope {
+    min-height: 34px;
+    padding-inline: 6px;
+    gap: 2px;
+  }
+  .to-doo-workspace .todo-page-heading .todo-view-scope small { display: none; }
+  .to-doo-workspace .todo-page-heading:has(.todo-view-scope) > .todo-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .to-doo-workspace .todo-page-heading:has(.todo-view-scope) .todo-task-toolbar { gap: 0; }
+  .to-doo-workspace .todo-page-heading:has(.todo-rhythm-toolbar-host) .todo-page-heading-copy {
+    flex: 0 0 auto;
+  }
+  .todo-page-focus .todo-rhythm-toolbar-host { margin-inline-start: auto; }
+  .todo-rhythm-toolbar-host .ant-segmented { display: inline-flex; vertical-align: middle; }
+  .todo-rhythm-toolbar-host .ant-segmented-item-label {
+    min-height: 32px;
+    line-height: 32px;
+    padding-inline: 10px;
+  }
+  .to-doo-workspace .todo-task-list-capture .todo-quick-add { margin-block: 6px; }
+}
+@media (max-width: 480px) {
+  .to-doo-workspace .todo-page-heading:has(.todo-view-scope) .todo-task-create-primary {
+    min-width: var(--todo-button-height);
+    padding-inline: 0;
+  }
+  .todo-page-heading:has(.todo-view-scope) .todo-create-task-label { display: none; }
+}
+
+@media (max-width: 600px) {
+  .to-doo-workspace .todo-batch { padding: 6px 8px; gap: 4px 6px; margin-bottom: 6px; }
+  .to-doo-workspace .todo-batch > .todo-checkbox { min-height: 32px; }
+  .to-doo-workspace .todo-batch > .ant-btn { padding-inline: 6px; }
+  .to-doo-workspace .todo-batch .todo-batch-more .ant-collapse-header {
+    min-height: 34px;
+    padding: 6px 2px;
+    align-items: center;
+  }
+}
+@media (max-width: 379px) {
+  .to-doo-workspace .todo-batch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .todo-batch > span { justify-self: end; }
+  .todo-batch > .todo-batch-more { grid-column: 1 / -1; min-width: 0; }
 }

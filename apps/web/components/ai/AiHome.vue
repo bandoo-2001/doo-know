@@ -43,7 +43,7 @@ function keyboard(e: KeyboardEvent) {
   <div class="ai-home">
     <form class="ai-home-form" @submit.prevent="launch()">
       <div class="ai-entry">
-        <Icon name="sparkles" :size="22" />
+        <Icon name="reading-assistant" :size="22" />
         <textarea
           v-model="question"
           ref="box"
@@ -66,7 +66,7 @@ function keyboard(e: KeyboardEvent) {
           <Icon name="clock" :size="17" /><span>问答历史</span>
         </button>
         <button type="submit" class="ai-go" aria-label="打开助手提问">
-          <span>提问</span><Icon name="arrow-up" :size="17" />
+          <span>提问</span><Icon name="forward" :size="15" />
         </button>
       </div>
     </form>
@@ -90,19 +90,21 @@ function keyboard(e: KeyboardEvent) {
 }
 .ai-home-form {
   background: var(--panel);
-  border-radius: 18px;
-  padding: 16px 18px 13px;
+  border-radius: var(--ui-panel-radius);
+  padding: 16px 16px 12px;
   box-shadow:
-    0 8px 25px -10px color-mix(in srgb, var(--blue) 22%, transparent),
-    0 1px 3px #10142308;
-  border: 1px solid color-mix(in srgb, var(--blue) 16%, var(--border));
+    0 2px 6px #0b152007,
+    0 8px 24px #0b15200a;
+  border: 1px solid var(--border);
   transition:
     border-color 0.15s,
     box-shadow 0.15s;
 }
 .ai-home-form:focus-within {
-  border-color: color-mix(in srgb, var(--blue) 65%, var(--border));
-  box-shadow: 0 6px 24px -7px color-mix(in srgb, var(--blue) 28%, transparent);
+  border-color: var(--blue);
+  box-shadow:
+    0 3px 8px #0b152009,
+    0 10px 26px #0b15200c;
 }
 .ai-entry,
 .ai-home-tools,
@@ -162,16 +164,19 @@ function keyboard(e: KeyboardEvent) {
   background: var(--blue-soft);
 }
 .ai-home .ai-go {
-  padding: 8px 16px;
+  padding: 6px 12px;
+  min-height: var(--ui-control);
+  flex: none;
+  justify-content: center;
+  color: var(--on-accent);
   background: var(--blue);
-  color: var(--on-accent, #fff);
-  border-radius: 24px;
-  box-shadow: 0 2px 5px #4259ab22;
+  border-radius: var(--ui-radius);
   font-weight: 550;
 }
 .ai-home .ai-go:hover {
-  background: color-mix(in srgb, var(--blue) 87%, var(--text));
-  color: var(--on-accent, #fff);
+  color: var(--on-accent);
+  filter: brightness(0.93);
+  background: var(--blue);
 }
 .ai-ideas {
   justify-content: center;

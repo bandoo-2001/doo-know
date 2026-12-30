@@ -389,16 +389,18 @@ function toggleDay(day: number) {
   border-top: 1px solid var(--todo-line);
 }
 @media (max-width: 480px) {
-  .todo-habit-editor-fields {
-    gap: 16px;
-  }
+  .todo-habit-editor-fields { gap: 10px; }
+  .todo-habit-editor-rows { gap: 8px; }
   .todo-habit-editor-fields .todo-habit-editor-rows > .todo-habit-field-row {
+    grid-template-columns: 7.25em minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+  .todo-habit-editor-fields .todo-habit-editor-rows > .todo-habit-field-row:has(.todo-habit-days-control, .todo-habit-goal-values) {
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
   }
-  .todo-habit-row-help {
-    grid-column: 1;
-  }
+  .todo-habit-row-help { grid-column: 1 / -1; }
+  .todo-habit-reminders-section { padding-top: 8px; }
+  .todo-habit-editor-fields .todo-habit-editor-name { gap: 8px; }
   .todo-habit-goal-values {
     gap: 10px;
   }

@@ -44,7 +44,7 @@ function setAllDay(checked: boolean) {
 <template>
   <label>安排标题<AInput v-model:value="block.title" :disabled="disabled" placeholder="给这段时间起个名字" /></label>
   <ACheckbox :checked="block.allDay" @update:checked="setAllDay" :disabled="disabled">全天安排</ACheckbox>
-  <div class="todo-form-grid">
+  <div class="todo-form-grid todo-time-block-fields" :class="{ 'todo-paired-fields todo-date-time-fields': !block.allDay }">
     <label>日期<ToDooDateField v-model="block.start.date" type="date" required :disabled="disabled" /></label>
     <label v-if="!block.allDay">时间<ToDooDateField :model-value="block.start.time" @update:model-value="setTime" type="time" :disabled="disabled" /></label>
     <label v-if="!block.allDay">时长（分钟）<AInputNumber v-model:value="block.durationMinutes" :min="1" :max="525600" required :disabled="disabled" aria-label="时长（分钟）" /></label>

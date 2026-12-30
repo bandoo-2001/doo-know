@@ -20,6 +20,9 @@ import * as calendarLayout from '../apps/web/to-doo-calendar-layout';
 import * as clock from '../apps/web/to-doo-time';
 import * as taskGroups from '../apps/web/to-doo-task-groups';
 import * as listTree from '../apps/web/to-doo-list-tree';
+import * as listMove from '../apps/web/to-doo-list-move';
+import * as listSelectTree from '../apps/web/to-doo-list-select-tree';
+import * as rowDrag from '../apps/web/row-drag';
 import * as anniversaries from '../shared/to-doo-anniversaries';
 import { toDooAntStubs, toDooBoundaryStub } from './support/to-doo-ant-stubs';
 import { TO_DOO_COLLECTIONS, toDooEntitySchemas } from '../shared/to-doo-contracts';
@@ -133,7 +136,7 @@ function component(path: string): Vue.Component {
         Popover: ControlledPopover,
         ConfigProvider: Vue.defineComponent({ inheritAttrs: false, props: ['theme'], setup: (_, { slots }) => () => slots.default?.() }),
       };
-      if (id === '../preferences') return { resolvedTheme: Vue.ref('light') };
+      if (id === '../preferences') return { resolvedTheme: Vue.ref('light'), interfaceDensity: Vue.ref('comfortable'), setInterfaceDensity: vi.fn() };
       if (id === '../ant-design') return antDesign;
       if (id === '../platform-theme') return platformTheme;
       if (id === '@vueuse/core') return vueuse;
@@ -149,6 +152,9 @@ function component(path: string): Vue.Component {
       if (id.endsWith('/to-doo-time')) return clock;
       if (id.endsWith('/to-doo-task-groups')) return taskGroups;
       if (id.endsWith('/to-doo-list-tree')) return listTree;
+      if (id.endsWith('/to-doo-list-move')) return listMove;
+      if (id.endsWith('/to-doo-list-select-tree')) return listSelectTree;
+      if (id.endsWith('/row-drag')) return rowDrag;
       if (id.endsWith('/to-doo-anniversaries')) return anniversaries;
       const boundary = toDooBoundaryStub(id);
       if (boundary) return { default: boundary };
@@ -708,9 +714,9 @@ it.each([
   ['legacy modules', '["overview","focus"]', ['专注', '目标总览']],
   ['mixed known and malformed entries', '["focus",null,"overdue","overdue","unknown"]', ['专注', '逾期']],
   ['intentional empty selection', '[]', []],
-  ['malformed JSON', '{broken', ['日历', '习惯', '专注']],
-  ['unexpected object', '{"pins":["overdue"]}', ['日历', '习惯', '专注']],
-  ['unsupported entries only', '[null,10,"unknown"]', ['日历', '习惯', '专注']],
+  ['malformed JSON', '{broken', ['日历', '统计与复盘']],
+  ['unexpected object', '{"pins":["overdue"]}', ['日历', '统计与复盘']],
+  ['unsupported entries only', '[null,10,"unknown"]', ['日历', '统计与复盘']],
 ])('reading %s navigation preferences retains usable entries without rewriting browser storage', async (_name, stored, expected) => {
   const write = vi.fn();
   vi.stubGlobal('localStorage', { getItem: () => stored, setItem: write });
@@ -731,11 +737,11 @@ it('denied pin storage preserves the original defaults and lets task scopes rema
   });
   const quick = vi.fn();
   const view = mountPinnableNavigation({ onQuick: quick });
-  expect(commonNavigationLabels(view)).toEqual(['日历', '习惯', '专注']);
+  expect(commonNavigationLabels(view)).toEqual(['日历', '统计与复盘']);
   await openNavigationPins(view);
   navigationPin(view, '受阻').props.onChange({ target: { checked: true } });
   await settled();
-  expect(commonNavigationLabels(view)).toEqual(['日历', '习惯', '专注', '受阻']);
+  expect(commonNavigationLabels(view)).toEqual(['日历', '统计与复盘', '受阻']);
   const entry = view.all(commonNavigation(view)).find((node) => node.tag === 'button' && node.props['aria-label'] === '受阻')!;
   entry.props.onClick();
   expect(quick).toHaveBeenCalledOnce();
@@ -947,9 +953,9 @@ describe('desktop module rail and task directory', () => {
     expect(view.all().some(node => node.props['aria-label'] === '尚有未保存内容')).toBe(true);
     view.button('继续编辑').props.onClick(); await settled();
     expect(zone().props.value).toBe('Asia/Tokyo'); expect(view.ref.value.hasUnsavedChanges()).toBe(true);
-    namedNavigationButton(view, view.byClass('todo-module-rail')[0], '专注').props.onClick(); await settled();
+    namedNavigationButton(view, view.byClass('todo-module-rail')[0], '统计与复盘').props.onClick(); await settled();
     view.button('放弃更改并离开').props.onClick(); await settled();
-    expect(view.events.at(-1)).toEqual(['focus', {}]);
+    expect(view.events.at(-1)).toEqual(['stats', {}]);
   });
 });
 

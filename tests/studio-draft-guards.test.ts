@@ -28,16 +28,16 @@ function mount(name: 'Media' | 'LibraryReview', props: Record<string, string> = 
   new Function('require', 'module', 'exports', scripts.get(name)!)(
     (id: string) => {
       if (id === 'vue') return Vue;
-      if (id === '../components/PageState.vue' || id === './OfficeAuditDetails.vue')
+      if (id === '../components/PageState.vue' || id === './OfficeAuditDetails.vue' || id === '../components/ai/ProgressSync.vue')
         return { default: {} };
       if (id === './media-kinds') return mediaKinds;
       if (id === './publication-catalog') return publications;
       if (id === '../api') return { api, ApiError };
       if (id === '../../../shared/sha256') return { sha256Hex };
-      if (id === './mini') return { uuid: () => crypto.randomUUID(), download: vi.fn() };
+      if (id === './browser') return { uuid: () => crypto.randomUUID(), download: vi.fn() };
       if (id === '../diagrams/operation-previews')
         return { withOperationPreviews: (work: () => Promise<unknown>) => work() };
-      if (id === './sync' || id === '../mcp-permissions') return {};
+      if (id === './sync' || id === './studio.css') return {};
       throw Error('Unexpected dependency ' + id);
     },
     mock,
@@ -91,7 +91,7 @@ const files = ['first.txt', 'second.txt'].map((name, i) => ({
   refs: [],
 }));
 async function review() {
-  const app = mount('LibraryReview');
+  const app = mount('LibraryReview', { section: '文件检查' });
   await vi.waitFor(() => expect(app.state.busy.value).toBe(false));
   app.state.report.value = { files, issues: [], partial: false, scanned: files.length };
   app.state.checked.value = files.map((f) => f.path);
@@ -128,8 +128,8 @@ it('keeps independent publication statuses when one of the summary sources fails
   api.mockImplementation(async (url: string) => {
     if (url === '/api/blog?limit=100') throw Error('离线');
     if (url === '/api/studio/shares') return [{ id: 'a' }];
-    if (url === '/api/studio/apps?overview=1')
-      return { items: [{ published: true }, { published: false }] };
+    if (url === '/api/studio/sites?overview=1')
+      return { items: [{ enabled: true }, { enabled: false }] };
     return { items: [] };
   });
   const { state } = mount('LibraryReview', { section: '公开范围' });
@@ -138,10 +138,10 @@ it('keeps independent publication statuses when one of the summary sources fails
   expect(state.publications.value).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ target: 'shares', status: '1 篇有效' }),
-      expect.objectContaining({ target: 'light-apps', status: '1 个公开' }),
+      expect.objectContaining({ target: 'sites', status: '1 个公开' }),
     ]),
   );
-  expect(api).toHaveBeenCalledTimes(5);
+  expect(api).toHaveBeenCalledTimes(4);
 });
 it.each([
   ['reading', ['media', 'book'], new File(['picture'], 'image.png', { type: 'image/png' })],
@@ -336,7 +336,6 @@ it('links current original paths across independently public channels and shows 
         settings: { enabled: true },
         posts: [{ id: 'p', title: '博客文章', sourceNoteId: 'n', state: 'published' }],
       } as any,
-      forms: [{ id: 'f', title: '报名', changed: false, published: true }],
     },
     now,
   );

@@ -110,6 +110,10 @@ export function modelOptions(connections: AiConnection[]) {
   );
 }
 export type AiSchedule = {
+  briefing?: keyof typeof import('./assistant-study.js').schedulePrompts;
+  quietFrom?: string;
+  quietTo?: string;
+  changesOnly?: boolean;
   id: string;
   job: 'plan' | 'weekly' | 'organize' | 'review';
   model: string;
@@ -144,7 +148,7 @@ export interface AiScheduleRun {
   time?: string | null;
   startedAt?: string | null;
   mode?: 'scheduled' | 'manual' | 'retry' | 'legacy';
-  state?: 'running' | 'success' | 'failed' | 'legacy';
+  state?: 'running' | 'success' | 'failed' | 'skipped' | 'legacy';
   threadId?: string | null;
   retryOf?: string | null;
 }
@@ -166,6 +170,7 @@ export type ProjectFocus = {
   timeZone?: string;
 };
 export type AiLaunch = {
+  excerpt?: import('./ai-materials.js').AiMaterial;
   project?: ProjectFocus;
   includeTasks?: boolean;
   meeting?: boolean;
@@ -176,6 +181,14 @@ export type AiLaunch = {
   history?: boolean;
 };
 export interface AiInput {
+  passage?: { id: string; part: number; hash: string };
+  taskPicks?: string[];
+  report?: import('./assistant-study.js').ReportPeriod;
+  includeFocus?: boolean;
+  research?: import('./assistant-study.js').ResearchPlan;
+  summarize?: boolean;
+  memories?: import('./assistant-study.js').MemoryRef[];
+  materials?: import('./ai-materials.js').AiMaterial[];
   meeting?: boolean;
   project?: ProjectFocus;
   question: string;
@@ -196,7 +209,13 @@ export interface AiInput {
 }
 export type AiSource = {
   index: number;
-  kind: 'note' | 'selection' | 'tasks' | 'memory' | 'history' | 'office' | 'project';
+  kind: 'note' | 'selection' | 'tasks' | 'memory' | 'history' | 'office' | 'project' | 'material';
+  image?: string;
+  retained?: string;
+  startLine?: number;
+  taskId?: string;
+  occurrenceId?: string;
+  exactLine?: boolean;
   officeId?: string;
   location?: string;
   cell?: string;
@@ -208,8 +227,11 @@ export type AiSource = {
   line?: number;
   hash?: string;
 };
-export type AiCitation = Omit<AiSource, 'text'>;
+export type AiCitation = Omit<AiSource, 'text' | 'image'>;
 export interface AiPreview {
+  coverage?: { id: string; title: string; hash: string; total: number; parts: number[] }[];
+  research?: import('./assistant-study.js').ResearchPlan & { reserve: number };
+  summarize?: boolean;
   id: string;
   model: string;
   destination: string;
@@ -220,8 +242,11 @@ export interface AiPreview {
   warning: string;
   temporary: boolean;
   inputEstimate: number;
+  tokenParts?: { base: number; sources: number[]; units?: { bases: number[]; sources: number[] } };
+  pricing?: { inputPrice: number; outputPrice: number; remaining?: number };
 }
 export interface AiTask {
+  parentSlot?: number;
   title: string;
   date?: string;
   source?: number;
@@ -234,6 +259,10 @@ export interface AiOrganization {
   related: number[];
 }
 export interface AiTurn {
+  completedTasks?: { slot: number; id: string; title: string; parent?: string }[];
+  research?: string[];
+  elapsedMs?: number;
+  review?: import('./assistant-study.js').AnswerReview;
   meeting?: boolean;
   project?: ProjectFocus;
   id: string;
@@ -263,12 +292,16 @@ export interface AiHistoryHit {
 }
 export type AiHistoryPage = { items: AiHistoryHit[]; more: boolean };
 export interface AiThread {
+  pinned?: boolean;
+  topicNote?: string;
+  revision?: number;
   id: string;
   title: string;
   updated: string;
   count: number;
 }
 export type AiPacket =
+  | { progress: { step: number; total: number; question: string } }
   | { delta: string }
   | { done: AiTurn; conversation?: string }
   | { error: string };

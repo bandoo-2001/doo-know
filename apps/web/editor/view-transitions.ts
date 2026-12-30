@@ -33,12 +33,15 @@ export function createEditorViewTransitions(options: {
       try {
         const saved = await options.flush();
         if (!isCurrent()) return;
+        // The source-only toolbar switches modes without changing editor kind.
+        // Restore the search bookmark only when leaving a hidden editor.
+        const returningToSource = current.kind === 'source' && current.mode === 'preview';
         options.apply(change);
-        if ('kind' in change) {
+        if ('kind' in change || (returningToSource && options.current().mode !== 'preview')) {
           await options.afterRender();
           if (!isCurrent() || !saved) return;
           options.focus(
-            change.sourceOffset === undefined
+            !('kind' in change) || change.sourceOffset === undefined
               ? saved.selection
               : {
                   anchor: change.sourceOffset,

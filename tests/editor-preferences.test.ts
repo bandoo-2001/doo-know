@@ -92,3 +92,16 @@ describe('device editor preferences', () => {
     expect(normalizeSettingsSection('unknown')).toBe('editor');
   });
 });
+
+it('imports the legacy task density and isolates explicit choices by owner', async () => {
+  const { interfaceDensity, setInterfaceDensity } = await import('../apps/web/preferences');
+  const store = memory();
+  store.setItem('dooknow.to-doo.density', 'compact');
+  initializeEditorPreferences('first', store);
+  expect(interfaceDensity.value).toBe('compact');
+  setInterfaceDensity('comfortable');
+  initializeEditorPreferences('other', store);
+  expect(interfaceDensity.value).toBe('compact');
+  initializeEditorPreferences('first', store);
+  expect(interfaceDensity.value).toBe('comfortable');
+});

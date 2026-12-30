@@ -26,7 +26,7 @@ export async function completeTaskPages(
   const needed = missingTaskPages(current, options.kinds);
   if (!needed.length) {
     if (!current.page || (current.page.truncated && !current.collectionPages))
-      throw Error('当前数据缺少分页信息，请刷新工作台');
+      throw Error('当前数据缺少分页信息，请刷新当前页面');
     return current;
   }
   const next = { ...current, collectionPages: { ...current.collectionPages } };

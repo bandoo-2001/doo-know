@@ -8,7 +8,7 @@ import type { GraphKnowledgeResponse } from '../../../shared/graph-semantic-cont
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import { api } from '../api';
 import { pageMemory } from './page-memory';
-import { uuid, download } from './mini';
+import { uuid, download } from './browser';
 import {
   chartLayout,
   communities,
@@ -27,6 +27,7 @@ import {
 } from './knowledge-map';
 const props = defineProps<{
   initialNoteId?: string;
+  discovery?: boolean;
   data: Studio;
   scope: string;
   entries: TreeEntry[];
@@ -35,6 +36,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   anchor: [id?: string];
+  explore: [id?: string];
   save: [];
   open: [id: string, line?: number];
   task: [id: string];
@@ -111,7 +113,7 @@ function requestLeave() {
     !changed.value ||
     confirm(
       cached.value
-        ? '合并修改已在本标签页暂存。离开后可从关系地图继续，确认离开？'
+        ? '合并修改已在本标签页暂存。离开后可从手工关系继续，确认离开？'
         : '未能暂存合并修改。请先下载草稿或复制文字，仍要放弃并离开吗？',
     )
   );
@@ -225,8 +227,16 @@ const chosen = computed(() =>
     .filter(readable)
     .map(sourceOf),
 );
-const view = ref<'探索' | '阅读路线' | '主题与审查' | '关系历史'>('探索');
-const views = ['探索', '阅读路线', '主题与审查', '关系历史'] as const;
+const view = ref<'探索' | '阅读路线' | '主题与审查' | '关系历史'>(
+  props.discovery ? '主题与审查' : '探索',
+);
+const views = ['探索', '阅读路线', '关系历史'] as const;
+watch(
+  () => props.discovery,
+  (value) => {
+    view.value = value ? '主题与审查' : '探索';
+  },
+);
 let closed = false;
 let controller: AbortController | undefined;
 async function fetchGraph(anchor = '') {
@@ -313,7 +323,8 @@ function focus(id: string) {
   if (!nodes.value.has(id)) return;
   editing.value = '';
   from.value = id;
-  view.value = '探索';
+  if (props.discovery) emit('explore', id.startsWith('note:') ? sourceOf(id) : undefined);
+  else view.value = '探索';
 }
 function visit(id: string, line?: number) {
   const node = nodes.value.get(id);
@@ -505,7 +516,7 @@ const historyLimit = ref(100),
     <div class="line" v-else-if="changed && view !== '主题与审查'">
       <button @click="view = '主题与审查'">返回未完成的合并预览</button>
     </div>
-    <div class="line">
+    <div v-if="!discovery" class="line" role="group" aria-label="手工关系工具">
       <button v-for="key in views" :key="key" :aria-pressed="view === key" @click="view = key">
         {{ key }}
       </button>

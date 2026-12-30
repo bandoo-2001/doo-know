@@ -10,15 +10,12 @@ import {
   maxSiteBytes,
   type SiteReport,
   type PersonalSite,
-  type BatchReport,
-  type SiteComment,
   type WebArticle,
 } from '../../../shared/personal-sites';
 import { api } from '../api';
-import { uuid } from './mini';
+import { uuid } from './browser';
 
 type DirectoryEntry = { id: string; title: string };
-type MailBatch = { scope: string; id: string; article: string; version: number; requestId: string };
 const props = defineProps<{ entries: TreeEntry[]; selected?: string }>();
 const emit = defineEmits<{ select: [id: string, replace?: boolean] }>();
 const directory = ref<DirectoryEntry[]>([]),
@@ -26,18 +23,13 @@ const directory = ref<DirectoryEntry[]>([]),
   scope = ref(''),
   domains = ref<string[]>([]),
   current = ref<PersonalSite>(),
-  mail = ref(false),
   note = ref(''),
   message = ref(''),
   working = ref(false),
   stopping = ref(false),
-  dispatching = ref(false),
-  reader = ref(''),
   busy = computed(() => working.value || stopping.value),
   baseline = ref(''),
-  now = ref(Date.now()),
-  batch = ref<MailBatch>();
-const replies = ref<Record<string, { text: string; revision: string }>>({});
+  now = ref(Date.now());
 const dirty = computed(() => !!current.value && JSON.stringify(current.value) !== baseline.value);
 const showIntro = computed(() => !current.value && !directory.value.length && !!scope.value);
 const intro = {
@@ -45,7 +37,7 @@ const intro = {
   title: '从笔记创建文档站',
   description: '先设置站点标题和路径，再添加文章副本。核对正文和公开范围后，选择发布或保留为草稿。',
 };
-const drafts = computed(() => dirty.value || Object.keys(replies.value).length > 0);
+
 const publishedIds = computed(
   () => new Set(report.value ? published(report.value.site, now.value).map((p) => p.id) : []),
 );
@@ -56,9 +48,9 @@ const domainUnavailable = computed(
   () => !!current.value?.domain && !domains.value.includes(current.value.domain),
 );
 function requestLeave() {
-  return !busy.value && (!drafts.value || confirm('放弃尚未保存的站点修改和评论回复？'));
+  return !busy.value && (!dirty.value || confirm('放弃尚未保存的站点修改？'));
 }
-defineExpose({ requestLeave, hasUnsavedChanges: () => busy.value || drafts.value });
+defineExpose({ requestLeave, hasUnsavedChanges: () => busy.value || dirty.value });
 async function run(fn: () => Promise<void>) {
   if (busy.value) return;
   working.value = true;
@@ -76,8 +68,6 @@ function select(item?: SiteReport) {
   current.value = item ? JSON.parse(JSON.stringify(item.site)) : undefined;
   baseline.value = JSON.stringify(item?.site) || '';
   note.value = '';
-  replies.value = {};
-  reader.value = '';
   now.value = Date.now();
 }
 let alive = true;
@@ -87,12 +77,10 @@ async function load(id?: string, mode: 'select' | 'restore' | 'replace' = 'selec
     scope: string;
     items: SiteReport[];
     domains: string[];
-    mail: boolean;
     directory: DirectoryEntry[];
   }>('/api/studio/sites?selected=' + encodeURIComponent(selected));
   if (!alive || (mode === 'restore' && id !== props.selected)) return;
   directory.value = data.directory;
-  mail.value = data.mail;
   domains.value = data.domains;
   scope.value = data.scope;
   const item = id ? data.items.find((entry) => entry.site.id === id) : data.items[0];
@@ -137,8 +125,6 @@ function create() {
     summary: '',
     slug: 'docs-' + uuid().slice(0, 6),
     enabled: false,
-    comments: false,
-    subscription: false,
     domain: '',
     theme: '青绿',
     pages: [],
@@ -193,7 +179,7 @@ function articleStatus(p: WebArticle) {
   return p.start > now.value ? '待发布' : '已结束';
 }
 async function stopNow() {
-  if (stopping.value || (busy.value && !dispatching.value)) return;
+  if (busy.value) return;
   stopping.value = true;
   try {
     await stop();
@@ -205,10 +191,7 @@ async function stopNow() {
 }
 async function stop() {
   const saved = report.value;
-  if (
-    !saved ||
-    !confirm('立即关闭当前站点及其订阅入口？本地未保存修改将丢弃，已保存的副本与记录保留。')
-  )
+  if (!saved || !confirm('立即关闭当前站点？本地未保存修改将丢弃，已保存的副本与记录保留。'))
     return;
   await api('/api/studio/sites/stop', 'POST', {
     scope: scope.value,
@@ -230,9 +213,8 @@ async function save() {
   const questions = [
     site.enabled
       ? '确认按所选时间公开这些文章副本？正文中的文本和路径可能对访客可见。'
-      : '确认保存并关闭站点及订阅入口？',
-    changing ? '站点地址变化后原订阅、评论不继承，原地址将停用。' : '',
-    Object.keys(replies.value).length ? '评论回复草稿将丢弃，请先确认已处理。' : '',
+      : '确认保存并关闭站点？',
+    changing ? '站点地址变化后原地址将停用。' : '',
   ].filter(Boolean);
   if (!confirm(questions.join('\n'))) return;
   await api('/api/studio/sites', 'PUT', {
@@ -242,119 +224,6 @@ async function save() {
   });
   await load(site.id, 'replace');
   message.value = '站点设置已保存';
-}
-function editReply(c: SiteComment, event: Event) {
-  const value = (event.target as HTMLInputElement).value;
-  if (value === c.reply) delete replies.value[c.id];
-  else replies.value[c.id] = { text: value, revision: c.revision };
-}
-async function moreComments() {
-  const r = report.value;
-  if (!r?.nextComment) return;
-  const page = await api<Pick<SiteReport, 'comments' | 'nextComment'>>(
-    '/api/studio/sites/' + r.site.id + '/comments?before=' + r.nextComment,
-  );
-  r.comments.push(...page.comments);
-  r.nextComment = page.nextComment;
-}
-async function moderate(c: SiteComment, action: 'approve' | 'hide' | 'delete') {
-  const r = report.value;
-  if (!r || dirty.value) return;
-  if (action === 'delete' && !confirm('永久删除评论及回复？')) return;
-  const draft = replies.value[c.id],
-    reply = draft?.text ?? c.reply;
-  const result = await api<{ revision?: string }>('/api/studio/sites/moderate', 'POST', {
-    site: r.site.id,
-    id: c.id,
-    reply,
-    action,
-    expected: draft?.revision ?? c.revision,
-    scope: scope.value,
-  });
-  if (action === 'delete') r.comments = r.comments.filter((item) => item.id !== c.id);
-  else {
-    c.approved = Number(action === 'approve');
-    c.reply = reply;
-    if (result.revision) c.revision = result.revision;
-  }
-  delete replies.value[c.id];
-  message.value = '评论已更新';
-}
-async function notify(article: string) {
-  const r = report.value;
-  if (!r || drafts.value || !mail.value) return;
-  const { id } = r.site;
-  if (!confirm('确认向已订阅邮箱发送此版文章的通知？每批最多 50 个，结果不明的记录须先核对。'))
-    return;
-  const previous = batch.value;
-  const request =
-    previous &&
-    previous.scope === scope.value &&
-    previous.id === id &&
-    previous.article === article &&
-    previous.version === r.version
-      ? previous
-      : { scope: scope.value, id, article, version: r.version, requestId: uuid() };
-  batch.value = request;
-  dispatching.value = true;
-  let result: BatchReport;
-  try {
-    result = await api<BatchReport>('/api/studio/sites/notify', 'POST', request, {
-      timeoutMs: 120000,
-    });
-  } catch (e) {
-    if (stopping.value || report.value !== r) return;
-    throw e;
-  } finally {
-    dispatching.value = false;
-  }
-  if (stopping.value || report.value !== r) return;
-  batch.value = undefined;
-  await load(id);
-  message.value =
-    '本批已投递 ' +
-    result.sent +
-    ' 封 · 明确失败 ' +
-    result.failed +
-    ' 封 · 待核对 ' +
-    result.unknown +
-    ' 封 · 剩余 ' +
-    result.remaining +
-    ' 封' +
-    (result.stopped ? '。站点状态变更或发送时间已到，请核对后再发送。' : '');
-}
-async function resolve(reference: string, action: 'accepted' | 'retry') {
-  const r = report.value;
-  if (!r || drafts.value) return;
-  if (
-    !confirm(
-      action === 'accepted'
-        ? '确认邮件服务已接收该邮件？'
-        : '仅在已核实邮件未被接收时继续。标记后，下次通知将允许重试。',
-    )
-  )
-    return;
-  await api('/api/studio/sites/delivery', 'POST', {
-    id: r.site.id,
-    scope: scope.value,
-    reference,
-    action,
-  });
-  r.uncertain = r.uncertain.filter((item) => item.reference !== reference);
-  message.value = action === 'accepted' ? '已标为接收成功' : '下次发送该版通知时允许重试';
-}
-async function revokeReader() {
-  const r = report.value,
-    email = reader.value.trim();
-  if (!r || !email || drafts.value || !confirm('确认停止此邮箱在当前站点的订阅？')) return;
-  await api('/api/studio/sites/revoke-reader', 'POST', {
-    scope: scope.value,
-    id: r.site.id,
-    email,
-    version: r.version,
-  });
-  await load(r.site.id);
-  message.value = '已停止该邮箱的订阅';
 }
 function title(id: string) {
   return id
@@ -399,9 +268,7 @@ function title(id: string) {
     绑定、授权或域名已变化。旧公开入口已停止，请核对副本和域名后重新授权。
   </p>
   <div class="line" v-if="report?.site.enabled || report?.needsApproval">
-    <button class="danger" :disabled="stopping || (busy && !dispatching)" @click="stopNow">
-      立即关闭已发布站点
-    </button>
+    <button class="danger" :disabled="busy" @click="stopNow">立即关闭已发布站点</button>
     <a
       v-if="report?.site.enabled"
       :href="
@@ -491,13 +358,6 @@ function title(id: string) {
             <button @click="p.start = Date.now()">保存后立即生效</button
             ><button @click="p.start = null">转为草稿</button>
             <button class="danger" @click="removePage(p.id)">移除副本</button>
-            <button
-              v-if="current.subscription && mail && publishedIds.has(p.id)"
-              :disabled="drafts"
-              @click="run(() => notify(p.id))"
-            >
-              通知订阅者
-            </button>
           </div>
         </details>
       </section>
@@ -527,14 +387,6 @@ function title(id: string) {
       </div>
       <div class="line">
         <label><input type="checkbox" v-model="current.enabled" />公开站点</label>
-        <label><input type="checkbox" v-model="current.comments" />接受评论，先审后发</label>
-        <label
-          ><input
-            type="checkbox"
-            v-model="current.subscription"
-            :disabled="!mail && !current.subscription"
-          />邮件订阅{{ mail ? '' : '（未配置投递）' }}</label
-        >
       </div>
       <p role="status">
         {{
@@ -546,66 +398,12 @@ function title(id: string) {
       <div class="line"><button class="accent" @click="run(save)">保存站点与发布安排</button></div>
     </div>
   </fieldset>
-  <template v-if="report">
-    <details v-if="report.uncertain.length">
-      <summary>待核对投递 · {{ report.uncertain.length }}</summary>
-      <p>邮件服务可能已经接收。请先按邮件标识核对服务记录，避免重复投递。</p>
-      <div class="line" v-for="item in report.uncertain" :key="item.reference">
-        {{ title(item.article) }} · {{ new Date(item.updated).toLocaleString() }} ·
-        <code>{{ item.reference }}</code>
-        <button :disabled="drafts || busy" @click="run(() => resolve(item.reference, 'accepted'))">
-          已确认接收
-        </button>
-        <button :disabled="drafts || busy" @click="run(() => resolve(item.reference, 'retry'))">
-          已确认未接收
-        </button>
-      </div>
-    </details>
-    <details>
-      <summary>阅读统计与来源 · {{ report.subscribers }} 位确认订阅者</summary>
-      <form class="line" @submit.prevent="run(revokeReader)">
-        <label
-          >订阅邮箱
-          <input type="email" v-model="reader" maxlength="254" autocomplete="off" required
-        /></label>
-        <button :disabled="busy || drafts || !reader.trim()">停止该邮箱订阅</button>
-      </form>
-      <p>累计访问量</p>
-      <p v-for="item in report.totals" :key="item.article">
-        {{ title(item.article) }} · {{ item.count }}
-      </p>
-      <p>最近 500 组记录，按 UTC 日期统计。</p>
-      <p v-for="(v, i) in report.views" :key="i">
-        {{ v.day }} · {{ title(v.article) }} · {{ v.source }} · {{ v.count }} 次
-      </p>
-    </details>
-    <details>
-      <summary>评论审核 · {{ report.comments.length }}{{ report.nextComment ? '＋' : '' }}</summary>
-      <section class="tile" v-for="c in report.comments" :key="c.id">
-        <h3>{{ title(c.article) }} · {{ c.approved ? '公开' : '隐藏' }}</h3>
-        <p>{{ c.name }} · {{ c.body }}</p>
-        <div class="line">
-          <input
-            :value="replies[c.id]?.text ?? c.reply"
-            :disabled="busy"
-            maxlength="1000"
-            placeholder="站长回复"
-            @input="editReply(c, $event)"
-          />
-          <button :disabled="dirty || busy" @click="run(() => moderate(c, 'approve'))">
-            批准并回复
-          </button>
-          <button :disabled="dirty || busy" @click="run(() => moderate(c, 'hide'))">隐藏</button>
-          <button :disabled="dirty || busy" @click="run(() => moderate(c, 'delete'))">
-            删除评论
-          </button>
-        </div>
-      </section>
-      <button v-if="report.nextComment" :disabled="busy" @click="run(moreComments)">
-        加载更早评论
-      </button>
-    </details>
-  </template>
+  <details v-if="report?.totals?.length">
+    <summary>累计阅读量</summary>
+    <p v-for="item in report.totals" :key="item.article">
+      {{ title(item.article) }} · {{ item.count }}
+    </p>
+  </details>
 </template>
 
 <style scoped>

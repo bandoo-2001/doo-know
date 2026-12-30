@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Button as AButton } from 'ant-design-vue';
 import { useIntervalFn } from '@vueuse/core';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { CollectionKind } from '../../../shared/collection-contracts';
+import { api } from '../api';
+import { editorPreferences } from '../preferences';
+import { startVisiblePoll } from '../visible-poll';
+import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import { newestEntries, noteDate } from '../notebook-home';
 import Icon from './Icon.vue';
 import LakeScene from './LakeScene.vue';
@@ -12,6 +16,7 @@ import type { AiLaunch } from '../../../shared/ai-contracts';
 
 const props = defineProps<{
   entries: TreeEntry[];
+  recentVisits: string[];
   roots: TreeEntry[];
   favorites: string[];
   quickBusy: boolean;
@@ -20,6 +25,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   select: [entry: TreeEntry];
+  task: [id: string, list: string | null];
+  today: [];
   favorite: [id: string];
   collection: [kind: CollectionKind];
   create: [type: 'folder' | 'note'];
@@ -31,7 +38,91 @@ const emit = defineEmits<{
 
 const now = ref(new Date());
 useIntervalFn(() => (now.value = new Date()), 60000);
-const kind = ref<CollectionKind>('recent');
+const kind = ref<CollectionKind | 'visits'>('recent');
+const todayCount = ref<number>();
+watch(
+  () => editorPreferences.homeToday,
+  (show, _, cleanup) => {
+    todayCount.value = undefined;
+    if (!show) return;
+    const controller = new AbortController();
+    const stop = startVisiblePoll(async () => {
+      try {
+        const state = await api<ToDooSnapshot>(
+          '/api/to-doo/state?workspace=1&view=overview&kind=occurrence&limit=1',
+          'GET',
+          undefined,
+          { signal: controller.signal },
+        );
+        if (!controller.signal.aborted) todayCount.value = state.page.total;
+      } catch {
+        if (!controller.signal.aborted) todayCount.value = undefined;
+      }
+    }, 60_000);
+    cleanup(() => {
+      controller.abort();
+      stop();
+    });
+  },
+  { immediate: true },
+);
+
+const tasks = ref<ToDooSnapshot['tasks']>([]);
+const loadingTasks = ref(false),
+  taskError = ref(false);
+watch([kind, () => props.recentVisits], async ([tab, recent], _, cleanup) => {
+  tasks.value = [];
+  taskError.value = false;
+  loadingTasks.value = false;
+  if (tab !== 'visits') return;
+  const ids = recent
+    .filter((key) => /^task:[a-zA-Z0-9_-]{1,128}$/.test(key))
+    .map((key) => key.slice(5));
+  if (!ids.length) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  loadingTasks.value = true;
+  try {
+    const state = await api<ToDooSnapshot>(
+      '/api/to-doo/state?kind=task&ids=' + ids.join(',') + '&limit=30',
+      'GET',
+      undefined,
+      { signal: controller.signal },
+    );
+    if (!controller.signal.aborted)
+      tasks.value = state.tasks.filter((t) => !t.deletedAt && !t.archivedAt);
+  } catch {
+    if (!controller.signal.aborted) taskError.value = true;
+  } finally {
+    if (!controller.signal.aborted) loadingTasks.value = false;
+  }
+});
+const visits = computed(() => {
+  const destinations = new Map<
+    string,
+    { label: string; detail: string; icon: string; open: () => void }
+  >();
+  for (const entry of props.entries) {
+    if (!entry.id || entry.type === 'folder') continue;
+    destinations.set((entry.type === 'note' ? 'note:' : 'file:') + entry.id, {
+      label: entry.name,
+      detail: parent(entry.path),
+      icon: 'file',
+      open: () => emit('select', entry),
+    });
+  }
+  for (const task of tasks.value)
+    destinations.set('task:' + task.id, {
+      label: task.title,
+      detail: 'To Doo',
+      icon: 'task',
+      open: () => emit('task', task.id, task.listId),
+    });
+  return props.recentVisits.flatMap((key) => {
+    const item = destinations.get(key);
+    return item ? [{ key, ...item }] : [];
+  });
+});
 const showAllFolders = ref(false);
 const roots = computed(() => props.roots.filter((entry) => entry.type === 'folder'));
 const folders = computed(() => (showAllFolders.value ? roots.value : roots.value.slice(0, 4)));
@@ -77,6 +168,10 @@ function parent(path: string) {
           <template #icon><Icon name="file" :size="17" /></template>导入<span class="import-format">
             Markdown</span
           >
+        </AButton>
+        <AButton v-if="editorPreferences.homeToday" class="home-today" @click="emit('today')">
+          <template #icon><Icon name="task" :size="16" /></template>
+          今日待办{{ todayCount === undefined ? '' : ' · ' + todayCount + ' 项' }}
         </AButton>
       </div>
     </header>
@@ -131,7 +226,11 @@ function parent(path: string) {
       </div>
     </section>
 
-    <section v-if="notes.length" class="home-notes" aria-labelledby="home-note-heading">
+    <section
+      v-if="notes.length || recentVisits.length"
+      class="home-notes"
+      aria-labelledby="home-note-heading"
+    >
       <h2 id="home-note-heading" class="sr-only">选择一篇笔记</h2>
       <div class="home-section-head">
         <div role="group" aria-label="筛选笔记" class="home-filters">
@@ -141,8 +240,17 @@ function parent(path: string) {
           <button type="button" :aria-pressed="kind === 'favorites'" @click="kind = 'favorites'">
             <Icon name="star" :size="17" />我的收藏
           </button>
+          <button
+            v-if="recentVisits.length"
+            type="button"
+            :aria-pressed="kind === 'visits'"
+            @click="kind = 'visits'"
+          >
+            <Icon name="eye" :size="17" />最近访问
+          </button>
         </div>
         <button
+          v-if="kind !== 'visits'"
           type="button"
           class="home-link"
           :aria-label="kind === 'recent' ? '查看全部最近笔记' : '查看全部收藏笔记'"
@@ -151,7 +259,21 @@ function parent(path: string) {
           查看全部<Icon name="chevron" :size="14" />
         </button>
       </div>
-      <ul v-if="visibleNotes.length" class="home-note-list">
+      <template v-if="kind === 'visits'">
+        <ul class="home-note-list">
+          <li v-for="entry in visits" :key="entry.key" class="home-note-row">
+            <button type="button" class="home-note-open" @click="entry.open">
+              <span class="home-note-icon"><Icon :name="entry.icon" :size="18" /></span>
+              <strong>{{ entry.label }}</strong>
+              <span class="home-note-path">{{ entry.detail }}</span>
+            </button>
+          </li>
+        </ul>
+        <p v-if="loadingTasks" role="status">正在读取最近访问的任务…</p>
+        <p v-else-if="taskError" role="status">暂时无法读取最近访问的任务。</p>
+        <p v-else-if="!visits.length" role="status">暂无可打开的访问记录。</p>
+      </template>
+      <ul v-else-if="visibleNotes.length" class="home-note-list">
         <li v-for="entry in visibleNotes" :key="entry.id" class="home-note-row">
           <button
             type="button"
@@ -361,6 +483,7 @@ function parent(path: string) {
   margin-top: 1px;
 }
 .home-notes .home-section-head {
+  flex-wrap: wrap;
   margin-bottom: 0;
   border-bottom: 1px solid var(--border);
 }
@@ -507,6 +630,9 @@ function parent(path: string) {
     margin-top: 16px;
     gap: 8px;
   }
+  .home-actions .ant-btn.home-today {
+    flex: 1 0 100%;
+  }
   .home-actions .ant-btn {
     flex: 1;
     padding-inline: 6px;
@@ -567,7 +693,10 @@ function parent(path: string) {
     display: none;
   }
   .home-filters {
-    gap: 16px;
+    gap: 12px;
+  }
+  .home-filters svg {
+    display: none;
   }
   .home-filters button {
     gap: 5px;

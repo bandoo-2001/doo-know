@@ -82,3 +82,11 @@ test('theme switches replace document variables used by portals as well as page 
   expect(Object.fromEntries(properties)).toEqual(toDooCssVariables('dark'));
   expect([...properties.values()].every((value) => value.length > 0)).toBe(true);
 });
+
+test('ordinary To Doo buttons stay compact independently of input hit areas', () => {
+  expect(toDooAntTheme('light', 'comfortable', true).components?.Button).toMatchObject({
+    controlHeight: 36,
+    controlHeightSM: 32,
+  });
+  expect(toDooAntTheme('dark', 'comfortable', false).components?.Button?.controlHeight).toBe(32);
+});

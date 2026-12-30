@@ -23,12 +23,12 @@ test('跨页修改自动合并，遇到同一条记录的冲突可自行决定',
     notes: [],
     files: [],
     tasks: [],
-    journal: [],
+    journal: [{ at: '2026-11-10T11:50:00.000Z', text: '原有日志' }],
   };
   state.data.projects.push(project);
   expect((await page.request.put('/api/studio', { headers: auth, data: state })).ok()).toBe(true);
   await page.goto('/?view=apps&app=projects&project=' + id);
-  await button(page, '写进展').click();
+  await button(page, '编辑日志').click();
   const log = page.getByLabel('工作日志内容', { exact: true });
   await log.fill('第一条本地进展');
   const remote = await studio(page);
@@ -43,7 +43,7 @@ test('跨页修改自动合并，遇到同一条记录的冲突可自行决定',
   const saved = page.waitForResponse(
     (r) => r.url().endsWith('/api/studio') && r.request().method() === 'PUT' && r.ok(),
   );
-  await button(page, '添加日志').click();
+  await button(page, '保存日志修改').click();
   await saved;
   const next = await studio(page);
   const row = next.data.projects.find((p: any) => p.id === id);
@@ -75,13 +75,13 @@ test('搜索、固定项目、快捷任务恢复和日历排期返回', async ({
   state.data.projects.push({ id, name, notes: [], files: [], tasks: [], journal: [] });
   expect((await page.request.put('/api/studio', { headers: auth, data: state })).ok()).toBe(true);
   await page.goto('/?view=apps');
-  await button(page, '固定项目或工具').click();
+  await button(page, '固定项目').click();
   await page
     .getByRole('button', { name: new RegExp(name) })
     .first()
     .click();
-  await page.goto('/?view=apps&tool=today');
-  await button(page, name).click();
+  await page.goto('/?view=apps');
+  await page.locator('.object-pins').getByRole('button', { name, exact: true }).click();
   await expect(page).toHaveURL((url) => url.searchParams.get('project') === id);
   await expect(page.getByLabel('项目', { exact: true })).toHaveValue(id);
   await page.keyboard.press('Control+Shift+k');
@@ -93,14 +93,17 @@ test('搜索、固定项目、快捷任务恢复和日历排期返回', async ({
   await input.fill('习惯');
   await input.press('Enter');
   await expect(page).toHaveURL((url) => url.searchParams.get('appSection') === 'habits');
-  await page.goto('/?view=apps&tool=today');
-  await button(page, '新建任务').click();
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
+  await page.keyboard.press('Control+Shift+k');
+  await page.getByLabel('统一搜索', { exact: true }).fill('新建任务');
+  await page.keyboard.press('Enter');
   const draft = page.getByLabel('新任务标题', { exact: true });
   await draft.fill('未提交标题');
   page.once('dialog', (d) => d.accept());
   await page.locator('.ant-modal-close').click();
   await page.reload();
-  await expect(page.locator('.studio')).toBeVisible();
+  await expect(page.locator('.notebook-home')).toBeVisible();
   await page.keyboard.press('Control+Shift+k');
   await expect(draft).toHaveValue('未提交标题');
   page.once('dialog', (d) => d.accept());
@@ -151,7 +154,7 @@ test('只读参考侧栏从笔记和 PDF 带出处摘录，保留原稿', async 
   const open = async () => {
     await button(page, '更多操作').click();
     await button(page, '对照阅读').click();
-      await expect(page.getByRole('dialog',{name:'笔记操作'})).toBeHidden();
+    await expect(page.getByRole('dialog', { name: '笔记操作' })).toBeHidden();
   };
   await open();
   const chooser = page.getByLabel('选择参考资料');
@@ -165,6 +168,8 @@ test('只读参考侧栏从笔记和 PDF 带出处摘录，保留原稿', async 
       s.removeAllRanges();
       s.addRange(range);
     });
+    await button(page, '存入摘录库').click();
+    await expect(page.getByText('已保存到阅读中心的摘录库')).toBeVisible();
     await button(page, '插入摘录与来源').click();
   };
   await selectText('.reference-text p');
@@ -181,20 +186,7 @@ test('只读参考侧栏从笔记和 PDF 带出处摘录，保留原稿', async 
   );
 });
 
-test('轻应用模型设置保留需求，资料管理卡片可触达，同步保留来源', async ({ page }, info) => {
-  await page.goto('/?view=apps&app=light-apps');
-  const title = page.getByLabel('工具需求');
-  const text = '记录车辆保养';
-  await title.fill(text);
-  await expect(page.locator('.studio-head .status')).toHaveText('正在编辑');
-  await button(page, '配置 AI 模型').click();
-  await expect(page).toHaveURL((url) => url.searchParams.get('section') === 'ai');
-  await page
-    .locator('.settings-page-heading')
-    .getByRole('button', { name: '返回轻应用', exact: true })
-    .click();
-  await expect(title).toHaveValue(text);
-  await title.clear();
+test('资料管理卡片可触达，同步保留来源', async ({ page }) => {
   await page.goto('/?view=apps&app=library&tool=transfer');
   await expect(page.locator('.settings-action-card').first()).toHaveCSS('display', 'grid');
   await page.goto('/?view=settings&section=git');

@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
-import { calendarLinks } from './project-agenda';
+import { calendarLinks, projectTaskIds } from './project-agenda';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { GraphKnowledgeResponse } from '../../../shared/graph-semantic-contracts';
 import type { KnowledgeReview } from '../../../shared/ai-contracts';
@@ -102,7 +102,7 @@ export function derivedLinks(
   for (const project of projects) {
     const from = 'project:' + project.id;
     for (const id of project.notes) link(from, 'note:' + id, '项目', '资料');
-    for (const id of project.tasks) link(from, 'task:' + id, '项目', '任务');
+    for (const id of projectTaskIds(project, todo?.tasks)) link(from, 'task:' + id, '项目', '任务');
     for (const id of project.calendar || []) link(from, id, '项目', '日程');
     for (const file of project.files) link(from, byPath.get(file) || '', '项目', '文件');
   }

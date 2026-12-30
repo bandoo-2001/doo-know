@@ -1,8 +1,4 @@
 /* Review chooses a content panel; notifications keep filters out of list flow. */
-.todo-review:has(.todo-review-result-surface) {
-  width: min(100%, 1040px);
-  margin-inline: auto;
-}
 .todo-review .todo-review-tabs-content {
   display: block;
 }
@@ -57,7 +53,6 @@
   color: var(--todo-muted);
   font-size: var(--todo-caption-size);
 }
-.todo-review .todo-review-view-tabs .ant-tabs-nav { margin-bottom: 0; }
 .todo-review-result-surface {
   min-width: 0;
   padding-top: var(--todo-space-16);
@@ -206,44 +201,150 @@
   .todo-review .todo-goal-progress-list .todo-progress-row { padding: var(--todo-space-16); }
   .todo-review .todo-review-entry { padding-inline: var(--todo-space-4); }
 }
+/* A date owns one list surface. Keep state, source and time close to the title. */
 .todo-review .todo-notification-toolbar.todo-page-toolbar {
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: var(--todo-space-8);
 }
 .todo-review .todo-notification-tabs {
-  flex: 0 1 auto;
-  min-width: 112px;
-}
-.todo-review .todo-notification-tabs .ant-tabs-nav {
-  margin-bottom: 0;
+  flex: none;
 }
 .todo-review .todo-notification-tools {
-  flex: 0 0 auto;
   margin-inline-start: auto;
+  gap: var(--todo-space-4);
+}
+.todo-review .todo-notification-tools .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--todo-space-4);
+  color: var(--todo-muted);
+  padding-inline: var(--todo-space-8);
+}
+.todo-state-arrow { transform: rotate(90deg); }
+.todo-review .todo-notification-tools .ant-btn:is(:hover, [aria-expanded="true"]) {
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+}
+.todo-review .todo-notifications-panel {
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+.todo-notification-group + .todo-notification-group { margin-top: var(--todo-space-24); }
+.todo-review h2.todo-notification-day {
+  margin: 0 0 var(--todo-space-8);
+  font-size: var(--todo-font-size);
+  line-height: var(--todo-body-line-height);
+  font-weight: 600;
+}
+.todo-notification-rows {
+  border: 1px solid var(--todo-line);
+  border-radius: 12px;
+  background: var(--todo-paper);
+  overflow: hidden;
+}
+.todo-notification {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--todo-space-4) var(--todo-space-12);
+  padding: var(--todo-space-16);
+  transition: background-color var(--todo-motion-fast);
+}
+.todo-notification + .todo-notification { border-top: 1px solid var(--todo-line); }
+.todo-notification:is(:hover, :focus-within) { background: var(--todo-soft); }
+.todo-notification-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--todo-accent);
+  background: color-mix(in srgb, currentColor 10%, var(--todo-paper));
+}
+.todo-notification-icon[data-kind="habit"] { color: var(--todo-success-text); }
+.todo-notification-icon[data-kind="history"] { color: var(--todo-muted); }
+.todo-notification-icon[data-kind="anniversary"] { color: var(--todo-warning-text); }
+.todo-notification[data-state="unread"] .todo-notification-icon::after {
+  content: '';
+  position: absolute;
+  inset: -3px -3px auto auto;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--todo-paper);
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--todo-accent);
+}
+.todo-notification-body {
+  display: grid;
+  row-gap: var(--todo-space-4);
+  min-width: 0;
+}
+.todo-notification-heading {
+  display: flex;
+  align-items: baseline;
   gap: var(--todo-space-8);
 }
-.todo-review .todo-notification-group > .todo-notification {
-  margin-bottom: 0;
-  padding: var(--todo-space-12) 0;
-  border: 0;
-  border-bottom: 1px solid var(--todo-line);
-  border-radius: 0;
-  background: transparent;
-}
-.todo-review .todo-notification-icon {
-  width: var(--todo-space-24);
-  height: var(--todo-space-24);
-  background: transparent;
-}
-.todo-review .todo-notification-heading h2 {
+.todo-review .todo-notification-heading h3 {
+  margin: 0;
+  color: var(--todo-ink);
   font-size: var(--todo-font-size);
   line-height: var(--todo-body-line-height);
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.todo-review .todo-notification[data-state="unread"] h3 { font-weight: 600; }
+.todo-reminder-state, .todo-notification-meta {
+  color: var(--todo-muted);
+  font-size: var(--todo-caption-size);
+  line-height: var(--todo-caption-line-height);
+  font-variant-numeric: tabular-nums;
+}
+.todo-reminder-state { flex: none; }
+.todo-review .todo-notification-body > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--todo-muted);
+  font-size: 13px;
+  line-height: 1.65;
 }
 .todo-review .todo-notification-actions {
-  margin-top: var(--todo-space-8);
+  align-self: center;
+  gap: var(--todo-space-4);
+}
+.todo-review .todo-notification-actions .ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--todo-space-8);
+  min-height: var(--todo-button-height);
+  font-size: 13px;
+}
+.todo-review .todo-notification-actions .ant-btn:not(:disabled) { color: var(--todo-muted); }
+.todo-review .todo-notification-actions .todo-notification-confirm:not(:disabled) {
+  color: var(--todo-accent);
+}
+.todo-review .todo-notification-actions .ant-btn:hover:not(:disabled) {
+  color: var(--todo-accent);
+  background: var(--todo-tint);
+}
+@container (max-width: 679px) {
+  .todo-notification-group + .todo-notification-group { margin-top: var(--todo-space-16); }
+  .todo-notification {
+    padding: var(--todo-space-12);
+    column-gap: var(--todo-space-8);
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .todo-notification-icon { width: 28px; height: 28px; border-radius: 8px; }
+  .todo-review .todo-notification-actions {
+    grid-column: 2;
+    margin-inline-start: calc(-1 * var(--todo-space-8));
+  }
+  .todo-review .todo-notification-actions .ant-btn:last-child { margin-inline-start: auto; }
 }
 .todo-notification-filter-form {
   display: grid;
@@ -271,11 +372,82 @@
 .todo-notification-filter-form .todo-ant-date {
   width: 100%;
 }
+
 @media (max-width: 600px) {
-  .todo-review .todo-notification-tools {
-    gap: var(--todo-space-4);
+  .todo-review-result-surface { padding-top: 8px; }
+  .todo-review .todo-review-period-toolbar { padding: 7px 10px; gap: 4px 8px; margin-bottom: 8px; }
+  .todo-review .todo-review-statistics { padding: 6px 8px; margin-bottom: 8px; }
+  .todo-review .todo-review-statistics .ant-statistic { padding: 3px 2px; min-width: 0; }
+  .todo-review .todo-review-sources { gap: 4px; margin-bottom: 6px; }
+  .todo-review .todo-review-sources .ant-btn { padding-inline: 4px; font-size: 12px; }
+  .todo-review .todo-panel-header { padding: 6px 10px; min-height: 36px; gap: 6px; }
+  .todo-review .todo-goal-summary { padding: 8px 10px; gap: 6px; margin-block: 8px; }
+  .todo-review .todo-goal-progress-list { gap: 8px; }
+  .todo-review .todo-goal-progress-list .todo-progress-row { padding: 10px 12px; }
+  .todo-ant-popup .todo-notification-filter-form { gap: 10px; }
+}
+
+@media (max-width: 600px) {
+  .to-doo-workspace .todo-review .todo-review-sources {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
   }
-  .todo-review .todo-notification-tools > .ant-btn {
-    padding-inline: var(--todo-space-8);
+  .todo-review-sources .todo-source-prefix { display: none; }
+  .to-doo-workspace .todo-review .todo-review-sources .ant-btn {
+    height: var(--todo-button-height);
+    min-width: 0;
+    padding: 0 2px;
+    border-radius: var(--todo-control-radius);
+    background: var(--todo-soft);
+    color: var(--todo-accent);
+    font-size: 13px;
   }
+}
+
+.todo-review .todo-notification-day button {
+  display: flex;
+  width: 100%;
+  gap: var(--todo-space-8);
+  align-items: center;
+  min-height: var(--todo-button-height);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 0;
+  cursor: pointer;
+}
+.todo-notification-day button > svg { flex: none; color: var(--todo-muted); transition: transform var(--todo-motion-fast); }
+.todo-notification-day button[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.todo-notification-day button span, .todo-applied-notification-filters span:first-child {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.todo-notification-day button small { flex: none; color: var(--todo-muted); font-size: var(--todo-caption-size); font-weight: 400; }
+.todo-review .todo-notification-day button:hover,
+.todo-review .todo-notification-tools .ant-btn[aria-pressed="true"] { color: var(--todo-accent); }
+.todo-applied-notification-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  margin-bottom: 12px;
+  background: var(--todo-soft);
+  border-radius: var(--todo-radius);
+  color: var(--todo-muted);
+  font-size: var(--todo-caption-size);
+}
+.todo-applied-notification-filters > span { flex: 1 1 90px; min-width: 0; }
+.todo-review .todo-notification-group + .todo-notification-group { margin-top: var(--todo-space-12); }
+@container (max-width: 470px) {
+  .todo-review .todo-notification-tools :is(.todo-merge-sources,.todo-notification-filter) span { display: none; }
+  .todo-review .todo-notification-tools .ant-btn { padding-inline: 3px; min-width: 32px; }
+  .todo-review .todo-notification-tools .todo-notification-filter.active { color: var(--todo-accent); }
+  .todo-review .todo-notification-tools { gap: 0; }
+  .todo-review .todo-notification-toolbar.todo-page-toolbar { gap: 4px; }
+  .todo-review .todo-applied-notification-filters > span { flex-basis: 55%; }
+  .todo-review .todo-applied-notification-filters > .ant-btn:last-child:not(.ant-btn-link) { width: 100%; }
+  .to-doo-workspace .todo-page-heading > .todo-actions > .todo-mark-all { padding-inline: 3px; font-size: 13px; }
 }

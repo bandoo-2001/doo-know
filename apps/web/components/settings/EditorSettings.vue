@@ -73,6 +73,7 @@ function reset() {
     editorKind: 'document',
     mode: 'edit',
     autoSaveSeconds: 0,
+    homeToday: false,
     wrap: true,
     lineNumbers: false,
     fontSize: 15,
@@ -168,6 +169,13 @@ function reset() {
             <p class="settings-muted">在 Markdown 源码中显示行号，便于定位原文段落。</p>
           </div>
           <ASwitch id="pref-lines" aria-label="显示行号" v-model:checked="draft.lineNumbers" />
+        </div>
+        <div class="settings-row settings-row-switch">
+          <div>
+            <label for="pref-today">首页显示今日待办</label>
+            <p class="settings-muted">在知识库首页显示 To Doo 今天的待办数量，点击可打开任务列表。</p>
+          </div>
+          <ASwitch id="pref-today" aria-label="首页显示今日待办" v-model:checked="draft.homeToday" />
         </div>
           </template>
           <template v-else>

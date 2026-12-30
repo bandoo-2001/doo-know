@@ -1,0 +1,129 @@
+/* Shared UI spacing only. The editor and reading preferences own document typography. */
+.todo-workspace-menu {
+  display: grid;
+  gap: 4px;
+  min-width: 215px;
+}
+.todo-workspace-menu > .ant-btn {
+  justify-content: flex-start;
+  text-align: start;
+}
+.todo-workspace-menu > div {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-density='compact'] .todo-module-page .todo-page-heading {
+  margin-bottom: 8px;
+}
+:root[data-density='compact'] .todo-module-page .todo-notification {
+  padding-block: 9px;
+  row-gap: 2px;
+}
+:root[data-density='compact'] .todo-notification-body {
+  row-gap: 2px;
+}
+:root[data-density='compact']
+  .todo-module-page
+  .todo-notification-group
+  + .todo-notification-group {
+  margin-top: 6px;
+}
+:root[data-density='compact'] .todo-review h2.todo-notification-day {
+  margin-bottom: 3px;
+}
+:root[data-density='compact'] .todo-habit-workspace .todo-habit-cards {
+  gap: 8px;
+  margin-top: 12px;
+}
+:root[data-density='compact'] .todo-habit-workspace .todo-habit-card {
+  padding-block: 8px;
+}
+:root[data-density='compact'] .todo-focus-workspace {
+  gap: 10px;
+}
+:root[data-density='compact'] .todo-focus-workspace .todo-focus-topic {
+  padding-block: 7px;
+  min-height: 50px;
+}
+:root[data-density='compact'] .todo-review .todo-review-period-toolbar {
+  padding-block: 7px;
+  margin-bottom: 8px;
+}
+:root[data-density='compact'] .todo-overview-goals .todo-goal .ant-card-body {
+  padding-block: 12px;
+}
+:root[data-density='compact'] .todo-anniversary-collection .todo-anniversaries {
+  gap: 10px;
+}
+@media (pointer: fine) {
+  :root[data-density='compact']
+    .tree-scroll
+    :is(.tree-row, .tree-select, .tree-toggle, .tree-more) {
+    min-height: 26px;
+    padding-block: 1px;
+  }
+  :root[data-density='compact'] .tree-scroll .tree-row {
+    margin-block: 0;
+  }
+  :root[data-density='compact'] .folder-table tbody td {
+    padding-block: 2px;
+  }
+  :root[data-density='compact'] .folder-table td .folder-entry-open {
+    min-height: 32px;
+  }
+  :root[data-density='compact']
+    .workspace-main-menu[data-menu-id='dooknow']:not([role='dialog'])
+    nav
+    > button {
+    min-height: 38px;
+    padding-block: 2px;
+    gap: 1px;
+  }
+  :root[data-density='compact'] .todo-module-page.todo-page {
+    padding-block-start: 12px;
+  }
+  :root[data-density='compact'] .todo-module-page .todo-habit-intention {
+    padding-block: 10px;
+  }
+}
+@media (any-pointer: coarse) {
+  .workspace
+    :is(
+      .tree-row,
+      .folder-entry-open,
+      .collection-card-open,
+      .todo-nav-list-row,
+      .todo-task-body,
+      .todo-habit-card-heading,
+      .todo-notification-body,
+      .todo-focus-topic-select
+    ) {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+
+/* Keep the task toolbar accessible while changing display options. */
+@media (min-width: 860px) {
+  .todo-interface-options-popup .ant-popover-inner {
+    padding: 3px 6px;
+  }
+  .todo-workspace-menu {
+    display: flex;
+    align-items: center;
+  }
+  .todo-workspace-menu > div {
+    padding: 0 6px 0 0;
+    border: none;
+    border-inline-end: 1px solid var(--border);
+  }
+  .todo-workspace-menu > .ant-btn {
+    padding-inline: 10px;
+  }
+}
+.todo-merge-progress {
+  font-size: 12px;
+  color: var(--todo-muted);
+  padding: 4px 0;
+}

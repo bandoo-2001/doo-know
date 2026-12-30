@@ -293,32 +293,31 @@
   outline-offset: 2px;
 }
 @media (max-width: 600px) {
-  .todo-list-modal .ant-modal-content {
-    padding: 20px 18px 14px;
-    border-radius: 12px;
-  }
+  .todo-list-modal .todo-list-modal-heading { padding: 0; }
+  .todo-list-modal .todo-list-modal-heading strong { font-size: 16px; }
+  .todo-list-modal .todo-list-modal-heading > span,
+  .todo-list-appearance-preview > div > span { display: none; }
   .todo-list-modal .todo-list-structure {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: minmax(108px, .85fr) minmax(0, 1.15fr);
+    gap: 8px;
   }
-  .todo-list-modal .todo-form-fields {
-    gap: 18px;
-  }
-  .todo-list-appearance {
-    padding: 12px;
-    gap: 16px;
-  }
+  .todo-list-modal .todo-list-structure > label:nth-child(3) { grid-column: 1 / -1; }
+  .todo-list-modal .todo-list-structure .ant-segmented-item-label { padding-inline: 4px; }
+  .todo-list-modal .todo-list-structure > .todo-form-field { gap: 4px; }
+  .todo-list-appearance { padding: 10px; gap: 10px; }
+  .todo-list-appearance-preview { gap: 8px; padding-bottom: 8px; }
+  .todo-list-appearance-tile { width: 36px; height: 36px; flex-basis: 36px; border-radius: 9px; }
+  .todo-list-appearance-field { gap: 6px; }
   .todo-list-icon-options {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
+    gap: 4px;
   }
-  .todo-list-icon-options > button {
-    min-height: 38px;
-  }
-  .todo-list-icon-modes > button {
-    flex: 1 1 auto;
-    padding-inline: 8px;
-  }
-  .todo-list-modal .todo-form-layout > .todo-form-footer {
-    margin-top: 16px;
-  }
+  .todo-list-icon-options > button { min-height: 36px; }
+  .todo-list-icon-modes { gap: 4px; }
+  .todo-list-icon-modes > button { flex: 1 1 auto; padding-inline: 5px; gap: 4px; min-height: 34px; }
+  .todo-list-modal .todo-form-extras .ant-collapse-header { padding: 8px 10px; }
+}
+@media (max-width: 359px) {
+  .todo-list-modal .todo-list-structure { grid-template-columns: minmax(0, 1fr); }
+  .todo-list-icon-modes > button :is(svg, [aria-hidden]) { display: none; }
 }

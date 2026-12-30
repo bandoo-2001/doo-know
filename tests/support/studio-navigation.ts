@@ -2,20 +2,18 @@ import { expect, type Page } from '@playwright/test';
 
 // Deliberately independent of the catalog: moving a tool to another app changes its bookmark.
 const routes = {
-  今日工作台: 'tool=today',
   统一收集箱: 'tool=inbox',
   排期与统计: 'app=to-doo&tool=planner',
   项目空间: 'app=projects',
-  'Mini 数据库': 'app=database',
   跨目录笔记: 'tool=cross',
   阅读中心: 'app=reading',
   电子书与音视频: 'app=reading&tool=media',
-  图片识别: 'app=library&tool=ocr',
+  图片识别: 'tool=ocr',
   离线笔记: 'tool=offline',
   关系地图: 'app=graph&tool=relations',
+  手工关系: 'app=graph&tool=relations',
+  知识发现: 'app=graph&tool=discover',
   文档站: 'app=blog&tool=sites',
-  轻应用: 'app=light-apps',
-  资料中心: 'app=library',
   同步设置: 'tool=sync',
   公开范围: 'app=blog&tool=public',
 } as const;
@@ -43,7 +41,9 @@ export async function studioCommand(page: Page, name: StudioRoute) {
   await page.keyboard.press('Control+Shift+k');
   const input = page.getByRole('combobox', { name: '统一搜索', exact: true });
   await input.fill(name);
-  await expect(page.locator('#quick-results [role=option]').first()).toContainText('打开' + name);
+  await expect(page.locator('#quick-results [role=option]').first()).toContainText(
+    '打开' + (name === '关系地图' ? '手工关系' : name),
+  );
   await input.press('Enter');
   await expect(input).toBeHidden();
 }

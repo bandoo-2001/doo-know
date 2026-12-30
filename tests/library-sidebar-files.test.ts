@@ -192,6 +192,44 @@ it('honors the option for inbound note links while preserving stable note identi
   }
 });
 
+it('preserves cross-library destinations during a single note move and reports bad links by line', async () => {
+  const f = await createFixture();
+  try {
+    const headers = await loginFixtureOwner(f);
+    await mkdir(join(f.knowledgeRoot, '00-Inbox/Notes'));
+    const move = async (fileName: string, content: string) => {
+      const created = await f.app.inject({
+        method: 'POST', url: '/api/notes', headers, payload: { folderPath: '00-Inbox', fileName, content },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const { id, modifiedAt } = created.json();
+      return f.app.inject({
+        method: 'POST', url: '/api/notes/' + id + '/move', headers,
+        payload: {
+          folderPath: '00-Inbox/Notes', fileName, expectedModifiedAt: modifiedAt,
+          requestId: randomUUID(), updateReferences: false,
+        },
+      });
+    };
+    const moved = await move('跨库.md', '[另一个库](../../Other/手册.md#安装)');
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(await readFile(join(f.knowledgeRoot, '00-Inbox/Notes/跨库.md'), 'utf8'))
+      .toBe('[另一个库](../../../Other/手册.md#安装)');
+    const bad = '# 错误\n\n[检查](../../Other/bad%ZZ.md?secret=hidden)';
+    const failed = await move('错误.md', bad);
+    expect(failed.statusCode).toBe(409);
+    expect(failed.json()).toMatchObject({
+      code: 'UNSUPPORTED_REFERENCE',
+      error: expect.stringContaining('「00-Inbox/错误.md」第 3 行'),
+      reference: { sourcePath: '00-Inbox/错误.md', line: 3, reason: expect.stringContaining('百分号') },
+    });
+    expect(failed.body).not.toContain('hidden');
+    expect(await readFile(join(f.knowledgeRoot, '00-Inbox/错误.md'), 'utf8')).toBe(bad);
+  } finally {
+    await f.close();
+  }
+});
+
 it('prepares and commits a new whiteboard preview before moving its referenced ordinary file', async () => {
   const f = await createFixture();
   try {

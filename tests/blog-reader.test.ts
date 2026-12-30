@@ -230,6 +230,13 @@ it('renders three distinct template structures and configured home modules while
   design.friendLinks = [
     { id: 'friend', label: 'Garden friend', href: 'https://example.org/friend' },
   ];
+  expect(design.modules.map((m) => m.kind)).not.toContain('projects');
+  expect(design.modules.map((m) => m.kind)).not.toContain('links');
+  // Older public profiles retain their explicitly published modules.
+  design.modules.push(
+    { id: 'legacy-projects', kind: 'projects', title: 'Projects', enabled: true, limit: 6 },
+    { id: 'legacy-links', kind: 'links', title: 'Friends', enabled: true, limit: 6 },
+  );
   const layouts: string[] = [];
   for (const template of ['journal', 'magazine', 'profile'] as const) {
     design.template = template;

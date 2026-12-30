@@ -327,4 +327,8 @@ async function schedule() {
   gap: var(--todo-space-8);
   min-width: 0;
 }
+@media (max-width: 600px) {
+  .todo-calendar-pick-fields { gap: 10px; }
+  .todo-calendar-pick-fields > label { gap: 4px; font-size: 13px; }
+}
 </style>

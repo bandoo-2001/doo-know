@@ -40,6 +40,7 @@ export type WorkspaceRoute = AppDestination & {
   calendarView?: 'week' | 'month';
   taskFilter?: ToDooTaskFilter;
   appPage?: string;
+  libraryTab?: import('../../shared/settings-contracts').LibraryTab;
   note?: string;
   file?: string;
   line?: number;
@@ -88,7 +89,21 @@ export type WorkspaceNavigationState = { canBack: boolean; canForward: boolean }
 export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute {
   const url = new URL(href),
     query = url.searchParams;
-  if (query.get('view') === 'apps' && query.get('app') === 'office') return {};
+  // Old bookmarks should land on the surviving owner of each operation.
+  if (query.get('view') === 'apps') {
+    const app = query.get('app'),
+      tool = query.get('tool');
+    if (app === 'office' || (!app && tool === 'today')) return {};
+    if (app === 'library') {
+      if (tool === 'ocr') return { view: 'apps', tool: 'ocr' };
+      return {
+        view: 'settings',
+        section: 'library',
+        libraryTab: tool === 'transfer' ? 'files' : tool === 'storage' ? 'storage' : 'audit',
+      };
+    }
+  }
+  const tab = query.get('libraryTab');
   const parsed = Number(url.hash.match(/^#L([1-9]\d*)$/)?.[1]);
   const requestedApp = query.get('app');
   const apps = query.get('view') === 'apps';
@@ -102,6 +117,11 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
   const entity = (key: string) =>
     /^[A-Za-z0-9_-]{1,128}$/.test(query.get(key) || '') ? query.get(key)! : undefined;
   return {
+    ...(query.get('view') === 'settings' &&
+    query.get('section') === 'library' &&
+    (tab === 'audit' || tab === 'storage' || tab === 'files')
+      ? { libraryTab: tab }
+      : {}),
     ...(entity('file') ? { file: entity('file') } : {}),
     ...(app ? { app } : {}),
     ...(apps && (!requestedApp || app)
@@ -109,16 +129,10 @@ export function readWorkspaceRoute(href = window.location.href): WorkspaceRoute 
           app,
           tool: entity('tool') as AppDestination['tool'],
           project: entity('project'),
-          database: entity('database'),
-          table: entity('table'),
-          savedView: entity('savedView'),
-          form: entity('form'),
-          run: entity('run'),
-          toolView: entity('toolView'),
-          event: entity('event'),
           post: entity('post'),
           site: entity('site'),
           graphNote: entity('graphNote'),
+          graphView: entity('graphView'),
         })
       : {}),
     ...(app === 'graph' && query.get('appSection') === 'overview'
@@ -224,9 +238,18 @@ export function createWorkspaceNavigation(options: {
       'folder',
       'view',
       'section',
+      'libraryTab',
       'app',
       'appSection',
       ...locationKeys,
+      // Discard obsolete bookmark parameters without accepting them as navigation targets.
+      'database',
+      'table',
+      'savedView',
+      'form',
+      'run',
+      'toolView',
+      'event',
       'task',
       'occurrence',
       'habit',
@@ -244,6 +267,13 @@ export function createWorkspaceNavigation(options: {
     if (route.folder) url.searchParams.set('folder', route.folder);
     if (route.view) url.searchParams.set('view', route.view);
     if (route.section) url.searchParams.set('section', route.section);
+    if (
+      route.view === 'settings' &&
+      route.section === 'library' &&
+      route.libraryTab &&
+      route.libraryTab !== 'files'
+    )
+      url.searchParams.set('libraryTab', route.libraryTab);
     if (route.view === 'apps' && route.app) url.searchParams.set('app', route.app);
     if (route.view === 'apps') {
       for (const [key, value] of Object.entries(appLocation(route)))

@@ -14,6 +14,8 @@ export function scheduleRuns(db: AppDatabase) {
     );
     CREATE INDEX IF NOT EXISTS ai_schedule_history ON ai_schedule_results(owner,day DESC,id);
     CREATE UNIQUE INDEX IF NOT EXISTS ai_run_retry ON ai_schedule_results(owner,retryOf) WHERE retryOf IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS ai_schedule_inputs(owner TEXT NOT NULL, schedule TEXT NOT NULL,
+      scope TEXT NOT NULL, digest TEXT NOT NULL,PRIMARY KEY(owner,schedule,scope));
   `);
   function list(owner: string, offset = 0, limit = 31) {
     // Old rows have no reliable thread ID. Never infer identity from a user-editable title.
@@ -66,13 +68,33 @@ export function scheduleRuns(db: AppDatabase) {
     }).immediate();
     return {
       runId,
-      complete(threadId: string) {
+      skipIfSame(scope: string, digest: string) {
+        if (!scheduled || !s.changesOnly) return false;
+        const previous = db
+          .prepare('SELECT digest FROM ai_schedule_inputs WHERE owner=? AND schedule=? AND scope=?')
+          .pluck()
+          .get(owner, s.id, scope);
+        if (previous !== digest) return false;
+        db.prepare(
+          "UPDATE ai_schedule_results SET state='skipped',status='内容无变化，已跳过' WHERE runId=? AND state='running'",
+        ).run(runId);
+        db.prepare(
+          "UPDATE ai_runs SET status='内容无变化，已跳过' WHERE owner=? AND id=? AND day=?",
+        ).run(owner, s.id, day);
+        return true;
+      },
+      complete(threadId: string, scope?: string, digest?: string) {
         const updated = db
           .prepare(
             `UPDATE ai_schedule_results SET threadId=?,state='success',status='已生成' WHERE owner=? AND runId=? AND state='running'`,
           )
           .run(threadId, owner, runId);
         if (!updated.changes) fail(409, 'AI_CHANGED', '执行状态已变化，未保存本次结果');
+        if (scheduled && scope && digest)
+          db.prepare(
+            `INSERT INTO ai_schedule_inputs VALUES(?,?,?,?)
+          ON CONFLICT(owner,schedule,scope) DO UPDATE SET digest=excluded.digest`,
+          ).run(owner, s.id, scope, digest);
       },
       reject(e: unknown) {
         const status = e instanceof KnowledgeError ? e.message : '未完成，请检查本机模型或资料范围';

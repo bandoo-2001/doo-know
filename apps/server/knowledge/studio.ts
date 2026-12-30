@@ -1,30 +1,17 @@
-import { queryTable, miniPageSize, pageable } from '../../../shared/mini-query.js';
-import { studioWindow, studioTable } from './studio-windows.js';
-import { registerMiniBatch } from './studio-batches.js';
-import { deferStudioRows, deferredIntact } from '../../../shared/studio-lazy.js';
 import { applyChanges, studioDelta } from '../../../shared/studio-changes.js';
-import { deletionIssue, studioLimit } from '../../../shared/studio-integrity.js';
-import { studioDependencies, studioCatalog } from './studio-integrity.js';
-import { miniDataIssue } from '../../../shared/mini-fields.js';
-import { registerLightApps, type LightActions } from './light-apps.js';
+import { studioLimit } from '../../../shared/studio-integrity.js';
+import type { StudioCatalog } from '../../../shared/studio-targets.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AppDatabase } from '../../../packages/core/db.js';
+import { initializeStudio } from '../../../packages/core/knowledge/studio-schema.js';
 import { recognizeImage } from '../../../packages/core/office/pdf-ocr.js';
 import { HttpError } from '../../../packages/core/errors.js';
 import { emptyStudio, studioSchema } from '../../../shared/studio.js';
 
-export function registerStudio(
-  app: FastifyInstance,
-  db: AppDatabase,
-  binding: () => string,
-  origin: string,
-  actions: LightActions,
-) {
-  db.exec(
-    'CREATE TABLE IF NOT EXISTS personal_studio(scope TEXT PRIMARY KEY, version INTEGER NOT NULL, payload TEXT NOT NULL)',
-  );
+export function registerStudio(app: FastifyInstance, db: AppDatabase, binding: () => string) {
+  initializeStudio(db);
   function getScope(req: FastifyRequest) {
     const owner = (req as FastifyRequest & { ownerId: string }).ownerId;
     if (!owner) throw new HttpError(401, '需要登录');
@@ -32,8 +19,6 @@ export function registerStudio(
       .update(JSON.stringify([owner, binding()]))
       .digest('hex');
   }
-  registerMiniBatch(app, db, getScope);
-  registerLightApps(app, db, getScope, binding, origin, actions);
   app.get('/api/studio/revision', async (req, reply) => {
     const scope = getScope(req);
     reply.header('Cache-Control', 'private, no-store');
@@ -43,89 +28,68 @@ export function registerStudio(
       .get(scope);
     return { scope, version: version ?? 0 };
   });
-  app.get('/api/studio', async (req, reply) => {
-    const scope = getScope(req);
-    // A stale bookmark can name a missing table. Give it the catalog, never other rows.
-    const projection = z
-      .string()
-      .regex(/^[A-Za-z0-9_-]{1,128}$/)
-      .optional()
-      .parse(req.headers['x-dooknow-studio-tables']);
-    reply
-      .header('Cache-Control', 'private, no-store')
-      .header('Vary', 'x-dooknow-studio-tables, x-dooknow-studio-window');
-    if (projection && req.headers['x-dooknow-studio-window'] === '1')
-      return studioWindow(db, scope, projection);
+  function snapshot(scope: string) {
     const row = db
       .prepare('SELECT version,payload FROM personal_studio WHERE scope=?')
       .get(scope) as { version: number; payload: string } | undefined;
     const data = row ? studioSchema.parse(JSON.parse(row.payload)) : emptyStudio();
-    const deferred = projection ? deferStudioRows(data, projection) : undefined;
+    return { scope, version: row?.version ?? 0, data };
+  }
+  app.get('/api/studio', async (req, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    return snapshot(getScope(req));
+  });
+  app.get('/api/studio/catalog', async (req, reply): Promise<StudioCatalog> => {
+    reply.header('Cache-Control', 'private, no-store');
+    const { scope, data } = snapshot(getScope(req));
+    const link = z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{1,128}$/)
+      .optional();
+    const { list, task } = z.object({ list: link, task: link }).parse(req.query);
     return {
       scope,
-      version: row?.version ?? 0,
-      data,
-      ...(deferred ? { deferred } : {}),
+      items: data.projects
+        .filter(
+          (project) =>
+            !project.archivedAt &&
+            ((!list && !task) ||
+              (list && project.listIds?.includes(list)) ||
+              (task && project.tasks.includes(task))),
+        )
+        .map((project) => ({
+          id: 'project:' + project.id,
+          title: project.name,
+          kind: '项目',
+          detail: '项目空间',
+          destination: { app: 'projects', project: project.id },
+        })),
     };
   });
-  const tableQuery = z.strictObject({
-    scope: z.string().max(128),
-    version: z.int().nonnegative(),
-    table: z.uuid(),
-    view: studioSchema.shape.databases.element.shape.tables.element.shape.views.element,
-    limit: z.int().min(1).max(10000),
-    offset: z.int().min(0).max(9999).optional(),
-  });
-  app.post('/api/studio/query', { bodyLimit: 8192 }, async (req) => {
-    const key = getScope(req);
-    const input = tableQuery.parse(req.body);
-    if (key !== input.scope) throw new HttpError(409, '表格已更新，请刷新后重新查询');
-    const table = studioTable(db, key, input.table, input.version);
-    if (input.offset !== undefined && (!pageable(table, input.view) || input.limit > miniPageSize))
-      throw new HttpError(400, '每次仅能读取一页普通表格或卡片');
-    if (input.view.group || table.fields.some((f) => f.kind === '关联' || f.kind === '附件'))
-      throw new HttpError(400, '关联展示、附件和分组视图需使用工作台当前的数据');
-    return queryTable(table, input.view, input.version, input.limit, input.offset);
-  });
-  app.get('/api/studio/catalog', async (req) => studioCatalog(db, getScope(req)));
-  app.get('/api/studio/dependencies', async (req) => studioDependencies(db, getScope(req)));
   const writeState = z.strictObject({ scope: z.string(), version: z.int().nonnegative() });
   const writeSchema = z.union([
     writeState.extend({ data: studioSchema }),
-    writeState.extend({ changes: studioDelta, deferred: z.array(z.uuid()).max(6000).optional() }),
+    writeState.extend({ changes: studioDelta }),
   ]);
-  // Allow row ordering and projection metadata in addition to the persisted payload.
+  // Allow ordering metadata in addition to the persisted payload.
   app.put('/api/studio', { bodyLimit: studioLimit * 2 + 512_000 }, async (req) => {
     const scope = getScope(req);
     const input = writeSchema.parse(req.body);
-    const stale = () => new HttpError(409, '工作台已在其他页面更新，请核对最新内容');
+    const stale = () => new HttpError(409, '资料已在其他页面更新，请核对最新内容');
     if (input.scope !== scope) throw stale();
     return db
       .transaction(() => {
-        const current = db
-          .prepare('SELECT version,payload FROM personal_studio WHERE scope=?')
-          .get(scope) as { version: number; payload: string } | undefined;
-        if ((current?.version ?? 0) !== input.version) throw stale();
-        const before = current ? studioSchema.parse(JSON.parse(current.payload)) : emptyStudio();
+        const current = snapshot(scope);
+        if (current.version !== input.version) throw stale();
         let data;
         try {
-          data = 'data' in input ? input.data : applyChanges(before, input.changes);
+          data = 'data' in input ? input.data : applyChanges(current.data, input.changes);
         } catch {
-          throw new HttpError(400, '工作台变更无效，请检查修改内容');
+          throw new HttpError(400, '资料变更无效，请检查修改内容');
         }
-        if (
-          'changes' in input &&
-          input.deferred?.length &&
-          !deferredIntact(before, data, input.deferred)
-        )
-          throw new HttpError(409, '这次操作会修改未载入的表，请先完整载入后核对');
-        const issue = miniDataIssue(data.databases);
-        if (issue) throw new HttpError(400, issue);
-        const impact = deletionIssue(before, data, studioDependencies(db, scope));
-        if (impact) throw new HttpError(409, impact);
         const payload = JSON.stringify(data);
         if (Buffer.byteLength(payload) > studioLimit)
-          throw new HttpError(413, '工作台资料超过 8 MB，已保留本页修改，请精简后保存');
+          throw new HttpError(413, '资料超过 8 MB，已保留本页修改，请精简后保存');
         const result =
           input.version === 0
             ? db.prepare('INSERT OR IGNORE INTO personal_studio VALUES (?,1,?)').run(scope, payload)
@@ -144,18 +108,8 @@ export function registerStudio(
       .string()
       .regex(/^[a-zA-Z0-9_-]{1,128}$/)
       .parse((req.query as { source: string }).source);
-    const scope = getScope(req);
-    const row = db
-      .prepare('SELECT payload,version FROM personal_studio WHERE scope=?')
-      .get(scope) as { payload: string; version: number } | undefined;
-    const data = row ? studioSchema.parse(JSON.parse(row.payload)) : emptyStudio();
-    return {
-      entry: data.reading.find((r) => r.source === source),
-      source,
-      scope,
-      data,
-      version: row?.version ?? 0,
-    };
+    const state = snapshot(getScope(req));
+    return { ...state, entry: state.data.reading.find((r) => r.source === source), source };
   }
   const readingSchema = studioSchema.shape.reading.element;
   type ReadingEntry = z.infer<typeof readingSchema>;
@@ -222,7 +176,7 @@ export function registerStudio(
       .transaction(() => {
         const { entry, source, scope, data, version } = readingTarget(req);
         if (base && (base.scope !== scope || (base.id && base.id !== entry?.id)))
-          throw new HttpError(409, '工作台或阅读条目已切换，请重新载入后核对');
+          throw new HttpError(409, '知识库或阅读条目已切换，请重新载入后核对');
         const stale = !!base && base.token !== position(scope, source, entry).token;
         const preserve = stale && !!entry;
         if (stale && (!quote || !entry))
@@ -266,7 +220,7 @@ export function registerStudio(
         if (before === JSON.stringify(next)) return response;
         const payload = JSON.stringify(studioSchema.parse(data));
         if (Buffer.byteLength(payload) > studioLimit)
-          throw new HttpError(413, '工作台已满，请整理摘录');
+          throw new HttpError(413, '资料容量已满，请整理摘录');
         db.prepare('INSERT OR REPLACE INTO personal_studio VALUES (?,?,?)').run(
           scope,
           version + 1,

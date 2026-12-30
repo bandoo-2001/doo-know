@@ -24,7 +24,7 @@ test('login and two-column workspace with manual Markdown editing', async ({ pag
   await expect(
     page.locator('.sidebar').getByRole('button', { name: '新建笔记', exact: true }),
   ).toBeVisible();
-  const search = await page.getByPlaceholder('搜索笔记与目录').boundingBox();
+  const search = await page.locator('.global-search-trigger').boundingBox();
   const create = await page
     .locator('.sidebar')
     .getByRole('button', { name: '新建笔记', exact: true })
@@ -307,6 +307,7 @@ test.describe('authenticated feature acceptance', () => {
     expect(box!.y + box!.height).toBeCloseTo(contentBottom, 0);
     if (info.project.name === 'mobile')
       await page.getByRole('button', { name: '打开侧栏' }).click();
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     await page.getByPlaceholder('搜索笔记与目录').fill('组织与恢复-' + info.project.name);
     const matchingNote = page.locator('.search-result').filter({ hasText: n.relativePath });
     await expect(matchingNote).toHaveCount(1);

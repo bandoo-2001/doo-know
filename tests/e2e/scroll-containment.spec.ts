@@ -66,7 +66,7 @@ for (const compact of [false, true]) {
       tree = page.locator('.tree-scroll');
     const last = tree.getByRole('button', { name: names.at(-1)!, exact: true });
     await expect(last).toBeAttached();
-    if (compact) await expect(page.getByRole('button', { name: '提交全部变更', exact: true })).toBeVisible();
+    if (compact) await expect(page.getByRole('button', { name: '同步与提交', exact: true })).toBeVisible();
     const original = await page.locator('.sidebar > .brand').boundingBox();
     await expect
       .poll(() => sidebar.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -78,7 +78,7 @@ for (const compact of [false, true]) {
     expect(await sidebar.evaluate((el) => el.scrollTop)).toBe(0);
     const after = await page.locator('.sidebar > .brand').boundingBox();
     expect(Math.abs(after!.y - original!.y)).toBeLessThan(1);
-    await expect(page.getByPlaceholder('搜索笔记与目录')).toBeInViewport();
+    await expect(page.locator('.global-search-trigger, input[placeholder="搜索笔记与目录"]')).toBeInViewport();
     await expect(
       page.getByRole('button', { name: '新建笔记', exact: true }).first(),
     ).toBeInViewport();
@@ -103,12 +103,13 @@ for (const compact of [false, true]) {
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
     ).toBeLessThanOrEqual(1);
     if (compact) {
+      await page.keyboard.press('ControlOrMeta+Shift+f');
       await page.getByPlaceholder('搜索笔记与目录').fill('content-scroll-only');
       await expect(tree.locator('.search-result')).toHaveCount(names.length);
       await expect.poll(() => tree.evaluate((el) => el.clientHeight)).toBeGreaterThan(32);
       await tree.locator('.search-result').last().scrollIntoViewIfNeeded();
       await expect(tree.locator('.search-result').last()).toBeInViewport();
-      await expect(page.getByPlaceholder('搜索笔记与目录')).toBeInViewport();
+      await expect(page.locator('.global-search-trigger, input[placeholder="搜索笔记与目录"]')).toBeInViewport();
       expect(await sidebar.evaluate((el) => el.scrollTop)).toBe(0);
     }
     await page.screenshot({ path: info.outputPath(`sidebar-${compact ? 'short' : 'normal'}.png`) });

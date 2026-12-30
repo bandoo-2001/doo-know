@@ -113,8 +113,8 @@ test('More and account menus keep keyboard focus inside and close one level at a
   page,
 }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/?view=apps');
-  await expect(page.locator('.apps-home')).toBeVisible();
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const navigation = tabs(page, 'DooKnow');
   const more = navigation.getByRole('button', { name: '更多导航', exact: true });
   await more.click();
@@ -183,8 +183,8 @@ test('rotating with the account popup open closes both menus and restores a visi
   page,
 }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
-  await page.goto('/?view=apps');
-  await expect(page.locator('.apps-home')).toBeVisible();
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const navigation = tabs(page, 'DooKnow');
   await navigation.getByRole('button', { name: '更多导航', exact: true }).click();
   await page.getByRole('button', { name: '个人账户', exact: true }).click();

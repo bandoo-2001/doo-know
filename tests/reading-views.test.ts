@@ -3,7 +3,9 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import * as Vue from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import * as mini from '../apps/web/studio/mini';
+import * as memory from '../apps/web/studio/page-memory';
+import * as integrity from '../shared/studio-integrity';
+import * as browser from '../apps/web/studio/browser';
 import { ApiError } from '../apps/web/api';
 import { emptyStudio } from '../shared/studio';
 
@@ -55,7 +57,11 @@ async function mount(file: string, props: Record<string, unknown>) {
   const mod: { exports: any } = { exports: {} };
   const modules: Record<string, unknown> = {
     vue: Vue,
-    './mini': mini,
+    '../components/PageState.vue': { default: { render: () => null } },
+    './QuoteLibrary.vue': { default: { render: () => null } },
+    './page-memory': memory,
+    '../../../shared/studio-integrity': integrity,
+    './browser': browser,
     '../api': { api, ApiError },
   };
   new Function('require', 'module', 'exports', compile(file))(
@@ -98,6 +104,7 @@ beforeEach(() => {
   emit.mockReset();
   vi.stubGlobal('confirm', confirm.mockReset().mockReturnValue(false));
   vi.stubGlobal('prompt', () => '个人批注');
+  vi.stubGlobal('window', { getSelection: () => null });
   vi.stubGlobal('document', new EventTarget());
   vi.stubGlobal(
     'MutationObserver',
@@ -247,7 +254,7 @@ it('loads the most recent exact PDF page on resume and refuses to overwrite a co
   api.mockResolvedValueOnce({ ...changed, entry: { ...changed.entry, page: 254 } });
   await state.store(false);
   expect(state.entry.value.page).toBe(254);
-  expect(state.message.value).toContain('已同步最新进度');
+  expect(state.message.value).toContain('已读取最新进度');
   const writes = api.mock.calls.filter((c) => c[1] === 'POST');
   expect(writes).toHaveLength(1);
   expect(writes[0][2]).toMatchObject({ page: 249, pages: 1000, progress: 25, base: changed.base });

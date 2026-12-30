@@ -65,6 +65,8 @@ import { registerWebKnowledgeRoutes } from './knowledge/web-routes.js';
 import { registerWebCaptureRoutes } from './knowledge/web-capture-routes.js';
 import { webPrincipal } from '../../packages/core/knowledge/core.js';
 import { KnowledgeError } from '../../packages/core/knowledge/errors.js';
+import { ReferenceRewriteError } from '../../packages/core/organization/references.js';
+import { referenceIssueMessage } from '../../shared/organization-contracts.js';
 import { registerStorageRoutes } from './platform/storage.js';
 import { registerManagementRoutes } from './platform/management.js';
 import { archiveFolder, recoverFolders } from '../../packages/core/folders.js';
@@ -134,6 +136,11 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
       (error.statusCode < 500 || error instanceof KnowledgeError)
         ? error.statusCode
         : 500;
+    if (error instanceof ReferenceRewriteError && (req as any).ownerId)
+      return reply.code(status).send({
+        code: error.code, retryable: false, reference: error.reference,
+        error: referenceIssueMessage(error.reference),
+      });
     reply.code(status).send({
       error: error instanceof ZodError ? '请求内容不符合要求，请核对字段与范围' : status === 500 ? '操作失败，内容未标记为保存' : error.message,
       ...(error instanceof HttpError ? error.details : {}),
@@ -486,10 +493,9 @@ export async function createApp(config: HostConfig, dependencies: { gitExec?: (d
   }, checkOwnerSession);
   registerPersonalSites(app, db, () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]), new URL(config.origin).origin);
   registerTranscription(app);
-  registerStudio(app, db, () => JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]),new URL(config.origin).origin,{
-    note:(requestId,title,content)=>notes.createNote('00-Inbox',title,content,requestId),
-    task:(requestId,title)=>platform.get().toDoo.command({action:'create_task',requestId,payload:{title}}),
-  });
+  registerStudio(app, db, () =>
+    JSON.stringify([platform.get().config.knowledgeRoot, platform.status().bindingVersion]),
+  );
   registerAudit(app, db, () => platform.get().config, notes, () => platform.get().officeSearch);
   registerReferenceReview(app, db, () => platform.get().config, notes);
   registerPortableDeliveryRoutes(app,db,()=>platform.get(),checkOwnerSession);

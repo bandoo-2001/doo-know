@@ -110,6 +110,8 @@ test.describe('notebook navigation', () => {
     await expect(editor).toContainText('只保留在草稿中');
     await search.press('Escape');
     await expect(search).toHaveValue('');
+    await search.press('Escape');
+    await expect(page.locator('.global-search-trigger')).toBeFocused();
     await closeSidebar(page);
     await editor.click();
     await page.keyboard.press('ControlOrMeta+f');
@@ -134,6 +136,7 @@ test.describe('notebook navigation', () => {
     const tree = page.locator('.tree-scroll');
     await expect(tree.locator('.tree-row')).toHaveCount(100);
     await tree.evaluate((el) => (el.scrollTop = 1200));
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     const input = page.getByRole('textbox', { name: '搜索笔记与目录', exact: true });
     await input.fill('条目');
     await expect(tree.locator('.search-result').first()).toBeInViewport();
@@ -181,11 +184,10 @@ test.describe('notebook navigation', () => {
     await expect(page.getByRole('heading', { name: '写下第一篇笔记' })).toBeVisible();
     const trigger = page.getByRole('button', { name: '搜索知识库', exact: true });
     await trigger.click();
-    const search = page.getByRole('textbox', { name: '搜索笔记与目录', exact: true });
+    const search = page.getByRole('combobox', { name: '统一搜索', exact: true });
     await expect(search).toBeFocused();
     await search.fill('   ');
     await expect(page.locator('.search-options')).toHaveCount(0);
-    await search.press('Escape');
     await search.press('Escape');
     await expect(trigger).toBeFocused();
     for (const theme of ['light', 'dark']) {

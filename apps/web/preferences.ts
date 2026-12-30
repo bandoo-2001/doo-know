@@ -6,6 +6,7 @@ const defaults: EditorPreferences = {
   editorKind: 'document',
   mode: 'edit',
   autoSaveSeconds: 0,
+  homeToday: false,
   wrap: true,
   lineNumbers: false,
   fontSize: 15,
@@ -37,10 +38,36 @@ function applySavedPreferences(next: EditorPreferences, discardDraft = false) {
 
 let storage: PreferenceStorage | undefined;
 let accountKey = 'dooknow.preferences.v1:guest';
+export type InterfaceDensity = 'comfortable' | 'compact';
+export const interfaceDensity = ref<InterfaceDensity>('comfortable');
+export const densityPersisted = ref(true);
+function loadDensity() {
+  let value: string | null | undefined;
+  try {
+    value = storage?.getItem(accountKey + ':density') ?? storage?.getItem('dooknow.to-doo.density');
+    densityPersisted.value = !!storage;
+  } catch { densityPersisted.value = false; }
+  interfaceDensity.value = value === 'compact' ? 'compact' : 'comfortable';
+}
+export function setInterfaceDensity(value: InterfaceDensity) {
+  interfaceDensity.value = value;
+  try {
+    storage?.setItem(accountKey + ':density', value);
+    densityPersisted.value = !!storage;
+  } catch { densityPersisted.value = false; }
+}
+if (typeof window !== 'undefined') window.addEventListener?.('storage', (event) => {
+  if (event.key === null || event.key === accountKey + ':density') loadDensity();
+});
+watch(interfaceDensity, (value) => {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset)
+    document.documentElement.dataset.density = value;
+}, { immediate: true });
 function normalize(value: Partial<EditorPreferences> | undefined): EditorPreferences {
   return {
     editorKind: value?.editorKind === 'document' || value?.editorKind === 'source' ? value.editorKind : value ? 'source' : 'document',
     mode: value?.editorKind === 'document' && value.mode === 'split' ? 'edit' : ['edit', 'preview', 'split'].includes(value?.mode || '') ? value!.mode! : defaults.mode,
+    homeToday: value?.homeToday === true,
     autoSaveSeconds: [5,15,30,60].includes(value?.autoSaveSeconds ?? 0) ? value!.autoSaveSeconds : 0,
     wrap: typeof value?.wrap === 'boolean' ? value.wrap : defaults.wrap,
     lineNumbers: typeof value?.lineNumbers === 'boolean' ? value.lineNumbers : defaults.lineNumbers,
@@ -67,6 +94,7 @@ export function initializeEditorPreferences(
     storage = undefined;
   }
   let value;
+  loadDensity();
   try {
     value = JSON.parse(storage?.getItem(accountKey) || 'null');
     editorPreferencesPersisted.value = !!storage;

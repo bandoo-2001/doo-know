@@ -13,7 +13,6 @@ export default defineConfig({
     'planner-studio.spec.ts',
     'studio-routing.spec.ts',
     'studio-layout.spec.ts',
-    'mini-apps.spec.ts',
     'offline-notes.spec.ts',
     'to-doo-reminders.spec.ts',
     'to-doo-mobile-lists.spec.ts',

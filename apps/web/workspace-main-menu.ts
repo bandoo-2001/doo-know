@@ -19,6 +19,7 @@ export type WorkspaceMainMenuItem = {
   badge?: number;
   disabled?: boolean;
   separated?: boolean;
+  divider?: boolean;
 };
 export type WorkspaceMainMenuDefinition = {
   id: string;
@@ -30,6 +31,7 @@ export type WorkspaceMainMenuDefinition = {
   items: readonly WorkspaceMainMenuItem[];
   utilities: readonly WorkspaceMainMenuItem[];
   onSelect: (id: string) => void | Promise<void>;
+  onReorder?: (ids: string[]) => void;
 };
 
 /** Registration order gives nested application customizations stable precedence. */

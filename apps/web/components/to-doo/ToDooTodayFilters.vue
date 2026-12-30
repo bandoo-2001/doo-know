@@ -115,6 +115,8 @@ const shortcuts = computed(() => {
 }
 @container (max-width: 500px) {
   .todo-today-filters {
+    margin-block-start: 6px;
+    padding-bottom: 6px;
     gap: var(--todo-space-4);
     justify-content: space-between;
   }
@@ -135,7 +137,7 @@ const shortcuts = computed(() => {
 }
 @media (pointer: coarse) {
   .todo-today-filters button {
-    min-height: var(--todo-touch-target);
+    min-height: var(--todo-button-height);
   }
 }
 </style>

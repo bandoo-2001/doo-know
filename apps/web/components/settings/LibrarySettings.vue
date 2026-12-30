@@ -1,21 +1,56 @@
 <script setup lang="ts">
 import Icon from '../Icon.vue';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Alert as AAlert, Button as AButton } from 'ant-design-vue';
 import { api } from '../../api';
 import type { ManagementOverview } from '../../../../shared/management-contracts';
 import StorageSettings from '../StorageSettings.vue';
 import SettingsTabs from './SettingsTabs.vue';
-import ShareManagement from './ShareManagement.vue';
+import type { LibraryTab } from '../../../../shared/settings-contracts';
+import type { MediaSource } from '../../studio/media-source';
+import { asyncPanel } from '../../async-panel';
 import TransferPanel from './TransferPanel.vue';
 import OrganizationOperations from './OrganizationOperations.vue';
+const LibraryReview = asyncPanel(() => import('../../studio/LibraryReview.vue'));
 const tabs = [
   { key: 'files', label: '资料管理' },
   { key: 'storage', label: '存储与整理' },
-  { key: 'shares', label: '分享' },
+  { key: 'audit', label: '文件检查' },
 ] as const;
-const activeTab = ref<(typeof tabs)[number]['key']>('files');
-const emit = defineEmits<{ 'open-note': [id: string]; changed: []; 'open-git': [] }>();
+const activeTab = defineModel<LibraryTab>({ default: 'files' });
+const emit = defineEmits<{
+  'open-note': [id: string];
+  'open-file': [id: string, page?: number];
+  recognize: [source: MediaSource];
+  changed: [];
+  'open-git': [];
+}>();
+type Editor = { requestLeave?: () => boolean; hasUnsavedChanges?: () => boolean };
+const transfer = ref<Editor>(),
+  storage = ref<Editor>(),
+  audit = ref<Editor>();
+const editors = computed(() => [transfer.value, storage.value, audit.value]);
+defineExpose({
+  hasUnsavedChanges: () => editors.value.some((item) => item?.hasUnsavedChanges?.()),
+  requestLeave: () => editors.value.every((item) => item?.requestLeave?.() !== false),
+});
+const scope = ref(''),
+  scopeError = ref('');
+async function loadScope() {
+  scopeError.value = '';
+  try {
+    scope.value = (await api<{ scope: string }>('/api/studio/revision')).scope;
+  } catch {
+    scopeError.value = '无法确认当前知识库，暂时不能检查文件。';
+  }
+}
+watch(
+  activeTab,
+  (tab) => {
+    if (tab === 'audit' && !scope.value) void loadScope();
+  },
+  { immediate: true },
+);
 const state = ref<ManagementOverview>(),
   error = ref(''),
   busy = ref(false);
@@ -75,13 +110,32 @@ onMounted(() => void load());
             </div>
           </template>
         </section>
-        <TransferPanel @open-note="emit('open-note', $event)" @changed="emit('changed')" />
+        <TransferPanel
+          ref="transfer"
+          @open-note="emit('open-note', $event)"
+          @changed="emit('changed')"
+        />
       </template>
       <template v-else-if="tab.key === 'storage'">
         <section class="settings-card"><StorageSettings /></section>
-        <OrganizationOperations @changed="emit('changed')" />
+        <OrganizationOperations ref="storage" @changed="emit('changed')" />
       </template>
-      <ShareManagement v-else />
+      <section v-else>
+        <div v-if="scopeError" role="alert">
+          {{ scopeError }} <AButton @click="loadScope">重试</AButton>
+        </div>
+        <p v-else-if="!scope" role="status">正在读取知识库信息…</p>
+        <div v-else class="studio">
+          <LibraryReview
+            ref="audit"
+            section="文件检查"
+            :scope="scope"
+            @recognize="emit('recognize', $event)"
+            @open="emit('open-note', $event)"
+            @file="(id, page) => emit('open-file', id, page)"
+          />
+        </div>
+      </section>
     </template>
   </SettingsTabs>
 </template>

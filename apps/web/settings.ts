@@ -15,7 +15,7 @@ export const settingsSections: {
     key: 'library',
     label: '知识库与存储',
     icon: 'book',
-    description: '管理资料导入导出、存储空间和分享。',
+    description: '导入导出资料，整理存储空间，检查附件与引用。',
   },
   {
     key: 'git',

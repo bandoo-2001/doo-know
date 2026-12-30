@@ -6,7 +6,10 @@ import { createDraftStore, type DraftScope } from '../../drafts';
 import AiMoveBatch from './AiMoveBatch.vue';
 import { api, ApiError } from '../../api';
 const props = defineProps<{ turn: AiTurn; scope: DraftScope; active?: string }>();
-const emit = defineEmits<{ refresh: [] }>();
+const emit = defineEmits<{
+  refresh: [];
+  activity: [kind: string, label: string, id: string, state: string];
+}>();
 type State = 'pending' | 'saved' | 'restored' | 'unknown';
 type Plan = { id: string; path: string; before: string; after: string };
 type Change = {
@@ -98,10 +101,24 @@ async function execute(c: Change, op: 'save' | 'undo' | 'status') {
     });
     c.state = result.status;
     c.selected = false;
+    emit(
+      'activity',
+      'organize',
+      c.path + ' · ' + result.status,
+      crypto.randomUUID(),
+      result.status === 'pending' ? 'skipped' : 'done',
+    );
     c.message = c.state === 'restored' ? '已撤销' : c.state === 'saved' ? '已保存' : '尚未执行';
   } catch (e) {
     if (!(e instanceof ApiError) || e.status === 0 || e.status >= 500 || e.data?.retryable)
       c.state = 'unknown';
+    emit(
+      'activity',
+      'organize',
+      c.path + ' · ' + op,
+      crypto.randomUUID(),
+      c.state === 'unknown' ? 'check' : 'failed',
+    );
     throw e;
   }
 }
@@ -186,6 +203,7 @@ async function commit(op: 'undo' | 'save' | 'status') {
       :locked="busy"
       @refresh="emit('refresh')"
       @busy="moving = $event"
+      @activity="(label, id, state) => emit('activity', 'move', label, id, state)"
     />
   </section>
 </template>

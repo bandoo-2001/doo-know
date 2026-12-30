@@ -9,7 +9,8 @@
   flex: 1;
   width: 100%;
 }
-.todo-content:has(.todo-focus-workspace) { container: focus-page / inline-size; }
+.todo-main:has(.todo-focus-workspace) { container-name: focus-page; }
+.todo-content:has(.todo-focus-workspace) { container-type: inline-size; }
 .todo-focus-workspace {
   display: flex;
   flex: 1;
@@ -461,12 +462,7 @@
 .todo-focus-settings-close { margin-top: var(--todo-space-24); }
 
 /* Keep the task picker and timer together before a second pane fits. */
-@container focus-page (min-width: 800px) and (max-width: 1319.99px) {
-  .todo-focus-console,
-  .todo-focus-library {
-    width: min(100%, 1040px);
-    align-self: center;
-  }
+@container focus-page (min-width: 800px) and (max-width: 1399.99px) {
   .todo-focus-timer {
     justify-content: center;
     grid-template-columns: var(--focus-dial-size) auto minmax(0, 300px);
@@ -504,7 +500,7 @@
 }
 
 /* Large monitors keep a complete focus console beside the project or history workspace. */
-@container focus-page (min-width: 1320px) {
+@container focus-page (min-width: 1400px) {
   .todo-focus-workspace {
     /* Deduct the page header, padding and pane switch so that filters and the
        record count share the available column height with the scrolling entries. */
@@ -512,10 +508,10 @@
       - var(--todo-global-header-height) - var(--todo-header-height) - 2 * var(--todo-page-padding)
       - var(--todo-space-8) - var(--todo-control-height) - var(--todo-space-16)));
     display: grid;
-    grid-template-columns: clamp(340px, 26%, 420px) minmax(0, 1fr);
+    grid-template-columns: 336px minmax(0, 1fr);
     align-items: start;
     align-content: start;
-    column-gap: var(--todo-space-32);
+    column-gap: var(--todo-space-24);
   }
   .todo-focus-console {
     position: sticky;
@@ -677,7 +673,7 @@
 }
 
 @media (max-height: 920px) {
-  @container focus-page (min-width: 1320px) {
+  @container focus-page (min-width: 1400px) {
     .todo-focus-console { padding: var(--ui-pad); top: var(--ui-gap); }
     .todo-focus-console .todo-focus-timer,
     .todo-focus-console .todo-focus-timer:not(:has(.todo-focus-primary-task)) {
@@ -725,4 +721,34 @@
   .todo-focus-timer { padding-block: 0 var(--todo-space-12); }
   .todo-focus-workspace { gap: var(--todo-space-8); }
   .todo-focus-empty.ant-empty { margin-block: var(--todo-space-16); }
+}
+
+@media (max-width: 600px) {
+  .todo-focus-workspace { gap: 10px; }
+  .todo-focus-console .todo-focus-timer,
+  .todo-focus-console .todo-focus-timer:not(:has(.todo-focus-primary-task)) {
+    padding-bottom: 10px;
+    gap: 6px 10px;
+  }
+  .todo-focus-console .todo-focus-timer:has(.todo-focus-primary-task) {
+    grid-template-columns: var(--focus-dial-size) minmax(0, 1fr) auto;
+    grid-template-areas: 'dial context settings' 'task task task' 'actions actions actions';
+  }
+  .todo-focus-workspace .todo-focus-topic { padding-block: 6px; }
+  .todo-focus-timer-drawer .ant-drawer-header { padding: 10px 14px; }
+  .todo-focus-timer-drawer .ant-drawer-body { padding: 12px 14px; }
+  .todo-focus-timer-drawer .todo-focus-timer-fields { gap: 10px; }
+  .todo-focus-timer-drawer .todo-focus-settings-close { margin-top: 12px; }
+  .todo-focus-timer-drawer .ant-segmented-item-label { min-height: 32px; line-height: 32px; }
+}
+@media (min-width: 360px) and (max-width: 600px) {
+  .todo-focus-console .todo-focus-timer[data-status='idle']:has(.todo-focus-primary-task) {
+    grid-template-columns: var(--focus-dial-size) minmax(0, 1fr) auto;
+    grid-template-areas: 'dial context settings' 'task task actions';
+  }
+  .todo-focus-console .todo-focus-timer[data-status='idle'] .todo-focus-timer-actions {
+    align-self: center;
+    justify-self: end;
+  }
+  .todo-focus-console .todo-focus-timer-actions .ant-btn-primary { min-width: 88px; }
 }

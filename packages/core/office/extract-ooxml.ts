@@ -3,7 +3,7 @@ import { SaxesParser, type SaxesTagNS } from 'saxes';
 import { HttpError } from '../errors.js';
 import { readOfficePackage, type OfficeFormat } from './formats.js';
 
-export type OfficeTextSegment = { heading: string; text: string };
+export type OfficeTextSegment = { heading: string; text: string; cells?: [string, string][] };
 type PackageReader = ReturnType<typeof readOfficePackage>;
 type XmlNode = (tag: SaxesTagNS, stack: SaxesTagNS[]) => void;
 type XmlHandlers = {
@@ -217,7 +217,12 @@ function sharedStrings(read: PackageReader, path: string) {
   return strings;
 }
 
-function worksheetText(read: PackageReader, path: string, strings: string[]) {
+function worksheetText(
+  read: PackageReader,
+  path: string,
+  strings: string[],
+  cells?: [string, string][],
+) {
   let cell:
     | { address: string; type: string; value: string; formula: string; inline: string }
     | undefined;
@@ -259,6 +264,7 @@ function worksheetText(read: PackageReader, path: string, strings: string[]) {
           length += formatted.length + 3;
           if (length > 1_000_000) throw new HttpError(422, '工作表正文超过索引上限');
           row.push(formatted);
+          if (cells && address) cells.push([address, display]);
         }
         cell = undefined;
       }
@@ -267,7 +273,7 @@ function worksheetText(read: PackageReader, path: string, strings: string[]) {
   return lines.join('\n');
 }
 
-function workbookText(read: PackageReader) {
+function workbookText(read: PackageReader, includeCells = false) {
   const main = 'xl/workbook.xml';
   const rels = relationships(read, main);
   const stringsPath = [...rels.values()].find((part) => part.type === 'sharedStrings')?.path;
@@ -283,7 +289,12 @@ function workbookText(read: PackageReader) {
         sheets.push({ name: attribute(tag, 'name') ?? '工作表', path: part.path });
     },
   });
-  for (const { name, path } of sheets) collector.add(name, worksheetText(read, path, strings));
+  for (const { name, path } of sheets) {
+    const cells: [string, string][] | undefined = includeCells ? [] : undefined;
+    const text = worksheetText(read, path, strings, cells);
+    collector.add(name, text);
+    if (cells && text.trim()) collector.segments.at(-1)!.cells = cells;
+  }
   return collector.segments;
 }
 
@@ -338,9 +349,13 @@ function presentationText(read: PackageReader) {
   return collector.segments;
 }
 
-export function extractOoxmlText(bytes: Buffer, fileType: Exclude<OfficeFormat, 'pdf'>) {
+export function extractOoxmlText(
+  bytes: Buffer,
+  fileType: Exclude<OfficeFormat, 'pdf'>,
+  includeCells = false,
+) {
   const read = readOfficePackage(bytes, fileType);
   if (fileType === 'docx') return wordText(read);
-  if (fileType === 'xlsx') return workbookText(read);
+  if (fileType === 'xlsx') return workbookText(read, includeCells);
   return presentationText(read);
 }

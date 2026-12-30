@@ -21,6 +21,7 @@ test('shows search progress and a local retry without claiming there are no matc
     await route.fulfill({ status: 503, json: { message: '搜索暂时不可用' } });
   });
   try {
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     await page.getByPlaceholder('搜索笔记与目录').fill('回顾');
     await expect(page.locator('.tree-scroll').getByRole('status')).toContainText('正在搜索');
     await expect(page.getByText('没有匹配的笔记', { exact: true })).toBeHidden();

@@ -4,7 +4,7 @@ import type { Studio } from '../../../shared/studio';
 import type { NoteDocument } from '../../../shared/contracts';
 import type { InboxItem } from './inbox';
 import { api, ApiError } from '../api';
-import { uuid } from './mini';
+import { uuid } from './browser';
 import { pageMemory } from './page-memory';
 import PageState from '../components/PageState.vue';
 
@@ -474,7 +474,7 @@ defineExpose({
       <button v-if="undoBatch" :disabled="batchBusy" @click="undo">撤销上次分流</button>
     </div>
     <p class="hint" v-if="selection.length || undoBatch">
-      原件保留。撤销只处理最近一批新关联，工作台再次修改后失效。任务草稿需另行确认。
+      原件保留。撤销只处理最近一批新关联，项目或阅读列表再次修改后失效。任务草稿需另行确认。
     </p>
     <details v-if="report.length">
       <summary>分流明细 · {{ report.length }} 项</summary>

@@ -4,6 +4,7 @@ import { Button as AButton, Alert as AAlert } from 'ant-design-vue';
 import { api } from '../../api';
 import { fileBaseline } from '../../diagrams/file-baseline';
 import { completeOrganizationOperation } from '../../diagrams/operation-previews';
+import { referenceIssueMessage } from '../../../../shared/organization-contracts';
 import type { NoteInfo } from '../../../../shared/knowledge-contracts';
 import type {
   OrganizationContext,
@@ -250,7 +251,9 @@ defineExpose({hasUnsavedChanges:()=>locked.value, requestLeave:()=>!busy.value &
           >{{ operation.kind === 'organization.undo' ? '撤销整理' : '移动笔记' }} ·
           {{ status(operation.status) }}</span
         ><span v-if="operation.result"> · {{ operation.result.changes.length }} 项变更</span
-        ><AButton
+        ><span v-if="operation.error?.code === 'UNSUPPORTED_REFERENCE'" class="reference-issue">
+          {{ referenceIssueMessage(operation.error.reference) }}
+        </span><AButton
           v-if="['queued', 'running', 'committing', 'awaiting_preview'].includes(operation.status)"
           size="small"
           :disabled="busy"
@@ -293,5 +296,9 @@ defineExpose({hasUnsavedChanges:()=>locked.value, requestLeave:()=>!busy.value &
 }
 .organization-history button {
   margin-inline-start: 10px;
+}
+.reference-issue {
+  display: block;
+  overflow-wrap: anywhere;
 }
 </style>

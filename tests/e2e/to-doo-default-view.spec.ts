@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { test, expect } from '../support/browser-test';
 import { selectToDooOption } from '../support/to-doo-ant-controls';
 import { goToToDooSection, returnFromToDoo } from '../support/to-doo-navigation';
-import { showMainMenu, closeSidebar } from '../support/settings-navigation';
 
 test('saved default view applies to a fresh opening while explicit navigation and return memory win', async ({
   page,
@@ -16,11 +15,11 @@ test('saved default view applies to a fresh opening while explicit navigation an
     await selectToDooOption(page, '默认视图', '专注');
     await page.getByRole('button', { name: '保存偏好', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('偏好已保存');
-    await fresh.goto('/?view=apps');
-    await fresh
-      .locator('.app-card')
-      .filter({ has: fresh.getByRole('heading', { name: 'To Doo', exact: true }) })
-      .click();
+    await fresh.goto('/');
+    const toDoo = fresh
+      .locator(':is(.workspace-tabbar,.workspace-footer) button[title="To Doo"]:visible')
+      .first();
+    await toDoo.click();
     await expect(fresh).toHaveURL(/appSection=focus/);
     await expect(
       fresh.locator('.todo-page-heading').getByRole('heading', { name: '专注', exact: true }),
@@ -31,16 +30,7 @@ test('saved default view applies to a fresh opening while explicit navigation an
     ).toBeVisible();
     await goToToDooSection(fresh, 'habits');
     await returnFromToDoo(fresh);
-    await showMainMenu(fresh);
-    await fresh
-      .getByRole('navigation', { name: '工作区', exact: true })
-      .getByRole('button', { name: '应用', exact: true })
-      .click();
-    await closeSidebar(fresh);
-    await fresh
-      .locator('.app-card')
-      .filter({ has: fresh.getByRole('heading', { name: 'To Doo', exact: true }) })
-      .click();
+    await toDoo.click();
     await expect(fresh).toHaveURL(/appSection=habits/);
     await fresh.goto('/?view=apps&app=to-doo');
     await expect(

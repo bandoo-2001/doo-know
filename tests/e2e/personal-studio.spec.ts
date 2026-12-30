@@ -5,41 +5,46 @@ import { test, expect } from '../support/browser-test';
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
-test('personal workspace creates a database, persists rows and reports stale writes', async ({
-  page,
-  baseURL,
-}) => {
+test('removed app bookmarks fall back to notes and the file audit remains accessible', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const area = await openStudio(page, 'Mini 数据库');
-  await expect(area.getByText(/已同步/)).toBeVisible();
-  const previous = await (await page.request.get('/api/studio')).json();
-  await area.getByRole('button', { name: '新建数据库' }).click();
-  const naming = area.getByRole('dialog', {name:'数据库名称'});
-  await naming.getByLabel('名称', {exact:true}).fill('测试资料-' + crypto.randomUUID().slice(0,8));
-  await naming.getByRole('button', {name:'确定'}).click();
-  await area.getByRole('button', { name: '录入记录' }).click();
-  await area.getByLabel('名称', { exact: true }).fill('项目样例');
-  await area.getByRole('button', { name: '保存记录' }).click();
-  await expect(area.getByText('项目样例')).toBeVisible();
-  await expect(area.getByText(/已同步/)).toBeVisible();
-  const csrf = await (await page.request.get('/api/security/csrf')).json();
-  const stale = await page.request.put('/api/studio', {
-    headers: { origin: baseURL!, 'x-csrf-token': csrf.token },
-    data: previous,
+  const { scope } = await (await page.request.get('/api/studio/catalog')).json();
+  await page.addInitScript((scope) => {
+    localStorage.setItem(
+      'dooknow.object-pins.v1:' + scope,
+      JSON.stringify(['db:old', 'table:old', 'view:old', 'tool:old', 'tool-view:old:old']),
+    );
+  }, scope);
+  const retired: string[] = [];
+  page.on('request', (request) => {
+    if (/^\/api\/studio\/(apps|tools|tables|dependencies|query)\b/.test(new URL(request.url()).pathname))
+      retired.push(request.url());
   });
-  expect(stale.status()).toBe(409);
-  await page.reload();
-  await expectStudio(page, 'Mini 数据库');
-  await expect(area.getByText('项目样例')).toBeVisible();
-  await switchStudio(page, '资料中心');
-  await area.getByRole('button', { name: '检查引用、索引与附件' }).click();
-  await expect(area.getByText(/已检查/)).toBeVisible();
+  for (const query of ['app=database&database=old&table=old', 'app=light-apps&run=old']) {
+    await page.goto('/?view=apps&' + query);
+    const catalog = page.locator('.notebook-home');
+    await expect(catalog).toBeVisible();
+    await expect(catalog.getByText(/Mini 数据库|轻应用|个人工具/)).toHaveCount(0);
+  }
+  await page.goto('/?view=apps');
+  await page.getByRole('button', { name: '固定项目', exact: true }).click();
+  await expect(page.getByRole('button', { name: /清除 .* 个不可用的入口/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.navigation-tools')).toBeHidden();
+  const area = await switchStudio(page, '公开范围');
+  await expect(page).toHaveURL((url) => !url.searchParams.has('run'));
+  await expect(area.getByRole('button', { name: '刷新公开范围' })).toBeVisible();
+  await expect(area.getByText('公开表单')).toHaveCount(0);
+  await page.keyboard.press('Control+Shift+k');
+  await page.getByLabel('统一搜索', { exact: true }).fill('文件检查');
+  await page.locator('#quick-results [role=option]').filter({hasText:'打开文件检查'}).click();
+  await expect(page.getByRole('tab', {name:'文件检查'})).toHaveAttribute('aria-selected','true');
+  await page.getByRole('button', { name: '检查引用、索引与附件' }).click();
+  await expect(page.locator('.review-files')).toContainText('已检查');
+  expect(retired).toEqual([]);
   expect(errors).toEqual([]);
 });
-test('studio opens projects, protects public form defaults and handles encrypted offline copies', async ({
-  page,
-}) => {
+test('studio opens projects and handles encrypted offline copies', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const area = await openStudio(page, '项目空间');
@@ -90,14 +95,6 @@ test('studio opens projects, protects public form defaults and handles encrypted
   await expect(area.getByText(/关系时间轴/)).toBeVisible();
   await switchStudio(page, '文档站');
   await expect(area.getByText('新建文档站')).toBeVisible();
-  await switchStudio(page, '轻应用');
-  await tab('报名模板');
-  await expect(area.locator('.studio-head .status')).toHaveText('正在编辑');
-  await expect(area.getByText(/标准表单未公开.*尚未保存/)).toBeVisible();
-  await expect(area.getByLabel('公开标准表单')).not.toBeChecked();
-  await tab('保存应用与授权');
-  await expect(area.getByText('应用已保存')).toBeVisible();
-  await expect(area.locator('.studio-head .status')).toHaveText('已同步');
   expect(errors).toEqual([]);
 });
 
@@ -358,8 +355,11 @@ test('quick actions create a dated calendar block in the configured time zone an
   page,
 }) => {
   const settings = await (await page.request.get('/api/to-doo/settings')).json();
-  await openStudio(page, '今日工作台');
-  await page.locator('.studio').getByRole('button', { name: '新建日程', exact: true }).click();
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
+  await page.keyboard.press('Control+Shift+k');
+  await page.getByLabel('统一搜索', { exact: true }).fill('新建日程');
+  await page.getByRole('option', { name: '新建日程 操作', exact: true }).click();
   const modal = page.getByRole('dialog', { name: '新建日程' });
   await expect(
     modal.getByText('按 ' + settings.timeZone + ' 时区添加到 To Doo 日历'),
@@ -457,35 +457,17 @@ test('task checklist sync verifies both sources and does not apply a stale compl
   expect(await read()).toBe(original.replace('[ ]', '[x]'));
 });
 
-test('workbench layout resets sizes, order and hidden widgets after a reload', async ({ page }) => {
-  await page.goto('/?view=apps');
-  await page.getByRole('button', { name: '个人工作台', exact: true }).click();
-  const studio = await expectStudio(page, '今日工作台');
-  const layout = studio.locator('.layout-toggle');
-  const synced = () => expect(studio.locator('.studio-head .status')).toHaveText('已同步');
-  await layout.locator('summary').click();
-  await layout.getByRole('button', { name: '下移' }).first().click();
-  await synced();
-  await expect(studio.locator('.widget-title').first()).toHaveText('日程');
-  await layout.getByRole('button', { name: '上移' }).nth(1).click();
-  await synced();
-  await layout.getByLabel('隐藏').first().check();
-  await synced();
-  await layout.getByLabel('整行').nth(1).check();
-  await synced();
-  await layout.getByRole('button', { name: '上移' }).nth(1).click();
-  await synced();
-  await page.reload();
-  await expectStudio(page, '今日工作台');
-  const widgets = studio.locator('.widget-title');
-  await expect(widgets.first()).toHaveText('日程');
-  await expect(widgets).toHaveCount(5);
-  await expect(studio.locator('.tile.wide')).toHaveCount(1);
-  await layout.locator('summary').click();
-  await layout.getByRole('button', { name: '恢复默认布局' }).click();
-  await synced();
-  await page.reload();
-  await expectStudio(page, '今日工作台');
-  await expect(widgets).toHaveText(['今天', '日程', '习惯', '收集箱', '最近工作', '通知']);
-  await expect(studio.locator('.tile.wide')).toHaveCount(0);
+test('old bookmarks resolve to notes, file management and recognition without a dashboard', async ({page}) => {
+  await page.goto('/?view=apps&tool=today');
+  await expect(page.locator('.notebook-home')).toBeVisible();
+  await expect(page).toHaveURL(url => !url.searchParams.has('tool'));
+  for (const [suffix, tab] of [['', '文件检查'], ['&tool=transfer', '资料管理'], ['&tool=storage', '存储与整理']]) {
+    await page.goto('/?view=apps&app=library'+suffix);
+    await expect(page.getByRole('tab',{name:tab})).toHaveAttribute('aria-selected','true');
+    await expect(page).toHaveURL(url => url.searchParams.get('view')==='settings' && url.searchParams.get('section')==='library');
+  }
+  await page.goto('/?view=apps&app=library&tool=ocr');
+  await expectStudio(page,'图片识别');
+  await page.getByRole('button',{name:'返回笔记'}).click();
+  await expect(page.locator('.notebook-home')).toBeVisible();
 });

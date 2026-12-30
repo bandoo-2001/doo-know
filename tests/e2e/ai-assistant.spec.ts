@@ -121,6 +121,7 @@ test('owners can connect two models, inspect evidence and confirm drafts and tas
     await expect(panel.locator('.ai-preset').first()).toBeVisible();
     await page.screenshot({ path: info.outputPath('welcome.png'), scale: 'css' });
     await panel.getByLabel('向 AI 提问').fill('什么时候备份？');
+    await panel.getByRole('button', { name: '展开资料与选项' }).click();
     await panel.getByLabel('记忆').check();
     await preview.click();
     await expect(panel).toContainText('凌晨同步照片');
@@ -174,6 +175,9 @@ test('owners can connect two models, inspect evidence and confirm drafts and tas
     await send.click();
     await panel.getByRole('button', { name: '查看改动' }).click();
     await expect(panel.locator('ins').first()).toBeVisible();
+    await panel.getByLabel('采纳第 1 处').uncheck();
+    await expect(panel.getByRole('button', { name: '替换选区到草稿' })).toBeDisabled();
+    await panel.getByLabel('采纳第 1 处').check();
     await panel.getByRole('button', { name: '替换选区到草稿' }).click();
     await expect(panel).toContainText('已替换到草稿');
     await expect(body).toContainText('夜间备份。');
@@ -192,6 +196,13 @@ test('owners can connect two models, inspect evidence and confirm drafts and tas
     await panel.getByText(/采纳建议 ·/).click();
     await panel.getByRole('button', { name: '应用到当前笔记草稿' }).click();
     await expect(page.locator('.save-state')).toContainText(/未保存|草稿在本机/);
+    if (info.project.name === 'mobile' && !(await panel.isVisible()))
+      await page.getByRole('button', { name: 'AI 知识助手', exact: true }).click();
+    await panel.getByRole('button', { name: '插入草稿', exact: true }).first().click();
+    await panel.getByLabel('插入位置').selectOption('0');
+    await panel.getByLabel('插入内容').fill('补充的章节结论。');
+    await panel.getByRole('button', { name: '确认插入草稿' }).click();
+    await expect(body).toContainText('补充的章节结论。');
     expect((await (await page.request.get('/api/notes/' + note.id)).json()).content).toBe(
       note.content,
     );

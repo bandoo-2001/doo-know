@@ -113,8 +113,8 @@
   background: var(--todo-paper);
   border: 1px solid var(--todo-line);
   border-radius: 6px;
-  padding: 7px 11px;
-  min-height: var(--todo-control-height);
+  padding: 4px 10px;
+  min-height: var(--todo-button-height);
   white-space: normal;
   text-align: center;
   font-size: var(--todo-font-size);
@@ -1669,36 +1669,6 @@
 .todo-progress-row progress {
   margin-top: 8px;
 }
-.todo-notification {
-  padding: 17px;
-  display: flex;
-  gap: 13px;
-  border-bottom: 1px solid var(--todo-line);
-}
-.todo-notification-group:last-child > .todo-notification:last-child {
-  border-bottom: 0;
-}
-.todo-notification > div {
-  flex: 1;
-  min-width: 0;
-}
-.todo-notification p {
-  margin: 5px 0 8px;
-  color: var(--todo-muted);
-  font-size: var(--todo-caption-size);
-  overflow-wrap: anywhere;
-}
-.todo-notification-icon {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--todo-tint);
-  color: var(--todo-accent);
-  border-radius: 7px;
-  flex-shrink: 0;
-}
 .todo-settings {
   display: flex;
   flex-direction: column;
@@ -2164,7 +2134,7 @@
 }
 @media (max-width: 1000px) {
   .to-doo-workspace {
-    --todo-page-padding: 16px;
+    --todo-page-padding: var(--todo-narrow-page-padding);
     grid-template-columns: minmax(0, 1fr);
   }
   .to-doo-workspace > .todo-main {
@@ -2323,20 +2293,6 @@
   .todo-detail-body {
     padding: 17px;
   }
-  .todo-notification {
-    padding: 14px 12px;
-    gap: 10px;
-  }
-  .todo-notification .todo-between {
-    flex-wrap: wrap;
-  }
-  .todo-notification .todo-actions {
-    gap: 6px;
-  }
-  .todo-notification .todo-button {
-    font-size: var(--todo-caption-size);
-    padding: 6px 8px;
-  }
   .todo-setting-row {
     padding: 14px;
   }
@@ -2361,7 +2317,7 @@
   .to-doo-workspace .todo-button,
   .to-doo-workspace .todo-icon-button,
   .to-doo-workspace .todo-link {
-    min-height: 40px;
+    min-height: var(--todo-button-height);
   }
   .to-doo-workspace .todo-check {
     position: relative;
@@ -2845,7 +2801,7 @@
     background: var(--todo-tint);
   }
   .to-doo-workspace .todo-page {
-    padding: calc(var(--todo-space) * 2);
+    padding: var(--todo-page-padding);
   }
   .to-doo-workspace .todo-mobile-quick-nav {
     padding-bottom: 9px;
@@ -2862,9 +2818,6 @@
   .to-doo-workspace .todo-mobile-tools svg {
     width: 13px;
     height: 13px;
-  }
-  .to-doo-workspace .todo-topbar .todo-spacer {
-    display: none;
   }
   .to-doo-workspace .todo-mobile-nav {
     flex: 1;
@@ -3034,8 +2987,8 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 8px 12px;
-  min-height: 44px;
+  padding: 2px 10px;
+  min-height: var(--todo-nav-height);
   color: var(--todo-accent);
 }
 .todo-quick-add-line > svg {
@@ -3416,7 +3369,7 @@
     margin-bottom: 18px;
   }
   .todo-quick-add-line {
-    padding: 7px 9px;
+    padding: 0 9px;
     gap: 7px;
   }
   .todo-quick-add input {
@@ -3494,21 +3447,6 @@
   align-items: center;
   gap: 8px;
   padding-top: 8px;
-}
-
-.todo-notification-tabs {
-  flex: 1;
-  min-width: 0;
-}
-.todo-notification-tabs > .ant-tabs-nav {
-  margin-bottom: 0;
-}
-.todo-notification-group > .todo-section-header {
-  background: var(--todo-soft);
-}
-.todo-notification p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 /* Shared task context remains visible in compact hosted views. */
@@ -3770,21 +3708,8 @@
 .to-doo-workspace .todo-nav-section-heading {
   margin-top: 10px;
 }
-.todo-return.ant-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--todo-muted);
-  font-size: var(--todo-caption-size);
-  padding-inline: 6px;
-}
 .todo-bottom-navigation {
   display: none;
-}
-@media (max-width: 600px) {
-  .todo-return.ant-btn > span {
-    display: none;
-  }
 }
 /* Match the host's phone and portrait-tablet space reservation. */
 @media (max-width: 720px),
@@ -3951,8 +3876,8 @@
   .to-doo-workspace .todo-quadrant .todo-task-dates { font-size: var(--todo-caption-size); }
 }
 @media (pointer: coarse) {
-  .to-doo-workspace .todo-capture-chip .ant-btn { min-height: var(--todo-touch-target); }
-  .to-doo-workspace .todo-task-toolbar .ant-btn { min-height: var(--todo-touch-target); }
+  .to-doo-workspace .todo-capture-chip .ant-btn { min-height: var(--todo-button-height); }
+  .to-doo-workspace .todo-task-toolbar .ant-btn { min-height: var(--todo-button-height); }
 }
 
 .todo-task-display-form { max-height: min(70dvh, 640px); }

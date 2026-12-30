@@ -42,7 +42,8 @@ import type {
   ToDooReminderSource,
 } from '../../../shared/to-doo-contracts';
 import { api } from '../api';
-import { resolvedTheme } from '../preferences';
+import { resolvedTheme, interfaceDensity, setInterfaceDensity } from '../preferences';
+import DensitySwitch from './DensitySwitch.vue';
 import { toDooAntTheme } from '../ant-design';
 import { toDooUiScale, type ToDooDensity } from '../platform-theme';
 import type { ToDooAppSection } from '../navigation';
@@ -62,7 +63,9 @@ import ToDooOutcomeNote from './to-doo/ToDooOutcomeNote.vue';
 import ToDooTaskDetail from './to-doo/ToDooTaskDetail.vue';
 import ToDooEntityEditor from './to-doo/ToDooEntityEditor.vue';
 import ToDooIcon from './to-doo/ToDooIcon.vue';
+import ToDooNotebookLink from './to-doo/ToDooNotebookLink.vue';
 import ToDooNavigation from './to-doo/ToDooNavigation.vue';
+import { listMoveChanges, type ListPlacement } from '../to-doo-list-move';
 import ToDooDirectoryResizer from './to-doo/ToDooDirectoryResizer.vue';
 import ToDooPageHeader from './to-doo/ToDooPageHeader.vue';
 import ToDooDisclosure from './to-doo/ToDooDisclosure.vue';
@@ -98,6 +101,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   navigate: [section: ToDooAppSection, selection?: ToDooSelection];
   'open-note': [id: string, line?: number];
+  project: [id:string];
   back: [];
   'note-created': [id: string];
   'open-mcp-settings': [];
@@ -153,18 +157,7 @@ const model = createToDooWorkbench(api, {
   parentId = ref<string>(),
   creatingListId = ref<string>(),
   focusOccurrence = ref(''),
-  density = ref<ToDooDensity>(readDensity());
-function readDensity(): ToDooDensity {
-  try {
-    return localStorage.getItem('dooknow.to-doo.density') === 'compact' ? 'compact' : 'comfortable';
-  } catch {
-    return 'comfortable';
-  }
-}
-watch(density, value => {
-  try { localStorage.setItem('dooknow.to-doo.density', value); } catch { /* The current preference still works. */ }
-});
-const activeToDooTheme = computed(() => toDooAntTheme(resolvedTheme.value, density.value));
+  density = computed<ToDooDensity>({ get: () => interfaceDensity.value, set: setInterfaceDensity });
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 let completionTimer: ReturnType<typeof setTimeout> | undefined;
 let completionDeadline = 0, completionRemaining = 6000;
@@ -247,6 +240,8 @@ const bulkOpen = ref(false);
 const taskDraftsOpen = ref(false);
 const draftManagerOpen = ref(false);
 const taskToolbarTarget = ref<HTMLElement>();
+const calendarToolbarTarget = ref<HTMLElement>();
+const rhythmToolbarTarget = ref<HTMLElement>();
 const retainedTaskDrafts = computed(() => model.retainedNewTaskDrafts());
 const retainedEdits = computed(() => model.retainedTaskDrafts());
 async function continueTaskDraft(key: string) {
@@ -321,6 +316,9 @@ const adjacentTasks = computed(() => {
   return { previous: rows[index - 1], next: rows[index + 1] };
 });
 const viewportWidth = ref(window.innerWidth);
+const activeToDooTheme = computed(() =>
+  toDooAntTheme(resolvedTheme.value, density.value, undefined, viewportWidth.value <= 600),
+);
 const detailOverlay = computed(() => viewportWidth.value < 960);
 const hasTaskDirectory = computed(() => ['tasks', 'board', 'matrix', 'timeline'].includes(props.section));
 const directoryId = 'todo-directory-' + useId();
@@ -562,7 +560,34 @@ function trapNavigationFocus(event: KeyboardEvent) {
 }
 const quickView = computed<ToDooQuickFilter>(() => props.selection.taskFilter || 'all');
 const listLoading = ref(false);
-const lists = computed(() => model.taskLists().filter(list => !list.archivedAt));
+const directoryLists = computed(() => model.taskLists());
+// The server already computes lifetime leaf execution counts before pagination.
+// A scoped page can only update its own lists. Retain the full catalogue for the rest.
+const listCounts = computed(() => {
+  const counts: Record<string, number> = Object.create(null);
+  const current = state.snapshot?.statistics.byList ?? {};
+  const scoped = state.query.listIds ?? state.query.filter?.listIds;
+  for (const list of directoryLists.value) {
+    const byList = scoped?.length && !scoped.includes(list.id) ? state.listProgress : current;
+    const item = byList?.[list.id];
+    if (item && item.total > item.completed) counts[list.id] = item.total - item.completed;
+  }
+  return counts;
+});
+watch(() => state.snapshot?.version, () => {
+  if (hasTaskDirectory.value && (state.query.listIds?.length || state.query.filter?.listIds?.length))
+    void model.ensureListCatalog();
+}, { flush: 'post' });
+const lists = computed(() => directoryLists.value.filter(list => !list.archivedAt));
+const listMoveDisabled = computed(() => !state.snapshot || state.busy || state.loading || !!state.pendingMutation);
+async function moveDirectoryList(id: string, move: ListPlacement) {
+  if (listMoveDisabled.value || listLoading.value || state.catalogError) return;
+  const entities = listMoveChanges(directoryLists.value, id, move);
+  if (!entities.length) return;
+  const moved = await model.execute({ action: 'import_entities', payload: { entities } }, '清单位置已保存');
+  if (moved) await loadLists();
+  else if (state.error) navigationOpen.value = false;
+}
 async function loadLists() {
   listLoading.value = true;
   try {
@@ -587,6 +612,43 @@ const nav: [ToDooAppSection, string, string][] = [
   ['notifications', '通知中心', '♧'],
   ['settings', '设置', '⚙'],
 ];
+const optionalModules = ['focus','habits','anniversaries'] as const;
+const hiddenModules = ref<string[]>([]);
+const moduleKey = computed(()=>state.snapshot?.datasetId ? 'to-doo.modules.v1:'+state.snapshot.datasetId : '');
+watch(moduleKey, key=>{
+  hiddenModules.value=[];
+  if(!key)return;
+  try {
+    const stored=JSON.parse(localStorage.getItem(key)||'[]');
+    if(Array.isArray(stored))hiddenModules.value=optionalModules.filter(id=>stored.includes(id));
+  } catch { /* Session defaults remain available. */ }
+},{immediate:true});
+function toggleModule(id:string){
+  hiddenModules.value=hiddenModules.value.includes(id)?hiddenModules.value.filter(key=>key!==id):[...hiddenModules.value,id];
+  try { if(moduleKey.value)localStorage.setItem(moduleKey.value,JSON.stringify(hiddenModules.value)); }
+  catch {state.notice='当前设备未能保存，修改仅本次有效';}
+}
+const visibleNavigation=computed(()=>nav.filter(([id])=>!hiddenModules.value.includes(id)));
+const relatedProjects=ref<{title:string;destination:{project:string}}[]>([]);
+const relatedTask = computed(() => state.selectedTaskId || props.selection.task);
+const relatedList = computed(() => {
+  if (!relatedTask.value) return props.selection.list;
+  const task = state.snapshot?.tasks.find((item) => item.id === relatedTask.value);
+  return task ? task.listId : props.selection.list;
+});
+watch([relatedList, relatedTask, () => state.snapshot?.datasetId, () => props.section], async ([list, task, dataset, section], _, cleanup) => {
+  relatedProjects.value=[];
+  if(!dataset || !['tasks','board','timeline','matrix','calendar'].includes(section) || (!list&&!task)) return;
+  const query=new URLSearchParams();
+  if(list)query.set('list',list);
+  if(task)query.set('task',task);
+  const request=new AbortController();
+  cleanup(()=>request.abort());
+  try {
+    const result=await api<import('../../../shared/studio-targets').StudioCatalog>('/api/studio/catalog?'+query,'GET',undefined,{signal:request.signal});
+    if(!request.signal.aborted)relatedProjects.value=result.items;
+  } catch { /* A project lookup never blocks the task editor. */ }
+},{immediate:true});
 const selectedList = computed(() => lists.value.find(list => list.id === props.selection.list));
 const title = computed(() =>
   props.selection.list &&
@@ -772,7 +834,19 @@ const unread = computed(
     ).length ??
     0,
 );
+async function markEveryReminder() {
+  const review = reviewRef.value;
+  if (!review || !unread.value) return;
+  if (review.limitedScope && !await confirmation.ask(
+    '这会将通知中心的全部 ' + unread.value + ' 条未读提醒标为已读，包括当前筛选之外的提醒。',
+    { title: '全部标为已读？' },
+  )) return;
+  if (props.section === 'notifications' && review === reviewRef.value) await review.markAll();
+}
 const taskSections = ['overview', 'tasks', 'board', 'matrix'];
+const modulePage = computed(() =>
+  ['habits', 'focus', 'overview', 'stats', 'anniversaries', 'notifications'].includes(props.section),
+);
 let quickDate = calendarToday.value;
 watch([calendarToday, () => state.busy, () => state.loading], ([date, busy, loading]) => {
   if (busy || loading || date === quickDate) return;
@@ -1155,7 +1229,9 @@ async function closeEditor() {
 async function retryOriginal() {
   const pending = state.pendingMutation;
   const action = pending?.action;
-  const affectsList = !!pending && 'kind' in pending.payload && pending.payload.kind === 'list';
+  const affectsList = pending?.action === 'import_entities'
+    ? pending.payload.entities.some(entry => entry.kind === 'list')
+    : !!pending && 'kind' in pending.payload && pending.payload.kind === 'list';
   const fromDetail = creating.value && detailOpen.value;
   const result = await model.retryPending();
   if (result && pending?.action === 'delete_entity' && pending.payload.kind === 'list' && !pending.payload.restore)
@@ -1452,6 +1528,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
     aria-label="To Doo 行动工作空间"
   >
     <div class="todo-topbar">
+      <ToDooNotebookLink @back="back" />
       <div class="todo-topbar-brand" aria-label="To Doo">
         <span class="todo-app-mark"><ToDooIcon name="check" :size="16" /></span><span>To Doo</span>
       </div>
@@ -1478,12 +1555,21 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
       </button>
       <span class="todo-spacer"></span>
       <AButton v-if="['calendar','timeline','stats'].includes(section)" type="text" size="small" @click="openPlanner">排期与统计</AButton>
-      <AButton type="text" class="todo-return" aria-label="返回 DooKnow" @click="back">
-        <ToDooIcon name="back" :size="17" /><span>返回笔记</span>
-      </AButton>
-      <APopover trigger="click" placement="bottomRight">
+      <APopover trigger="click" :placement="viewportWidth >= 860 ? 'left' : 'bottomRight'" overlay-class-name="todo-interface-options-popup">
         <template #content
-          ><div class="todo-ant-density todo-workspace-menu">
+          ><div class="todo-workspace-menu">
+            <DensitySwitch />
+            <div v-if="relatedProjects.length" class="project-return" role="group" aria-label="关联项目">
+              <AButton v-for="item in relatedProjects" :key="item.destination.project" type="text" @click="emit('project',item.destination.project)">打开项目 · {{item.title}}</AButton>
+            </div>
+            <details class="optional-modules">
+              <summary>模块显示</summary>
+              <label v-for="id in optionalModules" :key="id">
+                <input type="checkbox" :checked="!hiddenModules.includes(id)" @change="toggleModule(id)" />
+                {{nav.find(row=>row[0]===id)?.[1]}}
+              </label>
+              <small>只影响本机导航，记录和提醒保留。</small>
+            </details>
             <AButton v-if="!['calendar','timeline','stats'].includes(section)" type="text" @click="openPlanner">排期与统计</AButton>
             <AButton type="text" :disabled="state.loading || state.busy" @click="model.load()"
               >刷新内容</AButton
@@ -1504,8 +1590,11 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         :section="section"
         :quick-view="quickView"
         :list-id="selection.list"
-        :lists="lists"
-        :items="nav"
+        :lists="directoryLists"
+        :pending-counts="listCounts"
+        :list-move-disabled="listMoveDisabled"
+        @move-list="moveDirectoryList"
+        :items="visibleNavigation"
         :list-loading="listLoading"
         :list-error="state.catalogError"
         :has-more-lists="false"
@@ -1571,8 +1660,11 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
           :section="section"
           :quick-view="quickView"
           :list-id="selection.list"
-          :lists="lists"
-          :items="nav"
+          :lists="directoryLists"
+          :pending-counts="listCounts"
+          :list-move-disabled="listMoveDisabled"
+          @move-list="moveDirectoryList"
+          :items="visibleNavigation"
           :list-loading="listLoading"
           :list-error="state.catalogError"
           :has-more-lists="false"
@@ -1606,6 +1698,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
         <span class="todo-loading-sr-only">正在载入…</span>
       </div>
       <div class="todo-page" :class="{
+        'todo-module-page': modulePage,
         'todo-page-matrix': section === 'matrix',
         'todo-page-tasks': section === 'tasks',
         'todo-page-focus': section === 'focus',
@@ -1627,12 +1720,23 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               </template>
             </ADropdown>
           </template>
+          <template #toolbar>
+            <div v-if="section === 'calendar'" ref="calendarToolbarTarget" class="todo-calendar-toolbar-host" />
+            <div v-else-if="viewportWidth <= 600 && (section === 'habits' || section === 'focus')"
+              :key="section" ref="rhythmToolbarTarget" class="todo-rhythm-toolbar-host" />
+          </template>
           <template v-if="section === 'tasks'" #title>
             <span class="todo-task-heading">
               <span class="todo-task-scope-icon" :style="{ '--scope-color': selectedList?.color || undefined }">
                 <ToDooIcon :name="toDooTaskScopeIcon(quickView, selection.list)" :size="18" />
               </span>
               <span class="todo-task-heading-name">{{ scopeTitle }}</span>
+            </span>
+          </template>
+          <template v-else-if="modulePage" #title>
+            <span class="todo-module-heading">
+              <span class="todo-task-scope-icon"><ToDooIcon :name="section" :size="18" /></span>
+              {{ title }}
             </span>
           </template>
           <template
@@ -1670,7 +1774,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               class="todo-button todo-primary"
               aria-label="新建目标"
               @click="edit('list', undefined, { kind: 'goal' })"
-              >＋ 新建目标</AButton
+              ><ToDooIcon name="plus" :size="16" />新建目标</AButton
             >
             <div
               v-if="
@@ -1691,7 +1795,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
                 :class="{ 'todo-primary': section !== 'tasks' }"
                 aria-label="新建任务"
                 @click="createPageTask()"
-                ><span>＋ 新建<span class="todo-create-task-suffix">任务</span></span></AButton
+                title="新建任务"
+                ><span>＋<span class="todo-create-task-label"> 新建<span class="todo-create-task-suffix">任务</span></span></span></AButton
               >
               <ADropdown
                 v-if="showTaskScope && (retainedTaskDrafts.length || retainedEdits.length || state.legacyRecoveryAvailable) && !creating"
@@ -1736,7 +1841,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
                         }}</span
                       >
                     </AMenuItem>
-                    <AMenuItem key="manage-drafts" @click="draftManagerOpen = true">管理任务草稿…</AMenuItem>
+                    <AMenuItem key="manage-drafts" @click="taskDraftsOpen = false; draftManagerOpen = true">管理任务草稿…</AMenuItem>
                   </AMenu>
                 </template>
               </ADropdown>
@@ -1744,20 +1849,23 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
             <div v-if="showTaskScope && section !== 'overview'" ref="taskToolbarTarget" class="todo-header-task-toolbar" />
             <AButton
               v-if="section === 'habits'"
+              aria-label="＋ 新建习惯"
               type="primary"
               class="todo-button todo-primary"
               @click="edit('habit', undefined, { listId: selection.list || null })"
-              >＋ 新建习惯</AButton
+              ><ToDooIcon name="plus" :size="16" />新建习惯</AButton
             >
             <AButton
               v-if="section === 'anniversaries'"
+              aria-label="＋ 新建纪念日"
               type="primary"
               class="todo-button todo-primary"
               @click="edit('anniversary')"
-              >＋ 新建纪念日</AButton
+              ><ToDooIcon name="plus" :size="16" />新建纪念日</AButton
             >
             <AButton
               v-if="section === 'stats'"
+              aria-label="＋ 写一篇复盘"
               type="primary"
               class="todo-button todo-primary"
               :disabled="
@@ -1767,11 +1875,14 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
                 !reviewRef?.createReview
               "
               @click="reviewRef?.createReview?.()"
-              >＋ 写一篇复盘</AButton
+              ><ToDooIcon name="plus" :size="16" />写一篇复盘</AButton
             >
             <AButton
               v-if="section === 'notifications'"
+              type="text"
+              class="todo-mark-all"
               :disabled="
+                !unread ||
                 state.loading ||
                 state.busy ||
                 !state.snapshot ||
@@ -1779,8 +1890,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
                 !reviewRef?.markAll
               "
               :loading="reviewRef?.markingAll"
-              @click="reviewRef?.markAll?.()"
-              >全部标为已读</AButton
+              @click="markEveryReminder"
+              ><ToDooIcon v-if="!reviewRef?.markingAll" name="check" :size="16" />全部标为已读{{ reviewRef?.limitedScope && unread ? ' (' + unread + ')' : '' }}</AButton
             >
           </template>
         </ToDooPageHeader>
@@ -1895,6 +2006,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :date="selection.date"
               :view="selection.calendarView || 'month'"
               :timeline="section === 'timeline'"
+              :toolbar-target="section === 'calendar' ? calendarToolbarTarget : undefined"
               @open="open"
               @navigate="navigate(section, { ...selection, ...$event })"
               @task-view="changeTaskView"
@@ -1910,6 +2022,7 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :habit-id="selection.habit"
               :anniversary-id="selection.anniversary"
               :reminder-date="selection.date"
+              :pane-target="rhythmToolbarTarget"
               :history-request="section === 'focus' ? focusHistoryRequest : habitHistoryRequest"
               :history-date="habitHistoryDate"
               :history-range="focusHistoryRange"
@@ -1930,6 +2043,8 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
               :section="section"
               :context="pageContext"
               @context-change="changePageContext"
+              @open-note="id=>emit('open-note',id)"
+              @note-created="id=>emit('note-created',id)"
               @edit="edit"
               @task="selectTask"
               @source="openReminderSource"
@@ -2175,4 +2290,12 @@ defineExpose({ hasUnsavedChanges, requestLeave, requestSectionLeave });
 .todo-draft-manager-row { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--todo-line); }
 .todo-draft-manager-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .todo-draft-manager-row small { display: block; color: var(--todo-muted); }
+</style>
+
+<style>
+.todo-interface-options-popup .optional-modules {padding:8px 12px;font-size:14px;max-width:230px}
+.todo-interface-options-popup .optional-modules :is(label,summary){display:flex;align-items:center;gap:8px;min-height:34px;cursor:pointer}
+.todo-interface-options-popup .optional-modules small{color:var(--muted)}
+.todo-interface-options-popup .project-return {display:grid;max-width:230px}
+.todo-interface-options-popup .project-return button{overflow:hidden;text-overflow:ellipsis}
 </style>

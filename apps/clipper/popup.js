@@ -55,7 +55,8 @@ document.querySelector('form').onsubmit = async (event) => {
     });
     await chrome.storage.local.set({ target: dest.origin });
     await chrome.tabs.create({ url: dest.origin + '/#clip?' + fragment });
-    window.close();
+    if (window.self === window.top) window.close();
+    else document.querySelector('[role=status]').textContent='已打开剪藏预览页。';
   } catch (e) {
     document.querySelector('[role=status]').textContent = e.message;
     submit.disabled = false;

@@ -159,7 +159,7 @@ export function registerStudioPlanning(
       requestId,
       action: 'preview_plan',
       payload: {
-        name: '工作台排期',
+        name: '智能排期',
         changes,
         includeDependents: false,
         reason: '按截止时间、优先级和可用时段安排',

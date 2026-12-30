@@ -1,0 +1,27 @@
+.tree-row[data-library-path] {
+  padding-left: var(--tree-indent);
+}
+[data-library-path] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tree-scroll .tree-row[data-library-drop='before'],
+.folder-table tbody tr[data-library-drop='before'] > td {
+  box-shadow: inset 0 2px var(--blue);
+}
+.tree-scroll .tree-row[data-library-drop='after'],
+.folder-table tbody tr[data-library-drop='after'] > td {
+  box-shadow: inset 0 -2px var(--blue);
+}
+.tree-scroll .tree-row[data-library-drop='inside'],
+.folder-table tbody tr[data-library-drop='inside'] > td,
+[data-library-folder][data-library-drop='inside'] {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.tree-scroll .tree-row[data-library-drop='inside'],
+.folder-table tbody tr[data-library-drop='inside'],
+[data-library-folder][data-library-drop='inside'] {
+  outline: 1.5px solid var(--blue);
+  outline-offset: -2px;
+}

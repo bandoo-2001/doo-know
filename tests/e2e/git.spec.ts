@@ -10,6 +10,18 @@ test('enables Git version management, initializes when missing, previews all cha
 }, info) => {
   // Enablement, initialization, stale-preview recovery, commit and history run sequentially.
   test.setTimeout(180000);
+  // Wait for the actual command before asserting the refreshed UI.
+  async function runCommand(button: string, id: 'git.initialize' | 'git.preview') {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/api/platform/git/actions') &&
+          r.request().method() === 'POST' && r.request().postDataJSON()?.id === id,
+        { timeout: id === 'git.preview' ? 90000 : 15000 },
+      ),
+      page.getByRole('button', { name: button, exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(200);
+  }
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
   const mobile = info.project.name === 'mobile';
   await page.goto('/');
@@ -32,7 +44,7 @@ test('enables Git version management, initializes when missing, previews all cha
   const status = await statusResponse.json();
   if (status.repository === 'missing') {
     await expect(page.getByText('尚未建立 Git 仓库', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: '初始化 Git 仓库（main）', exact: true }).click();
+    await runCommand('初始化 Git 仓库（main）', 'git.initialize');
   } else {
     expect(status.repository).toBe('ready');
     expect(status.branch).toBe('main');
@@ -62,7 +74,8 @@ test('enables Git version management, initializes when missing, previews all cha
   await expect(page.getByRole('button', { name: '历史版本', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '更多操作', exact: true }).click();
   if (mobile) await page.getByRole('button', { name: '打开侧栏', exact: true }).click();
-  await page.getByRole('button', { name: '提交全部变更', exact: true }).click();
+  await page.getByRole('button', { name: '同步与提交', exact: true }).click();
+  await page.getByRole('tab', { name: '提交全部变更', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Git 提交说明', exact: true })
     .fill('Browser first commit');
@@ -76,7 +89,7 @@ test('enables Git version management, initializes when missing, previews all cha
   await signed.getByRole('button', { name: '保存提交署名' }).click();
   await expect(signed).toBeHidden();
   await expect(page.getByRole('textbox', { name: 'Git 提交说明' })).toHaveValue('Browser first commit');
-  await page.getByRole('button', { name: '预览全部变更', exact: true }).click();
+  await runCommand('预览全部变更', 'git.preview');
   await expect(page.getByText('A · ' + note.relativePath, { exact: true })).toBeVisible({
     timeout: 10000,
   });
@@ -87,13 +100,13 @@ test('enables Git version management, initializes when missing, previews all cha
   await expect(
     page.getByText('预览后文件或暂存区发生变化，请重新预览。', { exact: true }),
   ).toBeVisible({timeout:30000});
-  await page.getByRole('button', { name: '预览全部变更', exact: true }).click();
+  await runCommand('预览全部变更', 'git.preview');
   await expect(page.getByRole('button', { name: '确认提交', exact: true })).toBeVisible({
     timeout: 15000,
   });
   await page.getByRole('button', { name: '确认提交', exact: true }).click();
   await expect(page.getByText(/提交 [a-f0-9]{40} 已完成/)).toBeVisible({ timeout: 90000 });
-  await page.getByRole('button', { name: '关闭提交面板', exact: true }).click();
+  await page.getByRole('button', { name: '关闭同步与提交', exact: true }).click();
   if (mobile) await page.getByRole('button', { name: '关闭侧栏', exact: true }).click();
   await clickNoteAction(page, '历史版本');
   const history = page.locator('.note-history-dialog');

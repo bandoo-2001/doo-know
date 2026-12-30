@@ -56,13 +56,73 @@
   overflow-wrap: anywhere;
 }
 @media (max-width: 600px) {
-  .todo-ant-modal .ant-modal {
-    --todo-modal-gap: 12px;
-    max-width: calc(100vw - 24px);
-    margin-inline: auto;
+  .todo-ant-modal.ant-modal-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
   }
-  .todo-ant-modal .ant-modal-content {
-    padding: 18px 16px 14px;
+  .todo-ant-modal.ant-modal-wrap .ant-modal {
+    --todo-modal-gap: 10px;
+    flex: none;
+    top: 0;
+    max-width: calc(100vw - 2 * var(--todo-modal-gap));
+    margin: auto;
+  }
+  .todo-ant-modal .ant-modal .ant-modal-content {
+    padding: 12px 14px;
+    border-radius: 14px;
+  }
+  .todo-ant-modal .ant-modal .ant-modal-header {
+    margin: 0 0 8px;
+    padding: 0;
+    min-height: 28px;
+    display: flex;
+    align-items: center;
+  }
+  .todo-ant-modal .ant-modal .ant-modal-close {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    top: 8px;
+    right: 7px;
+  }
+  .todo-ant-modal .ant-modal-content .ant-modal-body {
+    scrollbar-gutter: auto;
+    padding-inline: 2px;
+    scroll-padding-block: 8px 64px;
+  }
+  .todo-ant-modal .ant-modal .todo-form-layout {
+    padding-top: 2px;
+  }
+  .todo-ant-modal .ant-modal .ant-modal-footer {
+    margin-top: 8px;
+  }
+  .todo-ant-modal .ant-modal .todo-form-layout > .todo-form-footer,
+  .todo-ant-modal .todo-form-footer,
+  .todo-ant-modal .todo-ant-modal-actions {
+    gap: 8px;
+    padding-block: 8px 0;
+    margin-block: 0;
+  }
+  .todo-ant-modal .todo-form-footer > .todo-spacer { display: none; }
+  .todo-ant-modal .todo-form-footer > .ant-btn.todo-button { min-width: 0; padding: 4px 8px; }
+  .todo-ant-modal .todo-form-footer > .ant-btn.todo-danger { flex: 0 0 auto; }
+  :is(.todo-ant-modal, .to-doo-workspace) :is(.todo-form, .todo-form-grid, .todo-form-section, .todo-create-fields, .todo-disclosure-content) {
+    gap: 10px;
+  }
+  .todo-ant-modal .ant-modal .todo-form-layout .todo-form-fields,
+  .to-doo-workspace .todo-detail .todo-create-fields:not(.todo-document-fields) { gap: 10px; }
+  .todo-ant-modal .todo-form label:not(.todo-checkbox, .ant-checkbox-wrapper, .ant-radio-wrapper, .ant-segmented-item),
+  .to-doo-workspace .todo-detail .todo-create-fields:not(.todo-document-fields) > label {
+    gap: 4px;
+    font-size: 13px;
+  }
+  :is(.todo-ant-modal, .to-doo-workspace, .todo-ant-popup) :is(.ant-input-affix-wrapper, .ant-picker) {
+    padding-block: 5px;
+  }
+  .todo-ant-modal .ant-modal .todo-form-footer > .ant-btn {
+    min-height: var(--todo-button-height);
+    margin-inline-start: 0;
   }
   .todo-ant-modal .ant-modal-content .ant-modal-title {
     padding-right: 28px;
@@ -73,12 +133,32 @@
   .todo-ant-modal .todo-form-footer > .ant-btn {
     flex: 1 1 auto;
     height: auto;
-    min-height: var(--todo-control-height);
+    min-height: var(--todo-button-height);
     white-space: normal;
   }
   .todo-ant-modal .todo-form-grid,
   .todo-ant-modal .todo-lunar-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .todo-ant-modal .todo-form-grid.todo-paired-fields,
+  .to-doo-workspace .todo-detail .todo-create-fields > .todo-paired-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: end;
+  }
+  .todo-ant-modal .todo-paired-fields > :only-child,
+  .todo-ant-modal .todo-paired-fields > .todo-lunar-fields { grid-column: 1 / -1; }
+  .todo-ant-modal .todo-paired-fields.todo-date-time-fields,
+  .to-doo-workspace .todo-detail .todo-create-fields > .todo-date-time-fields {
+    grid-template-columns: minmax(142px, 1.15fr) minmax(0, 1fr);
+  }
+  .todo-ant-modal .todo-paired-fields .ant-picker { padding-inline: 7px; }
+  .todo-ant-modal .todo-form .todo-time-block-fields > label:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
   }
   .todo-ant-modal .todo-form-layout label,
   .todo-ant-modal .todo-form-layout .todo-form-help {
@@ -105,7 +185,7 @@
 @media (pointer: coarse) {
   .todo-ant-modal .todo-form-layout > .todo-form-footer .ant-btn,
   :is(.todo-ant-modal, .to-doo-workspace) .todo-form .ant-checkbox-wrapper {
-    min-height: var(--todo-touch-target);
+    min-height: var(--todo-button-height);
   }
   /* Editing a small field should not make the page zoom under the keyboard. */
   :is(.todo-ant-modal, .todo-focus-timer-drawer, .to-doo-workspace, .todo-ant-popup)
@@ -149,4 +229,44 @@
   max-height: calc(var(--todo-visible-height, 100dvh) - var(--todo-space-24));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* Keep short pairs together only where both full date strings remain readable. */
+@media (min-width: 360px) and (max-width: 600px) {
+  .todo-ant-modal .todo-form-grid:is(.todo-review-dates, .todo-time-mode-fields, .todo-importance-fields),
+  .to-doo-workspace .todo-detail .todo-create-fields > .todo-time-mode-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    align-items: end;
+  }
+  .todo-ant-modal .todo-form-grid.todo-time-mode-fields { grid-template-columns: minmax(110px, .8fr) minmax(0, 1.2fr); }
+  .todo-ant-modal .todo-review-dates .ant-picker { padding-inline: 6px; }
+}
+@media (max-width: 600px) {
+  .todo-ant-modal .todo-form-grid .todo-lunar-fields {
+    grid-template-columns: 1fr 1.15fr 0.85fr;
+    gap: 6px;
+  }
+  .todo-lunar-fields .todo-muted { grid-column: 1 / -1; }
+  .todo-ant-modal .todo-review-snapshot { margin: 0; padding: 10px; gap: 6px; }
+  .todo-ant-modal .todo-review-snapshot-metrics { gap: 6px; }
+  .todo-ant-modal .todo-form-grid > label { min-width: 0; }
+  .todo-ant-modal .todo-form-grid .ant-picker { width: 100%; }
+  .to-doo-workspace .todo-create-footer .todo-button { min-height: var(--todo-button-height); }
+}
+
+@media (max-width: 600px) {
+  .todo-batch-modal .todo-form-section { gap: 4px; }
+  .todo-batch-modal .todo-form-section .todo-form { gap: 4px; }
+  .todo-batch-modal .todo-form-section h3 { margin-top: 6px; }
+  .todo-property-modal input[type=file]::file-selector-button {
+    padding: 0 12px;
+    height: var(--todo-button-height);
+    border: 1px solid var(--todo-line);
+    border-radius: var(--todo-control-radius);
+    background: var(--todo-soft);
+    color: var(--todo-accent);
+    margin-right: 8px;
+    font: inherit;
+  }
 }

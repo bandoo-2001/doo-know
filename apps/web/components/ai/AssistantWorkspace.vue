@@ -35,7 +35,7 @@ const folders = computed(() => [
     .map((x) => ({ label: x.path, value: x.path })),
 ]);
 const sections = [
-  { key: 'messages', icon: 'sparkles', label: '当前对话', short: '对话' },
+  { key: 'messages', icon: 'reading-assistant', label: '当前对话', short: '对话' },
   { key: 'history', icon: 'clock', label: '会话历史', short: '历史' },
   { key: 'archives', icon: 'book', label: '库内归档', short: '归档' },
   { key: 'scheduled', icon: 'calendar', label: '定时任务结果', short: '定时结果' },
@@ -76,7 +76,7 @@ defineExpose({
           title="选择 1 至 8 份笔记、PDF 或办公文档"
           @click="panel?.pickResearch()"
         >
-          <Icon name="copy" :size="17" />多文档问答
+          <Icon name="book" :size="17" />多文档问答
           <span v-if="panel?.picked.length">{{ panel.picked.length }}</span>
         </button>
         <span v-else class="assistant-project">

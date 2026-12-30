@@ -2,12 +2,10 @@ import { z } from 'zod';
 import { studioSchema, type Studio } from './studio.js';
 
 // Operations only address known collections and UUIDs. Never apply arbitrary property paths.
-const keys = ['projects', 'databases', 'reading', 'edges'] as const;
+const keys = ['projects', 'edges', 'reading'] as const;
 type Item = { id: string };
 const patch = z.strictObject({
-  collection: z.enum([...keys, 'tables', 'rows', 'layout']),
-  database: z.uuid().optional(),
-  table: z.uuid().optional(),
+  collection: z.enum(keys),
   put: z.array(z.unknown()).optional(),
   remove: z.array(z.uuid()).optional(),
   order: z.array(z.uuid()).optional(),
@@ -17,7 +15,7 @@ type Delta = z.infer<typeof studioDelta>;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const index = (list: Item[]) => new Map(list.map((item) => [item.id, item]));
 function fail(): never {
-  throw Error('工作台修改与原记录不匹配，请刷新核对');
+  throw Error('修改与原记录不匹配，请刷新核对');
 }
 
 /** Only send changed records. Existing full snapshot writes remain supported by the API. */
@@ -35,47 +33,13 @@ export function studioChanges(base: Studio, data: Studio): Delta {
     );
     if (put.length || changed) out.push({ ...scope, put, remove, ...(changed ? { order } : {}) });
   }
-  if (!same(base.layout, data.layout)) out.push({ collection: 'layout', put: data.layout });
-  for (const collection of ['projects', 'edges', 'reading'] as const)
-    diff(base[collection], data[collection], { collection });
-  const dbs = data.databases.map((db) => {
-    const old = base.databases.find((d) => d.id === db.id);
-    if (!old || old.name !== db.name) return db;
-    const tables = db.tables.map((t) => {
-      const prior = old.tables.find((a) => a.id === t.id);
-      if (
-        !prior ||
-        prior.name !== t.name ||
-        !same(prior.fields, t.fields) ||
-        !same(prior.views, t.views)
-      )
-        return t;
-      diff(prior.rows, t.rows, { collection: 'rows', database: db.id, table: t.id });
-      return prior;
-    });
-    diff(old.tables, tables, { collection: 'tables', database: db.id });
-    return old;
-  });
-  diff(base.databases, dbs, { collection: 'databases' });
+  for (const collection of keys) diff(base[collection], data[collection], { collection });
   return out;
 }
 export function applyChanges(data: Studio, edits: Delta): Studio {
   const next = structuredClone(data);
   for (const op of edits) {
-    if (op.collection === 'layout') {
-      next.layout = studioSchema.shape.layout.parse(op.put);
-      continue;
-    }
-    const tables = op.database
-      ? next.databases.find((x) => x.id === op.database)?.tables
-      : undefined;
-    const dest: Item[] | undefined =
-      op.collection === 'tables'
-        ? tables
-        : op.collection === 'rows'
-          ? tables?.find((t) => t.id === op.table)?.rows
-          : next[op.collection];
-    if (!dest) fail();
+    const dest: Item[] = next[op.collection];
     const items = index(dest);
     for (const id of op.remove || []) if (!items.delete(id)) fail();
     for (const value of op.put || []) {
@@ -93,7 +57,7 @@ export function applyChanges(data: Studio, edits: Delta): Studio {
 export type StudioConflict = { path: string; local: string; remote: string; editable: boolean };
 export type StudioChoice = 'local' | 'remote' | { text: string };
 export type StudioResolution = 'local' | 'remote' | StudioChoice[];
-// Rebase unit-by-unit, including row cells. A concurrent delete and edit of the
+// Merge independent project, reading and relation edits. A concurrent delete and edit of the
 // same object is a conflict. Never resurrect an object without an explicit choice.
 export function rebaseStudio(
   base: Studio,
@@ -104,19 +68,13 @@ export function rebaseStudio(
   const conflicts: StudioConflict[] = [];
   const labels: Record<string, string> = {
     projects: '项目',
-    databases: '数据库',
     reading: '阅读',
     edges: '关系',
-    layout: '首页布局',
-    tables: '表',
-    rows: '记录',
-    views: '视图',
+    listIds: '关联清单',
     journal: '日志',
     quotes: '摘录',
-    cells: '单元格',
     name: '名称',
     progress: '进度',
-    fields: '字段',
     text: '正文',
     comment: '批注',
     relation: '关系',
@@ -146,6 +104,8 @@ export function rebaseStudio(
   function merge(b: any, l: any, r: any, path: string, field: string): any {
     if (same(l, r) || same(r, b)) return l;
     if (same(l, b)) return r;
+    // Projects saved before list links existed have no listIds field.
+    if (field === 'listIds' && b === undefined && Array.isArray(l) && Array.isArray(r)) b = [];
     const all = [b, l, r];
     if (all.every(Array.isArray)) {
       if (field === 'journal') {
@@ -163,7 +123,7 @@ export function rebaseStudio(
         }
       }
       if (
-        ['notes', 'tasks', 'files', 'calendar'].includes(field) &&
+        ['notes', 'tasks', 'listIds', 'files', 'calendar'].includes(field) &&
         all.every((v) => v.every((x: any) => typeof x === 'string'))
       ) {
         const left = new Set(l),

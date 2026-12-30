@@ -117,7 +117,7 @@ test('未保存想法可恢复，跨页任务变化不打断输入，丢失回�
   await expect(body).toHaveValue('');
   expect(requests).toEqual([requests[0], requests[0]]);
   await expect(area.locator('.inbox-title').filter({ hasText: title + '.md' })).toHaveCount(1);
-  await button(page, '今日工作台').click();
+  await button(page, '跨目录笔记').click();
   const follow = task + '-第二次';
   await page.request.post('/api/to-doo/commands', {
     headers,

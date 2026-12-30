@@ -145,6 +145,7 @@ export function createToDooService(
     const result = store.execute(requestId, input, (state) => {
       const ctx = context(state, requestId);
       const ids = operation(ctx);
+      ctx.completeParents();
       if ([...ctx.changes.values()].some((change) => change.kind === 'list'))
         validateListRelations(state);
       validateRelations(
@@ -419,6 +420,9 @@ export function createToDooService(
       // status guards, including reopening a completed parent when a child starts.
       if (occurrenceId && initialStatus)
         setStatus(occurrenceId, initialStatus as ToDooOccurrence['status'], false);
+      if (task.parentTaskId && !initialStatus && task.listId && state.list.get(task.listId)?.autoCompleteParents)
+        for (const row of state.occurrence.values())
+          if (row.taskId === task.id && row.status === 'todo') reopenParents(row);
       return task;
     }
     function statusSelection(input: ToDooStatusSelectionInput) {
@@ -478,6 +482,50 @@ export function createToDooService(
             setStatus(id, 'todo', false, undefined, at, false);
       }
     }
+    // Defer until all explicitly selected occurrences have been written. In a
+    // cascade or batch the same parent may itself have an explicit action.
+    const finished = new Map<string, string | undefined>();
+    function parentOf(child: ToDooOccurrence) {
+      const task = state.task.get(child.taskId);
+      if (!task?.parentTaskId || task.deletedAt || child.deletedAt) return;
+      const parent = state.task.get(task.parentTaskId);
+      if (!parent || parent.deletedAt || parent.listId !== task.listId) return;
+      const period = child.parentOccurrenceId
+        ? state.occurrence.get(child.parentOccurrenceId)
+        : !task.recurrence && [...state.occurrence.values()].find(
+            (o) => !o.deletedAt && o.taskId === parent.id && o.cycleKey === child.cycleKey,
+          );
+      if (period && !period.deletedAt && period.taskId === parent.id &&
+          period.cycleKey === child.cycleKey) return period;
+    }
+    function enabled(o: ToDooOccurrence) {
+      const task = state.task.get(o.taskId);
+      const list = task?.listId && state.list.get(task.listId);
+      return list && !list.deletedAt && !list.archivedAt && !task?.archivedAt && list.autoCompleteParents;
+    }
+    function completeParents() {
+      // setStatus can append the newly finished parent, propagating to its
+      // own parent. Only the affected cycle participates; never scan other days
+      // for completion or mark an entirely skipped/cancelled family done.
+      for (const [id, at] of finished) {
+        const child = get('occurrence', id);
+        if (!enabled(child)) continue;
+        const parent = parentOf(child);
+        if (!parent || !enabled(parent) || !['todo','doing','blocked'].includes(parent.status)) continue;
+        let anyDone = false, pending = false;
+        for (const sibling of state.occurrence.values()) {
+          if (sibling.deletedAt || sibling.cycleKey !== parent.cycleKey ||
+              state.task.get(sibling.taskId)?.parentTaskId !== parent.taskId ||
+              parentOf(sibling)?.id !== parent.id) continue;
+          if (sibling.status === 'done') anyDone = true;
+          else if (sibling.status !== 'skipped' && sibling.status !== 'cancelled') {
+            pending = true;
+            break;
+          }
+        }
+        if (!pending && anyDone) setStatus(parent.id, 'done', false, undefined, at);
+      }
+    }
     function setStatus(
       id: string,
       status: ToDooOccurrence['status'],
@@ -527,6 +575,7 @@ export function createToDooService(
           old.taskId,
           old.id,
         );
+        if (['done', 'skipped', 'cancelled'].includes(status)) finished.set(old.id, at);
         const ownTask = get('task', old.taskId),
           owner = recurrenceOwner(ownTask),
           rule = owner?.recurrence;
@@ -590,13 +639,15 @@ export function createToDooService(
         }
       }
       if (reopenAncestors && status !== 'done' && status !== 'cancelled' && status !== 'skipped') {
-        let parent = target.parentOccurrenceId;
-        while (parent) {
-          const p = get('occurrence', parent);
-          if (p.status === 'done')
-            put('occurrence', { ...p, status: 'todo', completedAt: null, manuallyEdited: true });
-          parent = p.parentOccurrenceId;
-        }
+        reopenParents(target);
+      }
+    }
+    function reopenParents(target: ToDooOccurrence) {
+      const seen = new Set<string>();
+      for (let p = parentOf(target); p && !seen.has(p.id); p = parentOf(p)) {
+        seen.add(p.id);
+        if (p.status === 'done')
+          put('occurrence', { ...p, status: 'todo', completedAt: null, manuallyEdited: true });
       }
     }
     function changeRule(
@@ -938,6 +989,7 @@ export function createToDooService(
       rollRecurringWindow,
       createTask,
       setStatus,
+      completeParents,
       statusSelection,
       checkStatusSelection,
       applyStatusSelection,

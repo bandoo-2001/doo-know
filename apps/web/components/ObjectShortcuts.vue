@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { targetIcon, useShortcuts } from '../object-shortcuts';
+import { useShortcuts } from '../object-shortcuts';
 import Icon from './Icon.vue';
+const emit = defineEmits<{ navigate: [] }>();
 const model = useShortcuts();
 const managing = ref(false),
   filter = ref(''),
@@ -17,7 +18,7 @@ const catalog = computed(
 onMounted(() => model?.refresh());
 </script>
 <template>
-  <section v-if="model" class="object-pins" aria-label="常用项目和工具">
+  <section v-if="model" class="object-pins" aria-label="常用项目">
     <div class="pin-head">
       <strong>常用入口</strong>
       <button
@@ -26,9 +27,9 @@ onMounted(() => model?.refresh());
         type="button"
         class="target-chip"
         :title="item.detail + ' · ' + item.title"
-        @click="model.open(item.destination)"
+        @click="emit('navigate');model.open(item.destination)"
       >
-        <Icon :name="targetIcon(item)" :size="16" /><span>{{ item.title }}</span>
+        <Icon name="folder" :size="16" /><span>{{ item.title }}</span>
       </button>
       <button
         type="button"
@@ -37,14 +38,14 @@ onMounted(() => model?.refresh());
         @click="managing = !managing"
       >
         <Icon :name="managing ? 'close' : 'plus'" :size="16" />{{
-          managing ? '收起管理' : '固定项目或工具'
+          managing ? '收起管理' : '固定项目'
         }}
       </button>
     </div>
     <div v-if="managing" class="pin-catalog">
       <input
         type="search"
-        placeholder="搜索项目、库表、视图或个人工具"
+        placeholder="搜索项目"
         aria-label="筛选可固定的入口"
         v-model="filter"
       />
@@ -57,7 +58,7 @@ onMounted(() => model?.refresh());
             ? '读取中…'
             : filter
               ? '未找到匹配的入口'
-              : '创建项目、数据表或个人工具后，可在这里固定。'
+              : '创建项目后，可在这里固定。'
         }}
       </p>
       <button

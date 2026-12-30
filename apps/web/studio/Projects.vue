@@ -10,8 +10,8 @@ import { pageMemory } from './page-memory';
 import type { Studio } from '../../../shared/studio';
 import type { TreeEntry } from '../../../shared/contracts';
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
-import { uuid, download } from './mini';
-import { calendarLinks, projectAgenda } from './project-agenda';
+import { uuid, download } from './browser';
+import { calendarLinks, projectAgenda, projectTaskIds } from './project-agenda';
 const props = defineProps<{
   data: Studio;
   scope?: string;
@@ -27,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   ask: [input: AiLaunch];
   save: [];
+  updated: [id: string];
   open: [id: string];
   task: [id: string, occurrence?: string];
   list: [id: string];
@@ -130,7 +131,7 @@ const panes = ['概览', '资料', '行动', '日志', '助手'] as const;
 type Pane = (typeof panes)[number];
 const pane = ref<Pane>('概览');
 const journalDay = ref('');
-const logInput = ref<HTMLInputElement>();
+const logInput = ref<HTMLTextAreaElement>();
 const projectLinks = ref<HTMLDetailsElement>();
 const sectionNav = ref<HTMLElement>();
 const editedLog = ref<{ at: string; previous: string }>();
@@ -404,13 +405,22 @@ function openFile(file: TreeEntry) {
   a.href = '/api/library-files/download?' + new URLSearchParams({ path: file.path });
   a.click();
 }
+const linkedLists = computed({
+  get: () => project.value?.listIds ?? [],
+  set: (ids: string[]) => {
+    if (project.value) project.value.listIds = ids;
+  },
+});
+const taskIds = computed(() => projectTaskIds(project.value, props.todo?.tasks));
 const tasks = computed(
-  () => props.todo?.tasks.filter((t) => project.value.tasks.includes(t.id)) || [],
+  () =>
+    props.todo?.tasks.filter((t) => taskIds.value.has(t.id) && !t.archivedAt && !t.deletedAt) || [],
 );
 const taskLists = computed(() => {
   const ids = new Set(
     tasks.value.filter((t) => !t.deletedAt && !t.archivedAt).map((t) => t.listId),
   );
+  for (const id of linkedLists.value) ids.add(id);
   return (
     props.todo?.lists.filter((list) => ids.has(list.id) && !list.deletedAt && !list.archivedAt) ||
     []
@@ -420,9 +430,7 @@ const periods = computed(
   () =>
     props.todo?.occurrences.filter(
       (o) =>
-        !o.deletedAt &&
-        !['cancelled', 'skipped'].includes(o.status) &&
-        project.value.tasks.includes(o.taskId),
+        !o.deletedAt && !['cancelled', 'skipped'].includes(o.status) && taskIds.value.has(o.taskId),
     ) || [],
 );
 const done = computed(() => periods.value.filter((o) => o.status === 'done'));
@@ -443,12 +451,21 @@ function matches(title: string, selected: boolean) {
     title.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())
   );
 }
+const logNotes = computed(
+  () => new Set(project.value?.journal.flatMap((row) => (row.noteId ? [row.noteId] : []))),
+);
+function detachLog(noteId: string) {
+  const target = project.value;
+  if (!target || !confirm('解除这条日志和项目的关联？Markdown 原文仍保存在知识库。')) return;
+  target.journal = target.journal.filter((row) => row.noteId !== noteId);
+  target.notes = target.notes.filter((id) => id !== noteId);
+  emit('save');
+}
 const logs = computed(() => {
-  const lines: { at: string; text: string; manual?: boolean }[] = project.value.journal.map(
-    (item) => ({ ...item, manual: true }),
-  );
+  const lines: { at: string; text: string; noteId?: string; manual?: boolean }[] =
+    project.value.journal.map((item) => ({ ...item, manual: !item.noteId }));
   for (const note of notes.value)
-    if (project.value.notes.includes(note.id!) && note.updatedAt)
+    if (project.value.notes.includes(note.id!) && note.updatedAt && !logNotes.value.has(note.id!))
       lines.push({ at: note.updatedAt, text: '更新 · ' + note.name });
   for (const o of done.value)
     if (o.completedAt)
@@ -495,6 +512,7 @@ function saveEntry(name: string) {
 type TaskReceipt = {
   requestId: string;
   datasetId: string;
+  listId?: string;
   title: string;
   taskId?: string;
 };
@@ -550,6 +568,7 @@ async function createTask(title: string) {
   const request: TaskReceipt = receipt.value || {
     requestId: uuid(),
     title,
+    listId: linkedLists.value.length === 1 ? linkedLists.value[0] : undefined,
     datasetId: props.todo.datasetId,
   };
   const storage = taskMemory.value;
@@ -570,7 +589,7 @@ async function createTask(title: string) {
       storage.write(JSON.stringify(request));
       const response = await api<{ ids: string[] }>('/api/to-doo/commands', 'POST', {
         action: 'create_task',
-        payload: { title: request.title },
+        payload: { title: request.title, ...(request.listId ? { listId: request.listId } : {}) },
         requestId: request.requestId,
       });
       if (!response.ids[0]) throw Error('创建结果尚待核对。');
@@ -636,6 +655,112 @@ function editLog(l: { at: string; text: string }) {
   text.value = l.text;
   changePane('日志', true);
 }
+type RecordRequest = {
+  requestId: string;
+  title: string;
+  markdown: string;
+  sourceUrl: '';
+  at: string;
+  kind: '工作日志' | '项目复盘';
+  noteId?: string;
+};
+const pendingRecord = ref<RecordRequest>();
+const recordError = ref('');
+const recordMemory = computed(() => pageMemory(props.scope, 'project-markdown', currentId.value));
+watch(
+  currentId,
+  () => {
+    pendingRecord.value = undefined;
+    recordError.value = '';
+    try {
+      const saved = JSON.parse(recordMemory.value.read() || 'null');
+      if (
+        saved &&
+        typeof saved.requestId === 'string' &&
+        typeof saved.at === 'string' &&
+        typeof saved.markdown === 'string' &&
+        typeof saved.title === 'string' &&
+        ['工作日志', '项目复盘'].includes(saved.kind)
+      )
+        pendingRecord.value = saved;
+    } catch {
+      /* A malformed draft must never trigger a write. */
+    }
+  },
+  { immediate: true },
+);
+function clearRecord() {
+  recordMemory.value.write();
+  pendingRecord.value = undefined;
+  recordError.value = '';
+}
+watch(
+  [pendingRecord, writing, () => props.version, () => props.saving, () => props.dirty],
+  () => {
+    const id = pendingRecord.value?.noteId;
+    if (
+      id &&
+      !writing.value &&
+      !props.saving &&
+      !props.dirty &&
+      project.value?.journal.some((row) => row.noteId === id)
+    )
+      clearRecord();
+  },
+  { immediate: true },
+);
+async function saveRecord(kind: RecordRequest['kind'], markdown: string) {
+  if (writing.value || props.dirty || props.saving || !currentId.value) return;
+  const id = currentId.value;
+  const p = project.value;
+  if (p.notes.length >= 1000 || p.journal.length >= 500) {
+    recordError.value = '项目关联或日志已满，请先整理。';
+    return;
+  }
+  const memory = recordMemory.value;
+  const at = new Date().toISOString();
+  const request: RecordRequest = pendingRecord.value || {
+    requestId: uuid(),
+    at,
+    title: p.name + ' · ' + kind + ' ' + day(at),
+    markdown,
+    kind,
+    sourceUrl: '',
+  };
+  pendingRecord.value = request;
+  memory.write(JSON.stringify(request));
+  writing.value = true;
+  recordError.value = '';
+  try {
+    if (!request.noteId) {
+      const note = await api<{ id: string }>('/api/web-capture/save', 'POST', {
+        requestId: request.requestId,
+        title: request.title,
+        sourceUrl: '',
+        markdown: request.markdown,
+      });
+      if (!note.id) throw Error('未收到笔记编号');
+      request.noteId = note.id;
+      memory.write(JSON.stringify(request));
+    }
+    if (disposed || currentId.value !== id || p !== project.value) return;
+    const noteId = request.noteId;
+    if (!p.notes.includes(noteId)) p.notes.push(noteId);
+    if (!p.journal.some((row) => row.noteId === noteId))
+      p.journal.unshift({ at: request.at, text: request.title, noteId });
+    if (kind === '工作日志' && text.value.trim() === markdown) text.value = '';
+    taskNotice.value = '已保存到 00-Inbox，可从项目日志打开原文。';
+    journalDay.value = '';
+    pendingRecord.value = { ...request };
+    emit('save');
+    emit('updated', noteId);
+  } catch (e) {
+    if (e instanceof ApiError && [400, 413, 422].includes(e.status)) clearRecord();
+    recordError.value = String(e);
+  } finally {
+    writing.value = false;
+  }
+}
 function log() {
   const content = text.value.trim();
   if (!content) return;
@@ -651,12 +776,8 @@ function log() {
     }
     matches[0].text = content;
   } else {
-    if (journal.length >= 500) {
-      alert('本项目日志已达 500 条上限');
-      return;
-    }
-    journal.unshift({ at: new Date().toISOString(), text: content });
-    journalDay.value = '';
+    void saveRecord('工作日志', content);
+    return;
   }
   editedLog.value = undefined;
   text.value = '';
@@ -702,8 +823,15 @@ function exportPeriod() {
     p.name + '-' + date.value + '-' + template.value.label + '.md',
   );
 }
-function review() {
+function review(store: boolean) {
   const p = project.value;
+  function sourceLink(path: string) {
+    const parts = path.split('/');
+    const target = (parts[0] === '00-Inbox' ? parts.slice(1) : ['..', ...parts])
+      .map((part) => encodeURIComponent(part).replaceAll('(', '%28').replaceAll(')', '%29'))
+      .join('/');
+    return '[' + path.replace(/[\\\[\]]/g, '\\$&') + '](' + target + ')';
+  }
   const lines = [
     '# ' + p.name + ' · 项目复盘',
     '',
@@ -723,12 +851,15 @@ function review() {
     ...agenda.value.appointments.map((e) => '- ' + calendarLabel(e.key)),
     '',
     '## 资料',
-    ...notes.value.filter((n) => p.notes.includes(n.id!)).map((n) => '- ' + n.path),
-    ...p.files.map((s) => '- ' + s),
+    ...notes.value
+      .filter((n) => p.notes.includes(n.id!))
+      .map((n) => '- ' + (store ? sourceLink(n.path) : n.path)),
+    ...p.files.map((s) => '- ' + (store ? sourceLink(s) : s)),
     '',
     '## 工作记录',
     ...logs.value.map((l) => '- ' + l.at.slice(0, 10) + ' ' + l.text),
   ];
+  if (store) return saveRecord('项目复盘', lines.slice(1).join('\n').trim());
   download(new Blob([lines.join('\n')], { type: 'text/markdown' }), p.name + '-复盘.md');
 }
 </script>
@@ -880,13 +1011,27 @@ function review() {
           <summary>项目管理</summary>
           <div class="ui-toolbar">
             <button @click="openPrompt('rename')">重命名项目</button>
-            <button @click="review">导出项目复盘</button>
+            <button :disabled="writing || saving || dirty || !!pendingRecord" @click="review(true)">
+              保存复盘笔记
+            </button>
+            <button @click="review(false)">导出项目复盘</button>
             <button @click="complete">
               {{ project.completedAt ? '重新开启项目' : '完成项目' }}
             </button>
             <button @click="archive">{{ project.archivedAt ? '恢复项目' : '归档项目' }}</button>
           </div>
         </details>
+      </div>
+      <p v-if="recordError" role="alert">{{ recordError }}</p>
+      <div v-if="pendingRecord" class="project-pending" role="status">
+        {{ pendingRecord.noteId ? '原文已保存，待确认关联。' : '笔记创建结果待核对。' }}
+        <button
+          :disabled="writing || dirty || saving"
+          @click="saveRecord(pendingRecord.kind, pendingRecord.markdown)"
+        >
+          核对原笔记请求
+        </button>
+        <button :disabled="writing || saving" @click="clearRecord">停止核对</button>
       </div>
       <div v-if="receipt" class="project-pending" role="status">
         <span
@@ -942,9 +1087,10 @@ function review() {
                 ><input
                   type="checkbox"
                   v-model="project.notes"
+                  :disabled="logNotes.has(e.id!)"
                   :value="e.id"
                   @change="emit('save')"
-                />{{ e.path }}</label
+                />{{ e.path }}{{ logNotes.has(e.id!) ? ' · 在日志中管理' : '' }}</label
               >
             </section>
             <section>
@@ -963,7 +1109,36 @@ function review() {
               >
             </section>
             <section>
-              <h3>任务</h3>
+              <h3>To Doo 清单</h3>
+              <p>关联后自动汇总清单中的任务。解除关联不修改任务。</p>
+              <label
+                v-for="item in todo?.lists.filter(
+                  (l) =>
+                    !l.deletedAt && !l.archivedAt && matches(l.name, linkedLists.includes(l.id)),
+                )"
+                :key="item.id"
+              >
+                <input
+                  type="checkbox"
+                  v-model="linkedLists"
+                  :value="item.id"
+                  :disabled="!linkedLists.includes(item.id) && linkedLists.length >= 100"
+                  @change="emit('save')"
+                />{{ item.name }}
+              </label>
+              <button
+                v-for="id in linkedLists.filter(
+                  (id) => todo && !taskLists.some((item) => item.id === id),
+                )"
+                :key="id"
+                @click="
+                  linkedLists = linkedLists.filter((item) => item !== id);
+                  emit('save');
+                "
+              >
+                解除失效清单关联
+              </button>
+              <h3>单独关联的任务</h3>
               <label
                 v-for="t in todo?.tasks
                   .filter((t) => matches(t.title, project.tasks.includes(t.id)))
@@ -1053,7 +1228,8 @@ function review() {
           </p>
         </section>
         <section v-show="pane === '概览' || pane === '行动'" class="tile">
-          <h3>任务</h3>
+          <h3>任务 · {{ tasks.length }}</h3>
+          <p v-if="linkedLists.length === 1">新建关联任务会加入所选清单。</p>
           <p v-if="!tasks.length">暂无关联任务</p>
           <div
             v-if="taskLists.length"
@@ -1129,8 +1305,8 @@ function review() {
             </label>
           </details>
           <div v-if="template.job === 'ask'" class="line">
-            <label><input type="checkbox" v-model="includeTasks" />项目任务与时间块</label>
-            <label><input type="checkbox" v-model="includeJournal" />手写工作日志</label>
+            <label><input type="checkbox" v-model="includeTasks" />单独关联的任务与时间块</label>
+            <label><input type="checkbox" v-model="includeJournal" />日志条目与旧日志正文</label>
           </div>
           <textarea
             v-model="question"
@@ -1153,15 +1329,21 @@ function review() {
             /></label>
             <button v-if="journalDay" @click="journalDay = ''">全部日期</button>
           </div>
+          <p>新日志与项目复盘保存为收集箱中的 Markdown 原文。原有日志仍可修改。</p>
           <form class="line" @submit.prevent="log">
-            <input
+            <textarea
+              rows="3"
               ref="logInput"
               aria-label="工作日志内容"
               v-model="text"
               maxlength="16384"
               placeholder="记录进展、问题或经验"
               required
-            /><button class="accent" :disabled="!text.trim()">
+            ></textarea
+            ><button
+              class="accent"
+              :disabled="!text.trim() || writing || !!pendingRecord || saving || dirty"
+            >
               {{ editedLog ? '保存日志修改' : '添加日志' }}
             </button>
             <button v-if="journalDirty" type="button" @click="cancelLog">放弃输入</button>
@@ -1170,7 +1352,19 @@ function review() {
             <p>
               <time>{{ day(l.at) }}</time> {{ l.text }}
             </p>
-            <button v-if="l.manual" @click="editLog(l)">编辑日志</button>
+            <template v-if="l.noteId">
+              <button
+                v-if="notes.some((item) => item.id === l.noteId)"
+                @click="emit('open', l.noteId)"
+              >
+                打开原文
+              </button>
+              <small v-else>原文暂不可用</small>
+              <button :disabled="writing || saving || dirty" @click="detachLog(l.noteId)">
+                解除关联
+              </button>
+            </template>
+            <button v-else-if="l.manual" @click="editLog(l)">编辑日志</button>
           </div>
           <p v-if="!visibleLogs.length">暂无工作记录</p>
         </section>
@@ -1244,8 +1438,10 @@ function review() {
 .project-bottom.single .tile {
   max-height: none;
 }
-.project-bottom form input[aria-label] {
-  min-width: 130px;
+.project-bottom form textarea {
+  flex: 1 1 240px;
+  min-width: 0;
+  resize: vertical;
 }
 .project-log,
 .project-pending {
@@ -1324,6 +1520,14 @@ function review() {
     font-size: 14px;
     flex: 1 0 auto;
     padding-inline: 6px;
+  }
+  .project-view .project-actions .project-management[open] {
+    flex: 1 0 100%;
+  }
+  .project-view .project-management[open] .ui-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
   }
   .project-view .project-management > summary {
     min-height: 30px;

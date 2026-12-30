@@ -1,3 +1,4 @@
+import * as listMove from '../apps/web/to-doo-list-move';
 import { readFileSync } from 'node:fs';
 import { compileScript, parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
@@ -107,6 +108,7 @@ function component(path: string, request: (...args: any[]) => Promise<any>) {
       if (id === '../preferences') return { resolvedTheme: Vue.ref('light') };
       if (id === '../ant-design') return { toDooAntTheme: () => ({}) };
       if (id === '../platform-theme') return platformTheme;
+      if (id === '../to-doo-list-move') return listMove;
       if (id === 'ant-design-vue' || id.endsWith('.vue') || id.endsWith('.css')) return {};
       throw Error('Unexpected component dependency: ' + id);
     },

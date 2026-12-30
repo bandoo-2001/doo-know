@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { asyncPanel } from '../../async-panel';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { Button as AButton } from 'ant-design-vue';
 import Icon from '../Icon.vue';
-import type { SettingsSection } from '../../../../shared/settings-contracts';
+import type { MediaSource } from '../../studio/media-source';
+import type { LibraryTab, SettingsSection } from '../../../../shared/settings-contracts';
 import { settingsSections } from '../../settings';
 const EditorSettings = asyncPanel(() => import('./EditorSettings.vue'));
 const LibrarySettings = asyncPanel(() => import('./LibrarySettings.vue'));
@@ -15,6 +16,12 @@ const MCPSettings = asyncPanel(() => import('./MCPSettings.vue'));
 const AccountSettings = asyncPanel(() => import('./AccountSettings.vue'));
 const AboutSettings = asyncPanel(() => import('./AboutSettings.vue'));
 const StatusSettings = asyncPanel(() => import('./StatusSettings.vue'));
+const libraryTab = defineModel<LibraryTab>('libraryTab', { default: 'files' });
+const library = ref<InstanceType<typeof LibrarySettings>>();
+defineExpose({
+  hasUnsavedChanges: () => !!library.value?.hasUnsavedChanges(),
+  requestLeave: () => library.value?.requestLeave() !== false,
+});
 const props = defineProps<{
   section: SettingsSection;
   username: string;
@@ -28,6 +35,8 @@ const emit = defineEmits<{
   'open-thread': [id: string];
   logout: [];
   'open-note': [id: string];
+  'open-file': [id: string, page?: number];
+  recognize: [source: MediaSource];
   'preferences-changed': [];
   changed: [];
 }>();
@@ -73,6 +82,10 @@ const heading = computed(
     />
     <LibrarySettings
       v-else-if="section === 'library'"
+      ref="library"
+      v-model="libraryTab"
+      @open-file="(id, page) => emit('open-file', id, page)"
+      @recognize="emit('recognize', $event)"
       @open-git="emit('settings', 'git')"
       @open-note="emit('open-note', $event)"
       @changed="emit('changed')"

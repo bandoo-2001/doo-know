@@ -24,6 +24,8 @@ const projects = computed(
   () => shortcuts?.catalog.value.filter((entry) => entry.kind === '项目') ?? [],
 );
 const notes = computed(() => props.entries.filter((n) => n.type === 'note' && n.id));
+const topic = ref(''),
+  reviewOnly = ref(false);
 const schedules = computed(() => props.config?.preferences.schedules ?? []);
 const q = ref(''),
   from = ref(''),
@@ -38,11 +40,22 @@ const rows = ref<AiHistoryHit[]>([]),
   selected = ref('');
 const filtering = computed(
   () =>
-    !!(q.value.trim() || from.value || until.value || project.value || note.value || plan.value),
+    !!(
+      q.value.trim() ||
+      from.value ||
+      until.value ||
+      project.value ||
+      note.value ||
+      plan.value ||
+      topic.value ||
+      reviewOnly.value
+    ),
 );
 const pattern = computed(() => searchHighlightPattern(q.value.trim()));
 let controller: AbortController | undefined;
 function reset() {
+  topic.value = '';
+  reviewOnly.value = false;
   q.value = from.value = until.value = plan.value = project.value = note.value = '';
 }
 function dateBound(day: string, next = false) {
@@ -81,6 +94,8 @@ async function search(append = false) {
         project: project.value || undefined,
         note: note.value || undefined,
         plan: plan.value || undefined,
+        topic: topic.value || undefined,
+        pending: reviewOnly.value || undefined,
         offset: append ? rows.value.length : 0,
       },
       { signal: current.signal },
@@ -95,7 +110,7 @@ async function search(append = false) {
   }
 }
 watch(
-  [q, from, until, project, note, plan],
+  [q, from, until, project, note, plan, topic, reviewOnly],
   (_, __, cleanup) => {
     controller?.abort();
     rows.value = [];
@@ -130,8 +145,15 @@ defineExpose({ refresh: () => search() });
       <button v-if="filtering" class="ai-link" @click="reset">清除筛选</button>
     </div>
     <details :open="!!initialPlan">
-      <summary>项目、日期、引用笔记和定时计划</summary>
+      <summary>项目、日期、引用笔记、定时计划与待核对</summary>
       <div class="finder-fields">
+        <label
+          >学习专题<select aria-label="筛选学习专题" v-model="topic">
+            <option value="">全部专题</option>
+            <option v-for="n in notes" :key="n.id" :value="n.id">{{ n.path }}</option>
+          </select></label
+        >
+        <label class="ai-check"><input type="checkbox" v-model="reviewOnly" />只看待核对</label>
         <label
           >项目<select aria-label="会话项目" v-model="project">
             <option value="">全部项目</option>
@@ -185,7 +207,7 @@ defineExpose({ refresh: () => search() });
           >
             {{ selected === item.turnId ? '收起预览' : '预览回答' }}
           </button>
-          <button class="ai-link" :disabled="busy||pending" @click="emit('locate', item)">
+          <button class="ai-link" :disabled="busy || pending" @click="emit('locate', item)">
             定位回答
           </button>
         </div>

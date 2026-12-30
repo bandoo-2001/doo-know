@@ -3,6 +3,21 @@ import type { ToDooSnapshot, ToDooDateTime } from '../../../shared/to-doo-contra
 import { toDooDisplayTime } from '../to-doo-workbench';
 
 export type Project = Studio['projects'][number];
+// List membership is resolved from the current To Doo snapshot. Do not write
+// expanded task IDs into projects or silently expand the assistant's context.
+export function projectTaskIds(
+  project: Pick<Project, 'tasks' | 'listIds'>,
+  tasks: ToDooSnapshot['tasks'] = [],
+) {
+  const ids = new Set(project.tasks);
+  if (project.listIds?.length) {
+    const lists = new Set(project.listIds);
+    for (const task of tasks)
+      if (!task.deletedAt && !task.archivedAt && task.listId && lists.has(task.listId))
+        ids.add(task.id);
+  }
+  return ids;
+}
 export type ScheduleLink = {
   key: string;
   date: string;
@@ -59,7 +74,7 @@ export function calendarLinks(data?: ToDooSnapshot): ScheduleLink[] {
 
 export function projectAgenda(project: Project, data?: ToDooSnapshot, links = calendarLinks(data)) {
   const explicit = new Set(project.calendar || []),
-    tasks = new Set(project.tasks);
+    tasks = projectTaskIds(project, data?.tasks);
   const appointments = links.filter(
     (item) => explicit.has(item.key) || (item.task && tasks.has(item.task)),
   );
@@ -127,7 +142,7 @@ export async function loadAgendaLinks(
     params.set('kinds', 'timeBlock,calendarEvent');
     const extra = await request('/api/to-doo/state?' + params);
     if (extra.datasetId !== data.datasetId || extra.version !== data.version)
-      throw Error('日历已变化，请刷新工作台后重新选择。');
+      throw Error('日历已变化，请刷新后重新选择。');
     if (extra.page?.truncated) throw Error('当天日程超过单页上限，请在 To Doo 日历中核对。');
     for (const b of extra.timeBlocks) blocks.set(b.id, b);
     for (const e of extra.calendarEvents) events.set(e.id, e);

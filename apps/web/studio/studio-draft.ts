@@ -1,18 +1,12 @@
 import { studioSchema, type Studio } from '../../../shared/studio';
 import { applyChanges, studioDelta } from '../../../shared/studio-changes';
-import type { DeferredTables } from '../../../shared/studio';
 
 type Item = { id: string };
-type Target =
-  | { kind: 'databases' | 'projects' | 'reading' | 'edges' }
-  | { kind: 'tables'; database: string }
-  | { kind: 'rows'; database: string; table: string };
+type Target = { kind: 'projects' | 'reading' | 'edges' };
 type Edit = {
   id: string;
   before?: Item;
   after?: Item;
-  // Only the parent metadata changed. Both sides inherit unchanged children.
-  metadata?: boolean;
 };
 type Change = {
   target: Target;
@@ -24,7 +18,6 @@ export type PendingStudio = {
   scope: string;
   version: number;
   changes: Change[];
-  layout?: { before: Studio['layout']; after: Studio['layout'] };
 };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const invalid = (): never => {
@@ -38,24 +31,13 @@ export function makePending(
   data: Studio,
 ): PendingStudio {
   const changes: Change[] = [];
-  function collect<T extends Item>(
-    target: Target,
-    prev: T[],
-    next: T[],
-    split?: (a: T, b: T) => [Item, Item],
-  ) {
+  function collect(target: Target, prev: Item[], next: Item[]) {
     const left = new Map(prev.map((item) => [item.id, item]));
     const right = new Map(next.map((item) => [item.id, item]));
     const edits: Edit[] = [];
     for (const [id, current] of right) {
       const old = left.get(id);
-      if (!old) {
-        edits.push({ id, after: current });
-        continue;
-      }
-      const [before, after] = split ? split(old, current) : [old, current];
-      if (!same(before, after))
-        edits.push({ id, before, after, ...(split ? { metadata: true } : {}) });
+      if (!same(old, current)) edits.push({ id, before: old, after: current });
     }
     for (const [id, old] of left) if (!right.has(id)) edits.push({ id, before: old });
     const before = [...left.keys()],
@@ -65,28 +47,13 @@ export function makePending(
     if (edits.length || !simple)
       changes.push({ target, edits, ...(simple ? {} : { order: { before, after } }) });
   }
-  collect({ kind: 'databases' }, base.databases, data.databases, (old, db) => {
-    collect({ kind: 'tables', database: db.id }, old.tables, db.tables, (prior, table) => {
-      collect({ kind: 'rows', database: db.id, table: table.id }, prior.rows, table.rows);
-      const { rows: _a, ...a } = prior,
-        { rows: _b, ...b } = table;
-      return [a, b];
-    });
-    return [
-      { id: old.id, name: old.name },
-      { id: db.id, name: db.name },
-    ];
-  });
   for (const kind of ['projects', 'reading', 'edges'] as const)
-    collect<Item>({ kind }, base[kind], data[kind]);
+    collect({ kind }, base[kind], data[kind]);
   return {
     format: 2,
     scope,
     version,
     changes,
-    ...(!same(base.layout, data.layout)
-      ? { layout: { before: base.layout, after: data.layout } }
-      : {}),
   };
 }
 
@@ -95,25 +62,16 @@ function entries(studio: Studio, target: Target): Item[] {
     case 'projects':
     case 'edges':
     case 'reading':
-    case 'databases':
       return studio[target.kind];
-    case 'tables':
-    case 'rows': {
-      const tables = studio.databases.find((item) => item.id === target.database)?.tables;
-      if (!tables) return invalid();
-      if (target.kind === 'tables') return tables;
-      return tables.find((item) => item.id === target.table)?.rows ?? invalid();
-    }
     default:
       return invalid();
   }
 }
 
 // Overlay only the touched records on a freshly read server snapshot. Untouched
-// rows, including remotely inserted ones, are identical on both sides of rebase.
+// items, including remotely inserted ones, are identical on both sides of rebase.
 function restore(server: Studio, saved: PendingStudio, side: 'before' | 'after'): Studio {
   const data = structuredClone(server);
-  if (saved.layout) data.layout = saved.layout[side];
   for (const { target, edits, order } of saved.changes) {
     const dest = entries(data, target);
     const map = new Map(dest.map((item) => [item.id, item]));
@@ -124,11 +82,7 @@ function restore(server: Studio, saved: PendingStudio, side: 'before' | 'after')
         continue;
       }
       if (item.id !== edit.id) return invalid();
-      if (edit.metadata) {
-        const original = map.get(item.id);
-        if (!original) return invalid();
-        map.set(item.id, { ...original, ...item });
-      } else map.set(item.id, item);
+      map.set(item.id, item);
     }
     const result: Item[] = [];
     for (const id of order?.[side] || []) {
@@ -151,15 +105,15 @@ export function restorePending(scope: string, server: Studio, raw: string) {
       version: saved.version as number,
       original: restore(server, saved, 'before'),
       draft: restore(server, saved, 'after'),
-      deferred: undefined,
     };
   }
   // Read the preceding full-snapshot format once and upgrade on the next write.
-  const original = studioSchema.parse(saved.baseline);
+  // Only the active sections belong in a restored baseline. Changes themselves
+  // stay strict so edits to a retired section remain available for download.
+  const original = studioSchema.strip().parse(saved.baseline);
   return {
     version: saved.version as number,
     original,
     draft: applyChanges(original, studioDelta.parse(saved.changes)),
-    deferred: saved.deferred as DeferredTables | undefined,
   };
 }

@@ -130,8 +130,7 @@ it('protects only active workspace references and refuses unknown workspace stat
   const path = '00-Inbox/linked.txt';
   await x.add(path);
   const selected = await x.inspect(path);
-  const field = randomUUID(),
-    ref = 'file-' + digest(path);
+  const ref = 'file-' + digest(path);
   await x.change((data) => {
     data.projects.push({
       id: randomUUID(),
@@ -140,21 +139,6 @@ it('protects only active workspace references and refuses unknown workspace stat
       tasks: [],
       files: [path],
       journal: [],
-    });
-    data.databases.push({
-      id: randomUUID(),
-      name: '轻应用',
-      tables: [
-        {
-          id: randomUUID(),
-          name: '附件',
-          fields: [
-            { id: field, name: '资源', kind: '附件', options: '', initial: '', required: false },
-          ],
-          rows: [{ id: randomUUID(), cells: { [field]: path } }],
-          views: [],
-        },
-      ],
     });
     data.reading.push({ id: randomUUID(), name: '阅读', progress: 0, quotes: [], source: ref });
     data.edges.push({
@@ -169,16 +153,6 @@ it('protects only active workspace references and refuses unknown workspace stat
   expect((await x.move(selected)).json().error).toContain('项目');
   await x.change((data) => {
     data.projects = [];
-  });
-  expect((await x.move(selected)).json().error).toContain('数据表');
-  await x.change((data) => {
-    const t = data.databases[0].tables[0];
-    t.fields[0].initial = path;
-    t.rows = [];
-  });
-  expect((await x.cleanup(selected)).json().error).toContain('数据表');
-  await x.change((data) => {
-    data.databases = [];
   });
   expect((await x.move(selected)).json().error).toContain('阅读');
   await x.change((data) => {

@@ -90,7 +90,7 @@ watch(
     :controls="controls"
     :min="minimum"
     :max="limit"
-    :default-width="defaultWidth"
+    :default-size="defaultWidth"
     :aria-valuetext="width + ' 像素'"
     title="拖动或使用左右方向键调整清单宽度，双击或按回车恢复默认"
     @commit="commit"

@@ -491,14 +491,7 @@
   right: 16px;
 }
 
-/* Keep related dates together without changing the crop of gallery cards. */
-.todo-anniversary-collection {
-  width: min(100%, calc(var(--todo-date-columns) * 292px));
-  margin-inline: auto;
-}
-.todo-anniversary-collection.has-single-date {
-  width: min(100%, 920px);
-}
+/* Auto-fill keeps the gallery aligned with the module heading, including sparse groups. */
 .todo-anniversary-collection.has-single-date .todo-anniversaries {
   grid-template-columns: minmax(0, 1fr);
 }

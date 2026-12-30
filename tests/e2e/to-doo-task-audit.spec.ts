@@ -30,11 +30,15 @@ test('board scope remains visible and column creation saves initial status and c
     entity: { name: '审查任务清单 ' + suffix },
   });
   await page.goto('/?view=apps&app=to-doo&appSection=board&list=' + list.ids[0]);
-  await expect(app(page).locator('.todo-page h1')).toContainText('审查任务清单');
+  const scope = app(page).locator('.todo-page-heading .todo-view-scope');
+  await expect(app(page).getByRole('heading', { level: 1, name: '看板' })).toBeVisible();
+  await expect(scope).toHaveAccessibleName('任务范围 · 审查任务清单 ' + suffix);
+  await expect(scope).toBeInViewport({ ratio: 1 });
   await selectToDooQuickView(page, '今天');
   await expect.poll(() => new URL(page.url()).searchParams.get('appSection')).toBe('tasks');
   await selectToDooTaskView(page, '看板');
-  await expect(app(page).locator('.todo-page h1')).toContainText('今天');
+  await expect(scope).toHaveAccessibleName('任务范围 · 今天');
+  await expect(scope).toBeInViewport({ ratio: 1 });
   const doing = app(page)
     .locator('.todo-board-column')
     .filter({ has: page.getByRole('heading', { name: '进行中', exact: true }) });

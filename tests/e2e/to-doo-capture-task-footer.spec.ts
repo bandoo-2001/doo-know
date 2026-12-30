@@ -91,7 +91,11 @@ test('note capture keeps footer actions reachable and submits its associated for
       };
     });
     expect(metrics.top).toBeGreaterThanOrEqual(0);
-    expect(metrics.top).toBe(size.width > 600 ? 40 : 12);
+    if (size.width > 600) expect(metrics.top).toBe(40);
+    else {
+      expect(metrics.top).toBeGreaterThanOrEqual(10);
+      expect(Math.abs(metrics.top - (metrics.height - metrics.bottom))).toBeLessThanOrEqual(1);
+    }
     expect(metrics.bottom).toBeLessThanOrEqual(metrics.height);
     expect(metrics.left).toBeGreaterThanOrEqual(0);
     expect(metrics.right).toBeLessThanOrEqual(metrics.width);

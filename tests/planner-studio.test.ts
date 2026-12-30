@@ -1,3 +1,4 @@
+import { habitInsight, habitTrend } from '../apps/web/to-doo-habit-insights';
 import { describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { createFixture, loginFixtureOwner } from './support/fixture';
@@ -11,8 +12,6 @@ import {
   planningRows,
   workload,
   projectWorkload,
-  habitInsight,
-  habitTrend,
   calendarBusy,
   dayOffset,
   formatTime,
@@ -231,7 +230,7 @@ describe('workbench calendar projection', () => {
     expect(insight.remaining).toBe(75);
     expect(insight.recordedStreak).toBe(2);
     expect(insight.estimate).toBeLessThan(120);
-    expect(habitTrend(data({ habitEntries: entries }), 'h', day).recent).toBe(2);
+    expect(habitTrend(entries, 'h', day).recent).toBe(2);
   });
 });
 

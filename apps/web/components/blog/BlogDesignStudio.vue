@@ -3,10 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { BlogWorkbench } from '../../blog-workbench';
 import { useBlogSavebar } from '../../blog-savebar';
 import BlogDesignAppearance from './BlogDesignAppearance.vue';
-import BlogDesignLinks from './BlogDesignLinks.vue';
-import BlogDesignModules from './BlogDesignModules.vue';
 import BlogDesignCollections from './BlogDesignCollections.vue';
-import BlogDesignProjects from './BlogDesignProjects.vue';
 import BlogPreviewViewport from './BlogPreviewViewport.vue';
 import '../../blog-studio-admin.css';
 const props = defineProps<{ model: BlogWorkbench }>();
@@ -99,10 +96,7 @@ function onPreviewBackdrop(event: MouseEvent) {
 
 const tabs = [
   ['appearance', '主题与个人资料', '主题'],
-  ['modules', '首页模块', '模块'],
   ['collections', '专题合集', '专题'],
-  ['links', '导航与链接', '导航'],
-  ['projects', '项目作品', '作品'],
 ];
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(
@@ -144,7 +138,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
       <div>
         <span class="blog-eyebrow">主页设计</span>
         <h2 id="blog-design-title">装修主页</h2>
-        <p>选择主题、编排内容，预览你的下一版主页。</p>
+        <p>设置主题和个人资料，整理专题阅读顺序。</p>
       </div>
       <div class="blog-studio-heading-actions">
         <slot />
@@ -232,20 +226,28 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
             :design="state.design"
             :upload="upload"
           />
-          <BlogDesignModules v-else-if="tab === 'modules'" :modules="state.design.modules" />
           <BlogDesignCollections
             v-else-if="tab === 'collections'"
             :collections="state.design.collections"
             :posts="state.dashboard?.posts || []"
           />
-          <template v-else-if="tab === 'links'"
-            ><BlogDesignLinks title="站点导航" :links="state.design.navigation" /><BlogDesignLinks
-              title="社交链接"
-              :links="state.design.socialLinks" /><BlogDesignLinks
-              title="友情链接"
-              :links="state.design.friendLinks"
-          /></template>
-          <BlogDesignProjects v-else-if="tab === 'projects'" :projects="state.design.projects" />
+          <details
+            v-if="
+              tab === 'appearance' &&
+              state.design.modules.some((m) => ['projects', 'links'].includes(m.kind))
+            "
+          >
+            <summary>旧版展示内容</summary>
+            <p>已有内容保留，可按需停止展示，发布主页后生效。</p>
+            <label
+              v-for="item in state.design.modules.filter((m) =>
+                ['projects', 'links'].includes(m.kind),
+              )"
+              :key="item.id"
+            >
+              <input type="checkbox" v-model="item.enabled" />{{ item.title }}
+            </label>
+          </details>
           <div ref="studioSavebar" class="blog-studio-savebar">
             <div v-if="state.designError" class="blog-alert error blog-save-feedback" role="alert">
               {{ state.designError }}

@@ -32,6 +32,17 @@ function fixture(afterRender: () => Promise<unknown> = async () => {}) {
 }
 
 describe('editor view requests', () => {
+  it.each(['edit', 'split'] as const)(
+    'restores a search bookmark from preview to %s in source-only mode',
+    async (mode) => {
+      const f = fixture();
+      Object.assign(f.state, { kind: 'source', mode: 'preview' });
+      f.session.setSelection({ anchor: 2, head: 2, affinity: 'after' });
+      await f.views.select({ mode });
+      expect(f.focused()).toMatchObject({ anchor: 2, head: 2 });
+      expect(f.state.mode).toBe(mode);
+    },
+  );
   it('cancels a queued child-editor focus when a newer view is selected', async () => {
     const session = createEditorSession({ noteId: 'own', generation: 1, markdown: '正文' });
     const state: EditorViewState = { kind: 'document', mode: 'edit' };

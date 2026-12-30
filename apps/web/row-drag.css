@@ -1,0 +1,43 @@
+.row-drag-icon {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+  pointer-events: auto;
+}
+@media (any-pointer: coarse) {
+  /* Increase the hit area without increasing the icon column or row height. */
+  :is(.tree-select, .folder-entry-open, .todo-nav-list-select) > .row-drag-icon {
+    box-sizing: content-box;
+    padding: 8px 4px;
+    margin: -8px -4px;
+  }
+}
+body.row-dragging,
+body.row-dragging * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+.row-drag-source {
+  opacity: 0.43;
+}
+.row-drag-hint {
+  position: fixed;
+  z-index: 4000;
+  pointer-events: none;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  max-width: min(390px, calc(100vw - 40px));
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 7px 12px;
+  border-radius: 7px;
+  box-shadow: 0 4px 16px #14244230;
+  background: var(--blue);
+  color: white;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.row-drag-hint.blocked {
+  background: #914038;
+}

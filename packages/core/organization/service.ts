@@ -13,13 +13,13 @@ import { requireScope, canAccessPath, checkTokenCutoff } from '../agent/auth.js'
 import { currentPrincipalPolicy } from '../agent/config.js';
 import { projectPermissionPrincipal, intersectPermissionPolicies, resourceContains } from '../auth/permissions.js';
 import { fail, KnowledgeError } from '../knowledge/errors.js';
-import { beginOperation, sha256 } from '../knowledge/operations.js';
+import { beginOperation, operationError, sha256 } from '../knowledge/operations.js';
 import { decodeCursor, signCursor } from '../agent/budgets.js';
 import { workspaceExclusive, workspaceWriteSync, workspaceProcess, processIsAlive, assertOrganizationReadable } from '../workspace/gate.js';
 import { migrateOrganization } from './schema.js';
 import { syncDirectoryCatalog, libraryIdentity, resolveDirectory, directoryByPath } from './catalog.js';
 import { prepareOrganization, revalidateManifest, requireOrganization, checkPermissions, organizationLimits, evidence, readBody, inventory, sameIdentity, sameEvidence, type OrganizationManifest, type Change } from './plan.js';
-import { rewriteLibraryReferences } from './references.js';
+import { ReferenceRewriteError, rewriteLibraryReferences } from './references.js';
 import { planDiagramRelocation, type DiagramRelocation } from '../knowledge/diagram-relocation.js';
 import { organizationResponseFits, assertOrganizationReceiptFits } from './response-budget.js';
 import { stageOrganization, commitOrganization, journalDirectory, outputInventory } from './journal.js';
@@ -221,6 +221,8 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
     if (row.status === 'awaiting_preview') {
       previewRequired = diagramOperationPreviewNeeds(config, db, p, { operationId: row.id });
     }
+    const failure = row.error ? operationError(row.error) : undefined;
+    const reference = failure?.code === 'UNSUPPORTED_REFERENCE' ? failure.reference : undefined;
     return {
       ...(previewRequired ? { previewRequired } : {}),
       operationId: row.id,
@@ -228,11 +230,12 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
       kind: row.kind,
       status: row.status,
       ...(result ? { result } : {}),
-      ...(row.error
+      ...(failure
         ? {
             error: {
-              code: previewRequired ? 'DIAGRAM_PREVIEW_REQUIRED' : row.error,
+              code: previewRequired ? 'DIAGRAM_PREVIEW_REQUIRED' : failure.code,
               retryable: row.status === 'needs_reconciliation',
+              ...(reference && canAccessPath(p, reference.sourcePath) ? { reference } : {}),
             },
           }
         : {}),
@@ -321,12 +324,14 @@ export function organizationService(config: AppConfig, db: AppDatabase, notes: N
         : ['committing', 'needs_reconciliation'].includes(status)
           ? 'needs_reconciliation'
           : 'failed';
-    const storedError = preview
+    const storedError = preview || error instanceof ReferenceRewriteError
       ? JSON.stringify({
           status: 409,
           retryable: false,
           code,
-          details: (error as KnowledgeError).details,
+          ...(error instanceof ReferenceRewriteError
+            ? { reference: error.reference }
+            : { details: (error as KnowledgeError).details }),
         })
       : code;
     db.transaction(() => {

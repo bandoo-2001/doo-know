@@ -1,77 +1,55 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { calendarLinks, projectAgenda, loadAgendaLinks } from './project-agenda';
-import type { TreeEntry } from '../../../shared/contracts';
 import type { StudioSnapshot } from '../../../shared/studio';
 import type { ToDooSnapshot } from '../../../shared/to-doo-contracts';
 import { api } from '../api';
-import { liveMarkers, livePageSize, miniLinks, savedViewRows, viewPage } from './mini';
-const props = defineProps<{ content: string; tree?: TreeEntry[] }>();
+
+function liveMarkers(content: string) {
+  const markers = new Map<string, { key: string; id: string }>();
+  let fence = '';
+  for (const line of content.split(/\r?\n/)) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (close?.startsWith(fence)) fence = '';
+      continue;
+    }
+    fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] || '';
+    if (fence) continue;
+    const token = /^ {0,3}\{\{项目:([a-f0-9-]{36})\}\}[ \t]*$/.exec(line);
+    if (!token) continue;
+    const key = line.trim();
+    markers.set(key, { key, id: token[1] });
+  }
+  return Array.from(markers.values());
+}
+
+const props = defineProps<{ content: string }>();
 const studio = ref<StudioSnapshot>(),
   tasks = ref<ToDooSnapshot>(),
   error = ref(''),
   loading = ref(false),
-  group = ref(0),
-  pages = ref<Record<string, number>>({});
+  group = ref(0);
 const markers = computed(() => liveMarkers(props.content));
 const visible = computed(() => markers.value.slice(group.value * 8, (group.value + 1) * 8));
-const targets = computed(() => {
-  const data = studio.value?.data;
-  const tables = data?.databases.flatMap((db) => db.tables) || [];
-  return visible.value.map((marker) => {
-    const matches = marker.kind === '数据库' ? tables.filter((t) => t.id === marker.id) : [];
-    return {
-      marker,
-      table: matches.length === 1 ? matches[0] : undefined,
-      project: marker.kind === '项目' ? data?.projects.find((p) => p.id === marker.id) : undefined,
-    };
-  });
-});
-const catalogue = computed(() => {
-  const files = new Set<string>();
-  const links = (tasks.value?.tasks || []).map((t) => ({
-    id: 'task:' + t.id,
-    title: '任务 · ' + t.title,
-  }));
-  function visit(tree: TreeEntry[]) {
-    for (const entry of tree) {
-      if (entry.type === 'folder') visit(entry.children || []);
-      else {
-        if (entry.type !== 'note') files.add(entry.path);
-        if (entry.id)
-          links.push({
-            id: (entry.type === 'note' ? 'note:' : 'file:') + entry.id,
-            title: entry.path,
-          });
-      }
-    }
-  }
-  visit(props.tree || []);
-  return { files, links: miniLinks(studio.value?.data.databases || [], links) };
-});
-const calendar = computed(() => calendarLinks(tasks.value));
-const views = computed(() =>
-  targets.value.map(({ marker, table, project }) => ({
+const targets = computed(() =>
+  visible.value.map((marker) => ({
     marker,
-    table,
+    project: studio.value?.data.projects.find((project) => project.id === marker.id),
+  })),
+);
+const calendar = computed(() => calendarLinks(tasks.value));
+const blocks = computed(() =>
+  targets.value.map(({ marker, project }) => ({
+    marker,
     project,
     agenda:
       project && tasks.value ? projectAgenda(project, tasks.value, calendar.value) : undefined,
-    saved: table
-      ? savedViewRows(table, marker.view, catalogue.value.links, catalogue.value.files)
-      : undefined,
   })),
-);
-const blocks = computed(() =>
-  views.value.map((item) => {
-    const count = Math.ceil((item.saved?.total || 0) / livePageSize);
-    const page = Math.min(pages.value[item.marker.key] || 0, Math.max(0, count - 1));
-    return { ...item, page, count, groups: item.saved ? viewPage(item.saved, page) : [] };
-  }),
 );
 let epoch = 0;
 function refreshTasks() {
-  if (visible.value.some((m) => m.kind === '项目') || tasks.value) void load();
+  if (visible.value.length) void load();
 }
 onMounted(() => {
   window.addEventListener('dooknow-to-doo-changed', refreshTasks);
@@ -87,24 +65,13 @@ async function load() {
   studio.value = undefined;
   tasks.value = undefined;
   error.value = '';
-  pages.value = {};
   loading.value = !!visible.value.length;
   if (!loading.value) return;
   try {
     const state = await api<StudioSnapshot>('/api/studio');
     if (epoch !== pass) return;
     studio.value = state;
-    if (
-      targets.value.some(
-        ({ project, table }) =>
-          project ||
-          table?.fields.some(
-            (field) =>
-              field.kind === '关联' &&
-              table.rows.some((r) => r.cells[field.id]?.startsWith('task:')),
-          ),
-      )
-    ) {
+    if (targets.value.some(({ project }) => project)) {
       const data = await api<ToDooSnapshot>(
         '/api/to-doo/state?kinds=task,occurrence,timeBlock,calendarEvent&limit=1000',
       );
@@ -143,47 +110,8 @@ watch(() => visible.value.map((m) => m.key).join(), load, { immediate: true });
     <p v-if="loading">正在载入动态内容…</p>
     <p v-if="tasks?.page?.truncated">任务关联仅包含已载入的任务。</p>
     <template v-if="studio && !loading">
-      <section
-        v-for="{ marker, table, saved, project, agenda, groups, page, count } in blocks"
-        :key="marker.key"
-      >
-        <template v-if="table && saved">
-          <strong
-            >{{ table.name }} · {{ marker.view ? saved.view.name : '整表' }} ·
-            {{ saved.view.mode }} · {{ saved.total }} 条</strong
-          >
-          <p v-if="!saved.total">没有匹配记录</p>
-          <div v-for="bucket in groups" :key="bucket.key">
-            <h4 v-if="bucket.label">{{ bucket.label }}</h4>
-            <table v-if="saved.view.mode === '表格'">
-              <thead>
-                <tr>
-                  <th v-for="f in table.fields" :key="f.id">{{ f.name }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="r in bucket.rows" :key="r.id">
-                  <td v-for="f in table.fields" :key="f.id">{{ saved.show(r, f) }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <div v-else class="live-cards">
-              <article v-for="r in bucket.rows" :key="r.id">
-                <p v-for="f in table.fields" :key="f.id">
-                  {{ f.name }} · {{ saved.show(r, f) || '—' }}
-                </p>
-              </article>
-            </div>
-          </div>
-          <nav v-if="count > 1" :aria-label="table.name + ' 分页'">
-            <button :disabled="!page" @click="pages[marker.key] = page - 1">上一页</button>
-            {{ page + 1 }} / {{ count }}
-            <button :disabled="page + 1 >= count" @click="pages[marker.key] = page + 1">
-              下一页
-            </button>
-          </nav>
-        </template>
-        <template v-else-if="project">
+      <section v-for="{ marker, project, agenda } in blocks" :key="marker.key">
+        <template v-if="project">
           <strong>{{ project.name }}</strong>
           <template v-if="agenda">
             <p>已完成 {{ agenda.done }} / {{ agenda.rows.length }} 期</p>
@@ -197,13 +125,7 @@ watch(() => visible.value.map((m) => m.key).join(), load, { immediate: true });
             <p v-if="agenda.unavailable.length">{{ agenda.unavailable.length }} 项日程暂不可用。</p>
           </template>
         </template>
-        <p v-else role="status">
-          {{
-            marker.view
-              ? '原数据表或视图已不可用，请重新复制已保存视图的标记。'
-              : '原数据表或项目已不可用。'
-          }}
-        </p>
+        <p v-else role="status">原项目已不可用。</p>
       </section>
     </template>
   </details>
@@ -220,10 +142,6 @@ watch(() => visible.value.map((m) => m.key).join(), load, { immediate: true });
 .live summary {
   cursor: pointer;
 }
-.live :is(td, th) {
-  padding: 4px 10px;
-  border: 1px solid #8884;
-}
 .live section {
   margin-block: 12px;
 }
@@ -231,19 +149,5 @@ watch(() => visible.value.map((m) => m.key).join(), load, { immediate: true });
   display: flex;
   gap: 12px;
   align-items: center;
-}
-.live-cards {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-}
-.live-cards article {
-  padding: 8px;
-  border: 1px solid #8884;
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-}
-.live-cards p {
-  margin: 4px 0;
 }
 </style>

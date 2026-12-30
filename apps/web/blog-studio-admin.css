@@ -187,16 +187,6 @@
   color: var(--blog-muted);
   font-size: 13px;
 }
-.blog-workspace.blog-admin .blog-module-identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.blog-workspace.blog-admin .blog-module-visibility {
-  font-size: 13px;
-  color: var(--blog-muted);
-}
 .blog-workspace.blog-admin .blog-collection-empty {
   padding: 16px;
   background: var(--blog-soft);
@@ -251,20 +241,6 @@
 }
 .blog-workspace.blog-admin .blog-row-actions .danger {
   margin-left: auto;
-}
-.blog-workspace.blog-admin .blog-module-hidden {
-  opacity: 1;
-  background: var(--blog-soft);
-}
-.blog-workspace.blog-admin .blog-module-hidden .blog-badge {
-  color: var(--blog-muted);
-}
-.blog-workspace.blog-admin .blog-module-add {
-  margin-top: 20px;
-  padding: 18px;
-  border: 1px dashed var(--blog-line);
-  border-radius: var(--ui-radius);
-  background: var(--blog-soft);
 }
 .blog-workspace.blog-admin .blog-studio-empty {
   display: flex;
@@ -612,10 +588,6 @@
   .blog-workspace.blog-admin .blog-studio-card-heading {
     flex-wrap: wrap;
   }
-  .blog-workspace.blog-admin .blog-module-add {
-    align-items: stretch;
-    flex-direction: column;
-  }
   .blog-workspace.blog-admin .blog-history-row {
     align-items: flex-start;
     flex-wrap: wrap;
@@ -709,7 +681,7 @@
   .blog-workspace.blog-admin .blog-studio-layout {
     height:max(260px, calc(100dvh - var(--workspace-topbar-height,56px) - var(--workspace-bottom-inset,0px) - 173px));
   }
-  .blog-workspace.blog-admin .blog-studio-tabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; padding:3px}
+  .blog-workspace.blog-admin .blog-studio-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px; padding:3px}
   .blog-workspace.blog-admin .blog-studio-tabs .blog-text-button {min-width:0;padding:4px 0;min-height:36px;font-size:13px}
   .blog-tab-short {display:inline}
   .blog-tab-full {display:none}
@@ -776,7 +748,7 @@
   }
   .blog-workspace.blog-admin .blog-studio-tabs {
     display:grid;
-    grid-template-columns:repeat(5,minmax(0,1fr));
+    grid-template-columns:repeat(2,minmax(0,1fr));
     padding:4px;
   }
   .blog-workspace.blog-admin .blog-studio-tabs .blog-text-button {padding:4px}

@@ -6,34 +6,37 @@ test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
 });
 
-test('工作台按通知来源标记已读，保留其他来源的未读状态', async ({ page }) => {
+test('通知中心按来源标记已读，保留其他来源的未读状态', async ({ page }) => {
   let size = 12;
   await page.route('**/api/ai/conversations?offset=0', (route) =>
     route.fulfill({ json: [{ id: 'thread', updated: 1, title: '研究摘录' }] }),
   );
-  await page.route('**/api/studio/apps?summary=1', (route) =>
+  await page.route('**/api/maintenance/conflicts', (route) =>
     route.fulfill({
       json: {
-        events: Array.from({ length: size }, (_, i) => ({
+        items: Array.from({ length: size }, (_, i) => ({
           id: 'entry-' + i,
-          title: '待处理表单' + i,
-          done: [],
-          steps: ['写入'],
+          relativePath: '冲突笔记' + i + '.md',
         })),
+        syncConflicts: [],
       },
     }),
   );
-  const area = await openStudio(page, '今日工作台');
-  const notices = area.locator('[data-widget="通知"]');
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
+  if (await page.locator('.workspace-tabbar').isVisible())
+    await page.getByRole('button', { name: '更多导航' }).click();
+  await page.getByRole('button', { name: '通知', exact: true }).click();
+  const notices = page.locator('.notice-center');
   const picker = notices.getByLabel('通知来源');
-  await picker.selectOption({ label: '流程' });
+  await picker.selectOption({ label: '冲突' });
   await expect(notices.locator('.notice-item')).toHaveCount(4);
   await notices.getByRole('button', { name: '仅标记可见 4 项已读' }).click();
   await expect(notices.getByRole('button', { name: '仅未读 · 8' })).toBeVisible();
   await notices.getByRole('button', { name: '查看全部 12 项' }).click();
   await expect(notices.locator('.notice-item')).toHaveCount(12);
-  size=13;
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  size = 13;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(notices.getByText('有 1 条新消息')).toBeVisible();
   await expect(notices.locator('.notice-item')).toHaveCount(12);
   await notices.getByRole('button', { name: '显示最新' }).click();
@@ -43,8 +46,9 @@ test('工作台按通知来源标记已读，保留其他来源的未读状态',
   await expect(notices.locator('.notice-item')).toHaveCount(0);
   await picker.selectOption({ label: '助手' });
   await expect(notices.locator('.notice-item')).toContainText('研究摘录');
-  await area.getByRole('button', { name: '习惯打卡', exact: true }).click();
-  await expect(page).toHaveURL((url) => url.searchParams.get('appSection') === 'habits');
+  await notices.getByRole('button', { name: '全部任务提醒' }).click();
+  await expect(page).toHaveURL((url) => url.searchParams.get('appSection') === 'notifications');
+  await expect(notices).toBeHidden();
 });
 
 test('发布管理的导航位置稳定，到期筛选可取消，查询为空也能回到全部链接', async ({ page }, info) => {
@@ -61,7 +65,7 @@ test('发布管理的导航位置稳定，到期筛选可取消，查询为空�
     route.fulfill({ json: { items: [], nextCursor: null } }),
   );
   const area = await openStudio(page, '公开范围');
-  const navigation = page.getByRole('navigation', { name: '发布中心功能' });
+  const navigation = page.getByRole('navigation', { name: '分享与发布功能' });
   const before = await navigation.boundingBox();
   await area.getByRole('button', { name: '7 天内到期 · 1' }).click();
   await expect(area.getByLabel('公开状态')).toHaveValue('7 天内到期');

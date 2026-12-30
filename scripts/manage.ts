@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { loadHostConfig, applicationRoot } from '../apps/server/platform/config.js';
+import { initializeStudio } from '../packages/core/knowledge/studio-schema.js';
 import { openDatabase } from '../packages/core/db.js';
 import { assertRoot } from '../packages/core/indexing/reconcile.js';
 import { KnowledgeError } from '../packages/core/knowledge/errors.js';
@@ -487,6 +488,7 @@ async function main() {
         throw error;
       }
       prepareFeatureSettings(db);
+      initializeStudio(db);
       if (
         db.pragma('integrity_check', { simple: true }) !== 'ok' ||
         (db.pragma('foreign_key_check') as any[]).length

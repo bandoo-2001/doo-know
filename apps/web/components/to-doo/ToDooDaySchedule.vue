@@ -99,4 +99,13 @@ const emit = defineEmits<{ select: [key: string] }>();
 .agenda-open {
   color: var(--todo-muted);
 }
+@media (max-width: 600px) {
+  .todo-agenda-plan {
+    grid-template-columns: 3.5em minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .agenda-copy { padding-inline-start: 8px; }
+  .agenda-time { font-size: 13px; }
+}
 </style>

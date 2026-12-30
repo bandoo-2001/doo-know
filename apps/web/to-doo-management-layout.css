@@ -207,40 +207,6 @@
   white-space: normal;
   height: auto;
 }
-.todo-review .todo-notifications-panel {
-  border: 0;
-  background: transparent;
-  overflow: visible;
-}
-.todo-review .todo-notification-group > .todo-section-header {
-  padding-inline: 0;
-  border: 0;
-  background: transparent;
-}
-.todo-review .todo-notification-group > .todo-notification {
-  margin-bottom: calc(var(--todo-space) * 2);
-  padding: calc(var(--todo-space) * 2.5);
-  border: 1px solid var(--todo-line);
-  border-radius: var(--todo-radius);
-  background: var(--todo-paper);
-}
-.todo-review .todo-notification-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--todo-radius);
-}
-.todo-review .todo-notification-heading h2 {
-  font-size: 15px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.todo-review .todo-notification-heading .todo-badge {
-  flex-shrink: 0;
-}
-.todo-review .todo-notification-actions {
-  flex-wrap: wrap;
-  gap: var(--todo-space);
-}
 @container (min-width: 680px) {
   .todo-settings-contextual .todo-settings-preferences-form .todo-form-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -264,23 +230,6 @@
   }
   .todo-settings-contextual .todo-preference-task {
     grid-area: rules;
-  }
-}
-@container (min-width: 900px) {
-  .todo-review .todo-notification-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: calc(var(--todo-space) * 3);
-    align-items: start;
-  }
-  .todo-review .todo-notification-body > :not(.todo-notification-actions) {
-    grid-column: 1;
-  }
-  .todo-review .todo-notification-actions {
-    grid-column: 2;
-    grid-row: 1 / span 3;
-    align-self: center;
-    margin-top: 0;
   }
 }
 @container (max-width: 679px) {
@@ -308,18 +257,6 @@
     grid-column: 2;
     grid-row: 2 / span 2;
   }
-  .todo-review .todo-notification-group > .todo-notification {
-    padding: calc(var(--todo-space) * 2);
-    gap: var(--todo-space);
-  }
-  .todo-review .todo-notification-heading {
-    flex-wrap: wrap;
-    gap: var(--todo-space);
-  }
-  .todo-review .todo-notification-icon {
-    width: 32px;
-    height: 32px;
-  }
 }
 @container (max-width: 359px) {
   .todo-review .todo-review-statistics .ant-statistic,
@@ -332,33 +269,6 @@
   .todo-settings-contextual .todo-preference-card .ant-collapse-content-box {
     padding: 0 12px 12px;
   }
-  .todo-review .todo-notification-group > .todo-notification {
-    display: block;
-  }
-  .todo-review .todo-notification-icon {
-    margin-bottom: var(--todo-space);
-  }
-}
-.todo-review .todo-notification-toolbar {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--todo-space);
-}
-.todo-notification-query-controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--todo-space) calc(var(--todo-space) * 1.5);
-  min-width: 0;
-}
-.todo-notification-query-controls .todo-notification-search {
-  width: 220px;
-  max-width: 100%;
-  min-width: 0;
-}
-.todo-notification-query-controls .todo-inline-label {
-  min-width: 0;
 }
 .todo-settings-history-links > .ant-btn {
   display: flex;
@@ -375,19 +285,4 @@
 }
 .todo-settings-history-links > .ant-btn:last-child {
   border-bottom: 0;
-}
-@container (max-width: 679px) {
-  .todo-notification-query-controls {
-    justify-content: flex-start;
-  }
-  .todo-notification-query-controls .todo-notification-search {
-    width: 100%;
-  }
-}
-@container (max-width: 359px) {
-  .todo-notification-query-controls .todo-inline-label {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    width: 100%;
-  }
 }

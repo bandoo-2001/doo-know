@@ -458,6 +458,16 @@ const days = computed(() =>
     height: 48px;
   }
 }
+@media (max-width: 600px) {
+  .todo-card-customizer, .todo-card-customizer-options { gap: 10px; }
+  .todo-card-theme-section { gap: 6px; }
+  .todo-card-customizer-heading { gap: 6px; }
+  .todo-card-customizer-heading > div { flex: 1; min-width: 0; }
+  .todo-card-style-options button { gap: 4px; padding: 4px 4px 6px; }
+  .todo-card-style-sample { height: 40px; }
+  .todo-card-palette-options { gap: 6px; }
+  .todo-card-palette-options button { padding: 5px 7px; gap: 4px; min-height: 34px; }
+}
 @media (max-width: 380px) {
   .todo-card-style-options {
     gap: 6px;

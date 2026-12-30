@@ -1,4 +1,5 @@
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { referenceIssueMessage } from '../../../shared/organization-contracts';
 import type { FixedDiagramSnapshot } from '../../../packages/core/knowledge/diagram-operation-previews';
 import { renderPrimaryPng } from './primary-api';
 import { prepareDiagramSource } from './prepare-source';
@@ -74,6 +75,11 @@ export async function completeOrganizationOperation(operationId: string) {
         'POST',
         {},
       );
+    } else if (operation.status === 'failed' && operation.error?.code === 'UNSUPPORTED_REFERENCE') {
+      throw new ApiError(409, {
+        ...operation.error,
+        error: referenceIssueMessage(operation.error.reference),
+      });
     } else if (['failed', 'cancelled', 'needs_reconciliation'].includes(operation.status))
       throw Error(operation.error?.code ?? '文件操作未完成');
     await new Promise((resolve) => setTimeout(resolve, 100));

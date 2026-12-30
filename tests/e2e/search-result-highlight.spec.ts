@@ -89,6 +89,7 @@ for (const mode of ['document', 'source'] as const) {
 
     const editor = page.getByRole('textbox', { name: '文档正文', exact: true });
     const source = page.locator('.cm-content');
+    await page.keyboard.press('ControlOrMeta+Shift+f');
     const input = page.getByRole('textbox', { name: '搜索笔记与目录', exact: true });
     async function openHit(query: string, snippet: string) {
       await showSidebar(page);

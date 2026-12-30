@@ -15,13 +15,6 @@ export const workspaceApps = [
     aliases: '待办 清单 todo todoo',
   },
   {
-    id: 'database',
-    name: 'Mini 数据库',
-    icon: 'table',
-    description: '用关联表、公式和视图管理记录。',
-    aliases: '数据表 表格 库表',
-  },
-  {
     id: 'reading',
     name: '阅读中心',
     icon: 'book',
@@ -33,7 +26,7 @@ export const workspaceApps = [
     name: '知识图谱',
     icon: 'share',
     description: '探索笔记联系，核对关系和来源。',
-    aliases: '笔记图谱 关系审核',
+    aliases: '笔记图谱 关系审核 概念关系 笔记关系',
   },
   {
     id: 'assistant',
@@ -43,40 +36,23 @@ export const workspaceApps = [
     aliases: 'AI 知识助手 多文档研究',
   },
   {
-    id: 'library',
-    name: '资料中心',
-    icon: 'hard-drive',
-    description: '检查附件与引用，识别和整理文件。',
-    aliases: '资料与隐私 附件 文件检查 查重',
-  },
-  {
-    id: 'light-apps',
-    name: '轻应用',
-    icon: 'code',
-    description: '用一句话创建带图表的个人工具。',
-    aliases: '个人工具 个人定制工具 AI 生成 表单 模板 Webhook 流程',
-  },
-  {
     id: 'blog',
-    name: '发布中心',
+    name: '分享与发布',
     icon: 'monitor',
     description: '管理博客、文档站和公开链接。',
-    aliases: '公开范围 发布管理',
+    aliases: '发布中心 公开范围 发布管理',
   },
 ] as const;
+export const primaryApps = ['reading', 'projects', 'to-doo'] as const;
+export const secondaryApps = workspaceApps.filter(
+  (item) => !primaryApps.some((id) => id === item.id),
+);
 export type WorkspaceAppId = (typeof workspaceApps)[number]['id'];
 export function knownApp(value: unknown): value is WorkspaceAppId {
   return workspaceApps.some((app) => app.id === value);
 }
 
 export const tools = [
-  {
-    id: 'today',
-    app: undefined,
-    label: '今日工作台',
-    icon: 'matrix',
-    aliases: '个人工作台 最近工作 通知',
-  },
   { id: 'inbox', app: undefined, label: '统一收集箱', icon: 'download', aliases: '分流' },
   { id: 'cross', app: undefined, label: '跨目录笔记', icon: 'list', aliases: '跨目录视图' },
   { id: 'offline', app: undefined, label: '离线笔记', icon: 'hard-drive', aliases: '离线阅读' },
@@ -88,7 +64,20 @@ export const tools = [
     icon: 'calendar',
     aliases: '工作量 任务排期',
   },
-  { id: 'relations', app: 'graph', label: '关系地图', icon: 'graph', aliases: '手工关系 知识缺口' },
+  {
+    id: 'relations',
+    app: 'graph',
+    label: '手工关系',
+    icon: 'graph',
+    aliases: '关系地图 关系历史 阅读路线',
+  },
+  {
+    id: 'discover',
+    app: 'graph',
+    label: '知识发现',
+    icon: 'sparkles',
+    aliases: '知识缺口 主题与审查 聚类 资料合并',
+  },
   {
     id: 'media',
     app: 'reading',
@@ -96,35 +85,14 @@ export const tools = [
     icon: 'book',
     aliases: 'EPUB 媒体与识别 时间点笔记',
   },
-  { id: 'ocr', app: 'library', label: '图片识别', icon: 'image', aliases: 'OCR 媒体与识别' },
-  { id: 'transfer', app: 'library', label: '导入导出', icon: 'download', aliases: '资料管理' },
-  {
-    id: 'storage',
-    app: 'library',
-    label: '存储与整理',
-    icon: 'hard-drive',
-    aliases: '空间统计 批量整理',
-  },
+  { id: 'ocr', app: undefined, label: '图片识别', icon: 'image', aliases: 'OCR 识别文字' },
   { id: 'public', app: 'blog', label: '公开范围', icon: 'shield', aliases: '发布概览' },
   { id: 'sites', app: 'blog', label: '文档站', icon: 'monitor', aliases: '站点' },
   { id: 'shares', app: 'blog', label: '分享链接', icon: 'link', aliases: '共享链接 单篇分享' },
   { id: 'folders', app: 'blog', label: '已发布目录', icon: 'folder', aliases: '目录发布' },
 ] as const;
 export type AppTool = (typeof tools)[number]['id'];
-export const locationKeys = [
-  'tool',
-  'project',
-  'database',
-  'table',
-  'savedView',
-  'form',
-  'run',
-  'toolView',
-  'event',
-  'post',
-  'site',
-  'graphNote',
-] as const;
+export const locationKeys = ['tool', 'project', 'post', 'site', 'graphNote', 'graphView'] as const;
 export type AppLocation = { tool?: AppTool } & Partial<
   Record<Exclude<(typeof locationKeys)[number], 'tool'>, string>
 >;
@@ -140,37 +108,19 @@ export function appLocation({
   app,
   tool,
   project,
-  database,
-  table,
-  savedView,
-  form,
-  run,
-  toolView,
-  event,
   post,
   site,
   graphNote,
+  graphView,
 }: AppDestination): AppLocation {
   const location: AppLocation = {};
   if (tools.some((t) => t.app === app && t.id === tool)) location.tool = tool;
   const valid = (value?: string) => !!value && /^[A-Za-z0-9_-]{1,128}$/.test(value);
   if (app === 'projects' && valid(project)) location.project = project;
-  if (app === 'database' && valid(database)) {
-    location.database = database;
-    if (valid(table)) {
-      location.table = table;
-      if (savedView && /^[a-f0-9]{64}$/.test(savedView)) location.savedView = savedView;
-    }
-  }
-  if (app === 'light-apps' && valid(run)) {
-    location.run = run;
-    if (toolView && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(toolView))
-      location.toolView = toolView;
-  }
-  else if (app === 'light-apps' && valid(form)) location.form = form;
-  if (app === 'light-apps' && !location.run && valid(event)) location.event = event;
   if (app === 'blog' && !tool && valid(post)) location.post = post;
   if (location.tool === 'sites' && valid(site)) location.site = site;
+  if (app === 'graph' && !tool && (graphView === 'notes' || graphView === 'knowledge'))
+    location.graphView = graphView;
   if (app === 'graph' && valid(graphNote)) location.graphNote = graphNote;
   return location;
 }
@@ -188,6 +138,13 @@ export const appCommands = [
     icon: item.icon,
     aliases: item.aliases,
     destination: toolDestination(item.id),
+  })),
+  ...(['notes', 'knowledge'] as const).map((graphView) => ({
+    id: 'graph:' + graphView,
+    label: graphView === 'notes' ? '笔记关系' : '概念关系',
+    icon: 'graph',
+    aliases: graphView === 'notes' ? '笔记图谱' : '概念图谱',
+    destination: { app: 'graph', graphView } as AppDestination,
   })),
   {
     id: 'open:blog',

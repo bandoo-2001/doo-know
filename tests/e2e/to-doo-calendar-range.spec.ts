@@ -98,7 +98,10 @@ test('month geometry stays within the viewport and settings never move the date 
     });
     expect(response.ok()).toBe(true);
   }
-  for (const size of [{ width: 1440, height: 900 }, { width: 1080, height: 812 }, { width: 768, height: 900 }, { width: 390, height: 844 }]) {
+  for (const size of [
+    { width: 1440, height: 900 }, { width: 1080, height: 812 }, { width: 768, height: 900 },
+    { width: 390, height: 844 }, { width: 390, height: 680 },
+  ]) {
     await page.setViewportSize(size);
     await page.goto('/?view=apps&app=to-doo&appSection=calendar&calendarView=month&date=2026-10-30');
     const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
@@ -115,10 +118,13 @@ test('month geometry stays within the viewport and settings never move the date 
     expect(lastDay).not.toBeNull();
     const bottomNavigation = app.locator('.todo-bottom-navigation');
     const contentBottom = await bottomNavigation.isVisible() ? (await bottomNavigation.boundingBox())!.y : size.height;
-    if (size.width === 390 && info.project.name === 'mobile') {
-      const viewport = await app.locator('.todo-calendar-grid-scroll').boundingBox();
-      expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(contentBottom + 1);
+    const grid = app.locator('.todo-calendar-grid-scroll');
+    const viewport = (await grid.boundingBox())!;
+    expect(viewport.y + viewport.height).toBeLessThanOrEqual(contentBottom + 1);
+    // Six touch rows fit at 844px. A shorter screen scrolls within the grid.
+    if (size.height === 680 && info.project.name === 'mobile') {
       expect(lastDay!.y + lastDay!.height).toBeGreaterThan(contentBottom);
+      expect(await grid.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     } else expect(lastDay!.y + lastDay!.height).toBeLessThanOrEqual(contentBottom + 1);
     const firstDay = await month.locator('.todo-month-day').first().boundingBox();
     expect(firstDay!.y).toBeGreaterThanOrEqual(0);

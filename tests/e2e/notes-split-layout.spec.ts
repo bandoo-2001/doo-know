@@ -22,6 +22,7 @@ test('desktop notes use fullheight left directory and right workspace with avata
  const rail=page.locator('.workspace-footer');const account=rail.getByRole('button',{name:'个人账户',exact:true});const notes=rail.getByRole('navigation',{name:'工作区',exact:true}).getByRole('button',{name:'笔记',exact:true});
  await expect(account).toBeVisible();expect((await account.boundingBox())!.y+(await account.boundingBox())!.height).toBeLessThanOrEqual((await notes.boundingBox())!.y);
  await account.click();const menu=page.getByRole('dialog',{name:'账户菜单',exact:true});await expect(menu.getByRole('button',{name:'统一搜索与快捷操作',exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(menu).not.toBeVisible();await expect(account).toBeFocused();
+ await page.keyboard.press('ControlOrMeta+Shift+f');
  const search=sidebar.getByRole('textbox',{name:'搜索笔记与目录',exact:true});await search.fill(n.name);await expect(sidebar.locator('.search-result').filter({hasText:n.name})).toBeVisible();await search.clear();
  await sidebar.getByRole('button',{name:'新建笔记',exact:true}).click();const create=page.getByRole('dialog',{name:'新建笔记',exact:true});await expect(create).toBeVisible();await create.getByRole('button',{name:'取消',exact:true}).click();await expect(create).not.toBeVisible();
  const rich=page.getByRole('button',{name:'文档编辑',exact:true});if(await rich.isVisible()){await rich.click();await expect(page.locator('.document-editor .ProseMirror')).toContainText('搭建自己的知识库');}
@@ -31,6 +32,7 @@ for(const width of [320,390])test('document-local directory control and fullheig
  await page.setViewportSize({width,height:844});await note(page);await closeSidebar(page);
  await expect(page.getByRole('banner',{name:'DooKnow 工作区',exact:true})).toHaveCount(0);
  const trigger=page.getByRole('button',{name:'打开侧栏',exact:true});await expect(page.locator('.note-topline').getByRole('button',{name:'打开侧栏',exact:true})).toBeVisible();await trigger.click();
+ await page.keyboard.press('ControlOrMeta+Shift+f');
  const search=page.getByRole('textbox',{name:'搜索笔记与目录',exact:true});await expect(search).toBeVisible();await search.fill('header');
  await page.getByRole('button',{name:'关闭侧栏',exact:true}).click();await expect(trigger).toBeFocused();
  expect((await page.locator('.main-content').boundingBox())!.y).toBe(0);
@@ -40,7 +42,7 @@ for(const width of [320,390])test('document-local directory control and fullheig
 });
 test('empty compact workspace has a local directory entry without a global header',async({page})=>{
  await page.setViewportSize({width:320,height:844});await page.goto('/');await expect(page.locator('.workspace')).toBeVisible();await closeSidebar(page);
- await expect(page.getByRole('banner',{name:'DooKnow 工作区',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'打开侧栏',exact:true}).click();await expect(page.getByRole('textbox',{name:'搜索笔记与目录',exact:true})).toBeVisible();
+ await expect(page.getByRole('banner',{name:'DooKnow 工作区',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'打开侧栏',exact:true}).click();await expect(page.locator('.global-search-trigger')).toBeVisible();
 });
 test('small screens keep editor commands and the current save state visible', async ({ page }, info) => {
   await page.setViewportSize({ width: 320, height: 568 });
@@ -66,10 +68,10 @@ test('small screens keep editor commands and the current save state visible', as
   await expect(state).toHaveText('原文已保存');
 });
 test('search and dirty editor identities survive resize and a ToDoo roundtrip',async({page})=>{
- await page.setViewportSize({width:1440,height:1000});await note(page);const search=page.getByRole('textbox',{name:'搜索笔记与目录',exact:true});const input=await search.elementHandle();
+ await page.setViewportSize({width:1440,height:1000});await note(page);await page.keyboard.press('ControlOrMeta+Shift+f');const search=page.getByRole('textbox',{name:'搜索笔记与目录',exact:true});const input=await search.elementHandle();
  const editor=page.locator('.cm-content[contenteditable=true]').first();await editor.click();await page.keyboard.press('ControlOrMeta+End');await page.keyboard.insertText('保留未保存的正文');const editorNode=await editor.elementHandle();
  await search.fill('header');await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'打开侧栏',exact:true}).click();await expect(search).toHaveValue('header');await page.getByRole('button',{name:'关闭侧栏',exact:true}).click();await page.setViewportSize({width:1440,height:1000});await expect(editor).toContainText('保留未保存的正文');expect(await search.evaluate((el,previous)=>el===previous,input!)).toBe(true);
- await page.getByRole('navigation',{name:'工作区',exact:true}).getByRole('button',{name:'应用',exact:true}).click();await page.locator('.app-card').filter({has:page.getByRole('heading',{name:'To Doo',exact:true})}).click();await expect(page.locator('.todo-topbar')).toBeVisible();await returnFromToDoo(page);await page.getByRole('navigation',{name:'工作区',exact:true}).getByRole('button',{name:'笔记',exact:true}).click();
+ await page.getByRole('navigation',{name:'工作区',exact:true}).getByRole('button',{name:'To Doo',exact:true}).click();await expect(page.locator('.todo-topbar')).toBeVisible();await returnFromToDoo(page);await page.getByRole('navigation',{name:'工作区',exact:true}).getByRole('button',{name:'笔记',exact:true}).click();
  await expect(search).toBeVisible();await expect(editor).toContainText('保留未保存的正文');expect(await search.evaluate((el,previous)=>el===previous,input!)).toBe(true);expect(await editor.evaluate((el,previous)=>el===previous,editorNode!)).toBe(true);
 });
 test('sharing status stays beside its action with public-save guidance instead of a full width strip',async({page},info)=>{

@@ -46,8 +46,7 @@ test('share management distinguishes expired links and shows their permission an
       json: { items: inactive ? items.filter((item) => !item.enabled) : items, nextCursor: null },
     });
   });
-  await page.goto('/?view=settings&section=library');
-  await page.getByRole('tab', { name: '分享', exact: true }).click();
+  await page.goto('/?view=apps&app=blog&tool=shares');
   const card = page.locator('section.settings-card').filter({
     has: page.getByRole('heading', { name: '共享链接', exact: true }),
   });

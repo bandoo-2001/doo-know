@@ -12,7 +12,7 @@ import {
 } from '../../../../shared/to-doo-habits';
 import { shiftToDooDate, toDooLocalDate, type ToDooWorkbench } from '../../to-doo-workbench';
 import { formatHabitSchedule } from '../../to-doo-habit-presentation';
-import { buildHabitTrend, habitPeriodPlan } from '../../to-doo-habit-insights';
+import { buildHabitTrend, habitPeriodPlan, habitInsight } from '../../to-doo-habit-insights';
 import ToDooIcon from './ToDooIcon.vue';
 import ToDooListIcon from './ToDooListIcon.vue';
 
@@ -139,13 +139,14 @@ const selectedRule = computed(() => getHabitRule(props.habit, props.date));
 const selectedPlan = computed(() =>
   habitPeriodPlan(props.habit, values.value, props.date, props.nowDate),
 );
+const forecast = computed(() => habitInsight(props.habit, values.value, props.nowDate));
 const trend = computed(() => buildHabitTrend(props.habit, values.value, props.nowDate, 14));
 const trendMaximum = computed(() => Math.max(1, ...trend.value.days.map((day) => day.amount)));
 const selectedDayAmount = computed(() => {
   const records = selectedEntries.value.filter((entry) => !entry.skipped && entry.amount > 0);
   return getHabitGoalMode(selectedRule.value) === 'checkin'
     ? Number(records.length > 0)
-    : sumHabitAmounts(records.map(entry => entry.amount));
+    : sumHabitAmounts(records.map((entry) => entry.amount));
 });
 const dayUnit = computed(() =>
   getHabitGoalMode(selectedRule.value) === 'checkin' ? '次' : selectedRule.value.unit,
@@ -544,6 +545,13 @@ function escape(event: KeyboardEvent) {
         </p>
         <p v-else-if="ready && !trend.comparable" class="todo-habit-detail-help">
           <ToDooIcon name="info" :size="12" />计量变化，按记录日对比
+        </p>
+        <p v-if="ready && forecast.targetImpossible" class="todo-habit-detail-help">
+          本期剩余可打卡天数不足，建议调整计划。
+        </p>
+        <p v-else-if="ready && forecast.estimate !== null" class="todo-habit-detail-help">
+          按过去 {{ forecast.sampleDays }} 个计划日估算，本期预计完成 {{ forecast.estimate }}
+          {{ forecast.remainingUnit }}，目标 {{ forecast.summary.target }}。
         </p>
         <p v-if="ready && trend.estimated" class="todo-habit-detail-help">
           <ToDooIcon name="info" :size="12" />含历史规则估算
@@ -1435,9 +1443,9 @@ function escape(event: KeyboardEvent) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (max-width: 400px) {
+@media (max-width: 600px) {
   .todo-habit-detail-header {
-    padding: 16px 14px;
+    padding: 10px 12px;
     gap: 10px;
   }
   .todo-habit-detail-icon {
@@ -1448,11 +1456,11 @@ function escape(event: KeyboardEvent) {
     border-radius: var(--todo-radius);
   }
   .todo-habit-detail-body {
-    padding-inline: 14px;
+    padding: 10px 12px 14px;
   }
   .todo-habit-detail-action,
   .todo-habit-detail-reflection {
-    padding: 14px;
+    padding: 10px;
   }
   .todo-habit-detail-day-value > strong {
     font-size: 36px;

@@ -1,8 +1,13 @@
 import type { AiConnection } from '../../../shared/ai-contracts.js';
 import { fail } from '../../../packages/core/knowledge/errors.js';
 
-export const maxTokens = 4096;
+import { imageTokens, maxTextOutput } from '../../../shared/ai-materials.js';
+export const maxTokens = maxTextOutput;
 export const estimate = (text: string) => Math.ceil(Buffer.byteLength(text) / 2);
+export const inputUnits = (input: { system: string; user: string; images?: string[] }) =>
+  Buffer.byteLength(input.system + input.user) + (input.images?.length || 0) * imageTokens * 2;
+export const inputEstimate = (input: Parameters<typeof inputUnits>[0]) =>
+  Math.ceil(inputUnits(input) / 2);
 export function endpoint(provider: AiConnection['provider'], raw: string) {
   let url: URL;
   try {
@@ -38,6 +43,7 @@ export function providerHeaders(provider: AiConnection['provider'], key: string)
   return headers;
 }
 type Invocation = {
+  images?: string[];
   connection: AiConnection;
   name: string;
   key: string;
@@ -51,9 +57,25 @@ type Invocation = {
 function request(args: Invocation) {
   const { connection: c, name: model, key, system, user, limit = maxTokens, schema } = args;
   const headers = { 'content-type': 'application/json', ...providerHeaders(c.provider, key) };
+  const images = args.images ?? [];
+  const dataUrl = (image: string) => 'data:image/png;base64,' + image;
   const messages = [
     { role: 'system', content: system },
-    { role: 'user', content: user },
+    {
+      role: 'user',
+      content:
+        !images.length || c.provider === 'ollama'
+          ? user
+          : [
+              { type: 'text', text: user },
+              ...images.map((data) =>
+                c.provider === 'anthropic'
+                  ? { type: 'image', source: { type: 'base64', media_type: 'image/png', data } }
+                  : { type: 'image_url', image_url: { url: dataUrl(data) } },
+              ),
+            ],
+      ...(images.length && c.provider === 'ollama' ? { images } : {}),
+    },
   ];
   let path: string;
   let body: object;
@@ -62,7 +84,17 @@ function request(args: Invocation) {
     body = {
       model,
       instructions: system,
-      input: user,
+      input: images.length
+        ? [
+            {
+              role: 'user',
+              content: [
+                { type: 'input_text', text: user },
+                ...images.map((image) => ({ type: 'input_image', image_url: dataUrl(image) })),
+              ],
+            },
+          ]
+        : user,
       stream: true,
       store: false,
       max_output_tokens: limit,
@@ -77,7 +109,15 @@ function request(args: Invocation) {
       ':streamGenerateContent?alt=sse';
     body = {
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: 'user', parts: [{ text: user }] }],
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: user },
+            ...images.map((data) => ({ inlineData: { mimeType: 'image/png', data } })),
+          ],
+        },
+      ],
       generationConfig: { maxOutputTokens: limit },
     };
   } else {
@@ -232,7 +272,7 @@ export async function invokeProvider(args: Invocation) {
       typeof x === 'number' && Number.isSafeInteger(x) && x >= 0 && x <= 1e8;
     return {
       text,
-      input: count(input) ? input : estimate(args.system + args.user),
+      input: count(input) ? input : inputEstimate(args),
       output: count(output) ? output : estimate(text),
       estimated: !count(input) || !count(output),
     };

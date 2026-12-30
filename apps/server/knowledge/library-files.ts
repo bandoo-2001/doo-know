@@ -269,7 +269,7 @@ function protectLinks(db: AppDatabase, binding: string, scope: string, paths: st
   try {
     data = studioSchema.parse(JSON.parse(String(payload)));
   } catch {
-    throw new HttpError(409, '工作台引用无法核对，已保留文件', {
+    throw new HttpError(409, '资料引用无法核对，已保留文件', {
       code: 'STUDIO_REFERENCES_UNKNOWN',
     });
   }
@@ -285,14 +285,6 @@ function protectLinks(db: AppDatabase, binding: string, scope: string, paths: st
   }
   for (const p of data.projects)
     if (p.files.some((v) => names.has(v))) block('项目「' + p.name + '」');
-  for (const db of data.databases)
-    for (const t of db.tables)
-      for (const f of t.fields) {
-        if (f.kind !== '附件' && f.kind !== '关联') continue;
-        const uses = (s: string) => (f.kind === '附件' ? names.has(s) : viaId(s));
-        if (uses(f.initial) || t.rows.some((r) => uses(r.cells[f.id] || '')))
-          block('数据表「' + db.name + ' / ' + t.name + '」的「' + f.name + '」');
-      }
   if (data.reading.some((r) => names.has(r.source) || viaId(r.source))) block('阅读与摘录');
   if (data.edges.some((e) => !e.removedAt && (viaId(e.from) || viaId(e.to)))) block('关系地图');
 }
@@ -313,7 +305,7 @@ export function registerLibraryFileRoutes(
       .update(JSON.stringify([owner, current]))
       .digest('hex');
     if (expected.scope !== undefined && scope !== expected.scope)
-      throw new HttpError(409, '工作台绑定已变化，请重新打开后核对', {
+      throw new HttpError(409, '知识库绑定已变化，请重新打开后核对', {
         code: 'STUDIO_SCOPE_CHANGED',
       });
     return { scope, binding: current };

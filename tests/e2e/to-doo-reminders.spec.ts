@@ -327,7 +327,7 @@ test('older reminder summaries use the app badge and live cards stay below edit 
     await page.request.get('/api/to-doo/state?kind=reminderEvent&ids=' + old.id)
   ).json();
   expect(stored.reminderEvents[0].userState).toBe('unread');
-  await page.goto('/?view=apps');
+  await page.goto('/');
   await expect(page.locator('.reminder-missed')).toBeVisible();
   const live = await seedReminder(page);
   await page.goto('/?view=apps&app=to-doo&appSection=habits');
@@ -354,7 +354,8 @@ test('workspace reminder card completes a real task and fits the viewport', asyn
   const ids = feed.reminders.map((card: any) => card.event.id);
   expect(ids).toContain(earlier.id);
   expect(ids.indexOf(reminder.id)).toBeGreaterThan(ids.indexOf(earlier.id));
-  await page.goto('/?view=apps');
+  await page.goto('/');
+  await expect(page.locator('.notebook-home')).toBeVisible();
   const card = await showReminder(page, reminder);
   await expect(card.getByRole('heading', { name: reminder.title })).toBeVisible();
   const box = await card.boundingBox();

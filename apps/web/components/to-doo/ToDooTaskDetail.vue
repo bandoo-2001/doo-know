@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import ToDooDisclosure from './ToDooDisclosure.vue';
+import ToDooTaskDescription from './ToDooTaskDescription.vue';
 import { useToDooConfirm } from '../../to-doo-controls';
+import { useToDooMenu } from '../../to-doo-menu';
 import ToDooDateField from './ToDooDateField.vue';
 import ToDooSelect from './ToDooSelect.vue';
 import ToDooListTreeSelect from './ToDooListTreeSelect.vue';
@@ -24,7 +26,7 @@ import {
   Textarea as ATextarea,
 } from 'ant-design-vue';
 import type { TreeEntry } from '../../../../shared/contracts';
-import type { ToDooDateTime, ToDooEntityKind, ToDooRecurrence } from '../../../../shared/to-doo-contracts';
+import type { ToDooDateTime, ToDooEntityKind, ToDooRecurrence, ToDooOccurrence } from '../../../../shared/to-doo-contracts';
 import {
   toDooLocalDate,
   toDooDisplayTime,
@@ -86,17 +88,19 @@ const propertyFields = ref<HTMLElement>();
 type DetailPanel = 'due' | 'priority' | 'list' | 'plan' | 'repeat' | 'reminders' | 'resources' | 'classification' | 'attachments' | 'results' | 'properties' | 'records' | 'history';
 const detailPanel = ref<DetailPanel>();
 const propertyOpen = ref(false);
+const { open: moreOpen, trigger: moreTrigger } = useToDooMenu();
 let propertyTrigger: HTMLElement | null = null;
 watch(propertyOpen, open => {
   if (!open || typeof document === 'undefined') return;
   const active = document.activeElement as HTMLElement | null;
   propertyTrigger = active?.closest?.('.todo-ant-popup')
-    ? detailElement.value?.querySelector<HTMLElement>('[aria-label="更多任务属性"]') ?? null
+    ? moreTrigger.value?.$el ?? null
     : active;
 }, { flush: 'sync' });
 function restorePropertyFocus() {
   if (propertyOpen.value) return;
-  const trigger = propertyTrigger;
+  // Clearing the last value removes its summary and returns that entry to the menu.
+  const trigger = propertyTrigger?.isConnected ? propertyTrigger : moreTrigger.value?.$el;
   propertyTrigger = null;
   const active = document.activeElement;
   if (trigger?.isConnected && trigger.getClientRects().length &&
@@ -123,11 +127,11 @@ const panelDescriptions: Record<DetailPanel, string> = {
   history: '回看这件事的修改与推进记录。',
 };
 const descriptionOpen = ref(false);
-const descriptionLabel = ref<HTMLLabelElement>();
+const descriptionEditor = ref<InstanceType<typeof ToDooTaskDescription>>();
 async function editDescription() {
   descriptionOpen.value = true;
   await nextTick();
-  descriptionLabel.value?.querySelector('textarea')?.focus();
+  descriptionEditor.value?.focus();
 }
 const showChildren = ref(false);
 let propertyBaseline: { key: string; task: Record<string, any>; occurrence: Record<string, any>; blocks?: any[]; scope: 'all' | 'future' } | undefined;
@@ -307,7 +311,8 @@ function validateDetail(propertyOnly = false) {
   return true;
 }
 function focusDraftIssue(issue: ToDooDraftIssue) {
-  let root = issue.panel === 'title' || issue.panel === 'description' ? detailElement.value : propertyFields.value;
+  if (issue.panel === 'description') return descriptionEditor.value?.focus();
+  let root = issue.panel === 'title' ? detailElement.value : propertyFields.value;
   if (issue.kind === 'timeBlock') {
     const index = form.value?.blocks.filter(block => !block.deletedAt).findIndex(block => block.id === issue.entityId) ?? -1;
     if (index >= 0) root = root?.querySelectorAll<HTMLElement>('.todo-plan-editor')[index] || root;
@@ -484,17 +489,89 @@ const occurrences = computed(
     details.value?.occurrences.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) ||
     [],
 );
-const children = computed(
-  () =>
-    details.value?.tasks.filter((t) => !t.deletedAt && t.parentTaskId === state.selectedTaskId) ||
-    [],
-);
+const showOccurrencePicker = computed(() => !!form.value?.task.recurrence || occurrences.value.length > 1);
+const readerStatus = computed(() => {
+  const occurrence = form.value?.occurrence;
+  if (props.creating || !occurrence || ['todo', 'done'].includes(occurrence.status)) return;
+  // The selected record already shows its status beside the date.
+  if (showOccurrencePicker.value && occurrences.value.some(row => row.id === occurrence.id)) return;
+  return occurrence.status;
+});
+const children = computed(() => {
+  const parent = form.value?.occurrence;
+  const data = details.value;
+  if (!data) return [];
+  const linked = new Map<string, ToDooOccurrence>();
+  if (parent) {
+    for (const row of data.occurrences) {
+      if (!row.deletedAt && row.parentOccurrenceId === parent.id && row.cycleKey === parent.cycleKey)
+        linked.set(row.taskId, row);
+    }
+  }
+  return data.tasks
+    .filter(t => !t.deletedAt && t.parentTaskId === state.selectedTaskId)
+    .sort((a,b) => a.orderKey.localeCompare(b.orderKey) || a.id.localeCompare(b.id))
+    .map(t => ({ task: t, row: linked.get(t.id) }));
+});
+const childProgress = computed(() => {
+  const required = children.value.filter(({row}) =>
+    row && row.status !== 'skipped' && row.status !== 'cancelled');
+  if (!required.length || children.value.some(c => !c.row)) return '';
+  return required.filter(c => c.row?.status === 'done').length + '/' + required.length;
+});
+async function toggleChild(row: ToDooOccurrence) {
+  const taskId = state.selectedTaskId, occurrenceId = state.selectedOccurrenceId;
+  const current = () => currentDetail(taskId, occurrenceId) &&
+    children.value.some(c => c.row?.id === row.id && c.row.revision === row.revision);
+  if (!(await guardToDooTaskAction(props.model, [taskId], confirmAction, { current, save }))) return;
+  // Today may show only the parent. Hydrate its tree before dispatching the normal
+  // occurrence command, retaining the original revision and descendant guard.
+  if (!state.snapshot?.occurrences.some(o => o.id === row.id)) {
+    if (!await props.model.ensureTask(taskId, undefined, current)) return;
+  }
+  if (!current()) return;
+  const done = row.status !== 'done';
+  await props.model.queueToggle(row, done, async () => {
+    if (!current()) return;
+    const count = done ? await props.model.statusChildCount(row.taskId) : 0;
+    if (count === null || !current()) return;
+    if (count && !(await confirmAction('此子任务还有下级，是否一并完成？'))) return;
+    if (current()) await props.model.setStatus(row.id, done ? 'done' : 'todo', count > 0);
+  });
+}
 const outcomes = computed(
   () =>
     details.value?.outcomes.filter(
       (o) => !o.deletedAt && o.occurrenceId === form.value?.occurrence?.id,
     ) || [],
 );
+// Schedule and shortcut fields already have dedicated controls in the reader.
+// Supplemental panels move out of the menu once their editable summary is present.
+const extraPanels = ['classification', 'attachments', 'results', 'properties', 'records', 'history'] as const satisfies readonly DetailPanel[];
+const summaryByPanel = computed(() => {
+  const task = form.value?.task;
+  const summary: Partial<Record<DetailPanel, string>> = {};
+  if (!task) return summary;
+  if (task.attachments.length) summary.attachments = '附件 ' + task.attachments.length + ' 份';
+  const results: string[] = [];
+  if (task.criteria) results.push('完成标准：' + task.criteria);
+  if (outcomes.value.length) results.push('成果 ' + outcomes.value.length + ' 份 · ' + outcomes.value[0].summary);
+  if (results.length) summary.results = results.join(' · ');
+  const properties: string[] = [];
+  if (task.tagIds.length) {
+    const tags = task.tagIds.map(id => state.snapshot?.tags.find(tag => tag.id === id)?.name || '标签');
+    properties.push('标签：' + tags.join('、'));
+  }
+  if (task.dependencies.length) {
+    const tasks = props.model.taskDefinitions();
+    const titles = task.dependencies.map(entry => tasks.find(t => t.id === entry.taskId)?.title || '关联任务');
+    properties.push('前置任务：' + titles.join('、'));
+  }
+  if (properties.length) summary.properties = properties.join(' · ');
+  return summary;
+});
+const summaryPanels = computed(() => extraPanels.filter(key => summaryByPanel.value[key]));
+const menuPanels = computed(() => extraPanels.filter(key => !summaryByPanel.value[key]));
 const records = computed(
   () =>
     details.value?.records.filter((o) => !o.deletedAt && o.taskId === state.selectedTaskId) || [],
@@ -800,8 +877,11 @@ defineExpose({
     <header class="todo-between todo-reader-header">
       <AButton html-type="button" class="todo-icon-button" aria-label="关闭任务详情"
         title="关闭任务详情 (Esc)" type="text" @click="close"><ToDooIcon name="close" :size="16" /></AButton>
-      <span class="todo-reader-heading">{{ creating ? '新建任务' : '任务详情' }}</span
-      ><span
+      <span class="todo-reader-heading">
+        <span class="todo-reader-title">{{ creating ? '新建任务' : '任务详情' }}</span>
+        <ToDooTaskValueLabel v-if="readerStatus" class="todo-reader-status" kind="status" :value="readerStatus" />
+      </span>
+      <span
         v-if="!creating"
         class="todo-small todo-reader-save-state"
         :class="model.dirty() ? 'todo-warning' : 'todo-muted'"
@@ -876,8 +956,8 @@ defineExpose({
             >采用识别结果</AButton
           >
         </div>
-        <label>任务说明<ATextarea v-model:value="local.description" :rows="3"></ATextarea></label
-        ><label
+        <ToDooTaskDescription v-model="local.description" creating :disabled="state.busy" />
+        <label
           >清单<ToDooListTreeSelect
             aria-label="目标或清单"
             :model="model"
@@ -888,7 +968,7 @@ defineExpose({
             @creation-open-change="inlineListOpen = $event"
           /></label
         >
-        <div class="todo-form-grid">
+        <div class="todo-form-grid todo-paired-fields todo-date-time-fields">
           <label>计划日期<ToDooDateField v-model="local.planDate" type="date" /></label>
           <label
             >优先级<ToDooTaskValueSelect kind="priority" v-model="local.priority" aria-label="优先级" /></label
@@ -1000,14 +1080,8 @@ defineExpose({
               />
             </label>
           </div>
-          <AButton v-if="!form.task.description && !descriptionOpen" type="text" class="todo-add-property" @click="editDescription">＋ 添加说明</AButton>
-          <label v-else ref="descriptionLabel" class="todo-document-description">
-            <span class="todo-accessible-label">任务说明</span>
-            <ATextarea aria-label="任务说明" v-model:value="form.task.description"
-              :auto-size="{ minRows: 1, maxRows: 12 }" :rows="1" placeholder="添加说明，或记下下一步…" />
-          </label>
         </div>
-        <label v-if="form.task.recurrence || occurrences.length > 1"
+        <label v-if="showOccurrencePicker"
           >重复任务记录<ToDooSelect
             aria-label="重复任务记录"
             :value="state.selectedOccurrenceId"
@@ -1034,8 +1108,11 @@ defineExpose({
               <span class="todo-detail-property-value">{{ currentListName }}</span>
               <ToDooIcon name="chevron" class="todo-list-chevron" :size="12" />
             </AButton>
-            <ToDooTaskValueLabel v-if="form.occurrence && !['todo', 'done'].includes(form.occurrence.status)" kind="status" :value="form.occurrence.status" />
           </div>
+          <AButton type="text" aria-label="编辑优先级" :class="'todo-priority-' + form.task.priority"
+            :disabled="state.busy" @click="revealDetail('priority')">
+            <ToDooTaskValueLabel kind="priority" :value="form.task.priority" />
+          </AButton>
           <AButton type="text" class="todo-detail-schedule" aria-label="编辑计划日期" :title="planSummary"
             :class="{ 'is-empty': !scheduledBlocks.length }"
             :disabled="state.busy || !form.occurrence" @click="revealDetail('plan')">
@@ -1049,30 +1126,30 @@ defineExpose({
             <span class="todo-detail-property-value"><template v-if="form.occurrence?.due">截止 </template>{{ deadlineSummary }}</span>
           </AButton>
           <span :id="deadlineSummaryId" class="todo-accessible-label">{{ deadlineSummary }}</span>
-          <AButton type="text" aria-label="编辑优先级" :class="'todo-priority-' + form.task.priority"
-            :disabled="state.busy" @click="revealDetail('priority')">
-            <ToDooTaskValueLabel kind="priority" :value="form.task.priority" />
-          </AButton>
         </div>
+        <AButton v-if="!form.task.description && !descriptionOpen" type="text" class="todo-add-property" @click="editDescription">＋ 添加说明</AButton>
+        <ToDooTaskDescription v-else :key="form.task.id" ref="descriptionEditor"
+          v-model="form.task.description" :disabled="state.busy" @focusin="descriptionOpen = true" />
         <AButton v-if="!children.length && !showChildren" type="text" class="todo-add-property" @click="emit('child', form.task.id)">＋ 添加子任务</AButton>
         <ToDooDisclosure v-else class="todo-disclosure todo-primary-children" :open="!!children.length">
           <template #header
             ><span>子任务</span
             ><small v-if="children.length" class="todo-muted">{{
-              children.length
+              childProgress || children.length
             }}</small></template
           >
           <div class="todo-disclosure-content">
+            <div v-for="{ task, row } in children" :key="task.id" class="todo-child-progress">
+              <ACheckbox v-if="row && !task.archivedAt && !['skipped', 'cancelled'].includes(row.status)"
+                :checked="state.toggles.get(row.id) ?? (row.status === 'done')"
+                :disabled="state.busy || state.toggles.has(row.id)"
+                :aria-label="'切换子任务 ' + task.title"
+                @change="toggleChild(row)" />
+              <small v-else-if="row">{{ task.archivedAt ? '归档' : row.status === 'skipped' ? '跳过' : '取消' }}</small>
+              <AButton html-type="button" type="text" class="todo-saved-row todo-text-button"
+                @click="emit('select', task.id)"><span>{{ row?.titleOverride || task.title }}</span><ToDooIcon name="external" :size="14" /></AButton>
+            </div>
             <AButton
-              v-for="t in children"
-              :key="t.id"
-              class="todo-saved-row todo-text-button"
-              html-type="button"
-              @click="emit('select', t.id)"
-              type="text"
-            >
-              <span>{{ t.title }}</span><ToDooIcon name="external" :size="14" /></AButton
-            ><AButton
               html-type="button"
               class="todo-link"
               @click="emit('child', form.task.id)"
@@ -1101,20 +1178,14 @@ defineExpose({
             ><ToDooIcon name="link" :size="16" /><span>{{ note.title || '关联资料' }}</span><ToDooIcon name="external" :size="14" /></AButton
           >
         </section>
-        <section v-if="form.task.tagIds.length || form.task.dependencies.length || form.task.criteria || form.task.attachments.length || outcomes.length" class="todo-detail-value-summary" aria-label="任务补充信息">
-          <AButton v-if="form.task.tagIds.length" type="text" @click="revealDetail('properties')">
-            标签{{ form.task.tagIds.length > 1 ? ' ' + form.task.tagIds.length + ' 个' : '' }}：{{
-              form.task.tagIds.map(id => state.snapshot?.tags.find(tag => tag.id === id)?.name || '标签').join('、')
-            }}
+        <section v-if="summaryPanels.length" class="todo-detail-value-summary" aria-label="任务补充信息">
+          <AButton v-for="key in summaryPanels" :key="key" type="text" :data-task-panel="key"
+            :aria-label="'编辑' + panelLabels[key]" :aria-description="summaryByPanel[key]"
+            :title="panelLabels[key]" @click="revealDetail(key)">
+            <ToDooIcon :name="panelIcons[key]" :size="16" />
+            <span>{{ summaryByPanel[key] }}</span>
+            <ToDooIcon name="chevron" :size="14" />
           </AButton>
-          <AButton v-if="form.task.dependencies.length" type="text" @click="revealDetail('properties')">
-            前置任务{{ form.task.dependencies.length > 1 ? ' ' + form.task.dependencies.length + ' 项' : '' }}：{{
-              form.task.dependencies.map(entry => model.taskDefinitions().find(task => task.id === entry.taskId)?.title || '关联任务').join('、')
-            }}
-          </AButton>
-          <AButton v-if="form.task.attachments.length" type="text" @click="revealDetail('attachments')">附件 {{ form.task.attachments.length }} 份</AButton>
-          <AButton v-if="form.task.criteria" type="text" @click="revealDetail('results')">完成标准：{{ form.task.criteria }}</AButton>
-          <AButton v-if="outcomes.length" type="text" @click="revealDetail('results')">成果 {{ outcomes.length }} 份 · {{ outcomes[0].summary }}</AButton>
         </section>
         <div class="todo-detail-shortcuts" role="group" aria-label="任务快捷设置">
           <AButton
@@ -1123,7 +1194,7 @@ defineExpose({
             aria-label="编辑重复规则"
             :title="repeatSummary"
             @click="revealDetail('repeat')"
-            ><ToDooIcon name="repeat" :size="16" /><span>重复</span><small :class="{ 'todo-accessible-label': repeatSummary === '不重复' }">{{ repeatSummary }}</small></AButton
+            ><ToDooIcon name="repeat" :size="16" /><span>{{ repeatSummary }}</span></AButton
           >
           <AButton
             html-type="button"
@@ -1145,12 +1216,20 @@ defineExpose({
               >{{ form.task.noteRefs.length }} 份</small
             ></AButton
           >
-        <ADropdown :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup todo-task-properties-menu">
-          <AButton type="text" aria-label="更多任务属性" title="更多属性"><ToDooIcon name="more" :size="16" />更多</AButton>
-          <template #overlay><AMenu :selectable="false">
-            <AMenuItem v-for="(label, key) in panelLabels" :key="key" @click="revealDetail(key)"><ToDooIcon :name="panelIcons[key]" :size="16" /><span>{{ label }}</span></AMenuItem>
-          </AMenu></template>
-        </ADropdown>
+          <ADropdown v-model:open="moreOpen" :trigger="['click']" placement="bottomRight"
+            overlay-class-name="todo-ant-popup todo-task-properties-menu">
+            <AButton ref="moreTrigger" type="text" aria-label="更多任务属性" title="更多属性"
+              aria-haspopup="menu" :aria-expanded="moreOpen">
+              <ToDooIcon name="settings" :size="16" /><span>更多属性</span>
+            </AButton>
+            <template #overlay>
+              <AMenu :selectable="false" aria-label="更多任务属性" @click="moreOpen = false">
+                <AMenuItem v-for="key in menuPanels" :key="key" @click="revealDetail(key)">
+                  <ToDooIcon :name="panelIcons[key]" :size="16" /><span>{{ panelLabels[key] }}</span>
+                </AMenuItem>
+              </AMenu>
+            </template>
+          </ADropdown>
         </div>
         <AModal :open="propertyOpen" :width="560"
           wrap-class-name="todo-ant-modal todo-property-modal" :after-close="restorePropertyFocus" @cancel="closeProperty">
@@ -1182,7 +1261,7 @@ defineExpose({
 
             </section>
             <section v-if="detailPanel === 'due'" ref="deadlineFields" class="todo-form">
-              <div class="todo-form-grid">
+              <div class="todo-form-grid todo-paired-fields todo-date-time-fields">
                 <label>截止日期<ToDooDateField type="date" aria-label="截止日期" :value="form.occurrence?.due?.date || ''" @input="due($event, 'date')" /></label>
                 <label>截止时间<ToDooDateField type="time" aria-label="截止时间" :value="form.occurrence?.due?.time || ''" @input="due($event, 'time')" /></label>
               </div>
@@ -1218,7 +1297,7 @@ defineExpose({
                 ></template
               >
               <div class="todo-disclosure-content">
-                <div class="todo-form-grid">
+                <div class="todo-form-grid todo-importance-fields">
                   <label
                     >重要程度<ToDooSelect v-model="form.task.importance" aria-label="重要程度">
                       <option value="normal">普通</option>
@@ -1741,11 +1820,7 @@ defineExpose({
         >创建任务</AButton
       >
     </footer>
-    <footer
-      v-else-if="form"
-      class="todo-detail-footer"
-      :class="{ 'has-unsaved': model.dirty() || savingTask }"
-    >
+    <footer v-else-if="form" class="todo-detail-footer">
       <AButton
         html-type="button"
         type="text"
@@ -1759,20 +1834,9 @@ defineExpose({
         :model="model"
         :item="menuItem"
         label="更多操作"
-        parent-delete
+        in-detail
         :remove-task="remove"
-        @open="emit('select', $event.task.id, $event.occurrence?.id)"
-        @child="emit('child', $event)"
-        @edit="(kind, entity, seed) => emit('edit', kind, entity, seed)"
-        @remove="remove"
       />
-      <AButton
-        html-type="button"
-        class="todo-button todo-detail-close"
-        :disabled="state.busy"
-        @click="close"
-        >关闭</AButton
-      >
       <AButton
         html-type="button"
         class="todo-button todo-primary todo-detail-save"
@@ -1785,3 +1849,9 @@ defineExpose({
     </footer>
   </aside>
 </template>
+
+<style scoped>
+.todo-child-progress { display:flex; align-items:center; gap:8px; min-width:0; }
+.todo-child-progress .todo-saved-row { flex:1; min-width:0; width:auto; text-align:left; }
+.todo-child-progress .todo-saved-row span { white-space:normal; overflow-wrap:anywhere; }
+</style>

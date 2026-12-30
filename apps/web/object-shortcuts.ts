@@ -1,4 +1,13 @@
-import { computed, inject, provide, ref, watch, type InjectionKey, type Ref } from 'vue';
+import {
+  computed,
+  inject,
+  onScopeDispose,
+  provide,
+  ref,
+  watch,
+  type InjectionKey,
+  type Ref,
+} from 'vue';
 import type { StudioCatalog, StudioTarget } from '../../shared/studio-targets';
 import type { AppDestination } from './app-catalog';
 import type { DraftScope } from './drafts';
@@ -24,14 +33,46 @@ function createShortcuts(
       ? ids.value.filter((id) => !catalog.value.some((target) => target.id === id)).length
       : 0,
   );
+  let lastSaved: string | null | undefined;
+  function syncPins() {
+    if (!storageKey) return;
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === lastSaved) return;
+      const data: unknown = JSON.parse(saved || '[]');
+      if (Array.isArray(data)) {
+        ids.value = [
+          ...new Set(
+            data.filter((id): id is string => typeof id === 'string' && id.startsWith('project:')),
+          ),
+        ];
+        lastSaved = saved;
+      }
+    } catch {
+      /* Retain session pins when browser storage is unavailable. */
+    }
+  }
+  const changed = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== storageKey) return;
+    syncPins();
+    if (missing.value) void refresh();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener?.('storage', changed);
+    onScopeDispose(() => window.removeEventListener?.('storage', changed));
+  }
   function persist() {
     try {
-      if (storageKey) localStorage.setItem(storageKey, JSON.stringify(ids.value));
+      if (!storageKey) return;
+      const next = JSON.stringify(ids.value);
+      localStorage.setItem(storageKey, next);
+      lastSaved = next;
     } catch {
       error.value = '当前浏览器只能在本次使用中记住固定项。';
     }
   }
   function toggle(item: StudioTarget) {
+    syncPins();
     const list = ids.value.filter((id) => id !== item.id);
     if (list.length === ids.value.length) list.push(item.id);
     ids.value = list;
@@ -52,16 +93,13 @@ function createShortcuts(
       const key = 'dooknow.object-pins.v1:' + response.scope;
       if (storageKey !== key) {
         storageKey = key;
+        lastSaved = undefined;
         ids.value = [];
-        try {
-          const data = JSON.parse(localStorage.getItem(key) || '[]');
-          if (Array.isArray(data))
-            ids.value = [...new Set<string>(data.filter((id) => typeof id === 'string'))];
-        } catch {}
+        syncPins();
       }
       catalog.value = response.items;
     } catch {
-      if (ticket === epoch) error.value = '暂时无法读取项目、数据表和个人工具';
+      if (ticket === epoch) error.value = '暂时无法读取项目';
     } finally {
       if (ticket === epoch) loading.value = false;
     }
@@ -88,5 +126,3 @@ export function provideShortcuts(...args: Parameters<typeof createShortcuts>) {
   return controller;
 }
 export const useShortcuts = () => inject(key, undefined);
-export const targetIcon = (item: StudioTarget) =>
-  item.kind === '项目' ? 'folder' : item.kind === '个人工具' ? 'apps' : item.kind === '工具视图' ? 'filter' : 'table';

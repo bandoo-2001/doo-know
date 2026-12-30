@@ -2,22 +2,20 @@
 import { computed } from 'vue';
 import { Popover as APopover } from 'ant-design-vue';
 import Icon from '../components/Icon.vue';
-import type { DeferredTables, Studio } from '../../../shared/studio';
+import type { Studio } from '../../../shared/studio';
 import { studioLimit, studioUsage } from '../../../shared/studio-integrity';
-const props = defineProps<{ data: Studio; deferred?: DeferredTables }>();
-const usage = computed(() => studioUsage(props.data, props.deferred));
+const props = defineProps<{ data: Studio }>();
+const usage = computed(() => studioUsage(props.data));
 const names = {
   projects: '项目',
-  databases: '数据库与工具',
   reading: '阅读与摘录',
-  layout: '工作台布局',
-  edges: '关系地图',
+  edges: '手工关系',
 };
 const size = (v: number) =>
   v >= 1000000 ? (v / 1000000).toFixed(2) + ' MB' : Math.ceil(v / 1000) + ' KB';
 </script>
 <template>
-  <APopover trigger="click" placement="bottomRight" title="工作台容量">
+  <APopover trigger="click" placement="bottomRight" title="资料容量">
     <template #content>
       <div class="studio-quota">
         <strong
@@ -29,14 +27,13 @@ const size = (v: number) =>
           <span>{{ names[item.key] }}</span
           ><b>{{ size(item.bytes) }}</b>
         </div>
-        <p>仅计算当前知识库的工作台数据，包含待提交的修改。笔记原文和附件另行统计。</p>
-        <p v-if="deferred">已计入 {{ Object.keys(deferred).length }} 张按需载入的数据表。</p>
+        <p>仅计算当前知识库的项目、阅读与关系数据，包含待提交的修改。笔记原文和附件另行统计。</p>
       </div>
     </template>
     <button
       type="button"
-      title="工作台容量"
-      aria-label="工作台容量"
+      title="资料容量"
+      aria-label="资料容量"
       class="quota-trigger"
       :class="{ warn: usage.percentage >= 80 }"
     >

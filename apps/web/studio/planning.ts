@@ -5,9 +5,8 @@ import type {
   ToDooScheduleChange,
   ToDooOccurrence,
 } from '../../../shared/to-doo-contracts';
+import { projectTaskIds } from './project-agenda';
 import type { Studio } from '../../../shared/studio';
-import { getHabitGoalMode, habitStreak, sumHabitAmounts } from '../../../shared/to-doo-habits';
-import { buildHabitTrend, habitPeriodPlan } from '../to-doo-habit-insights';
 import { toDooDateTimeMillis } from '../to-doo-workbench';
 
 const minute = 60_000;
@@ -15,7 +14,7 @@ const rank = { high: 0, normal: 1, low: 2, none: 3 };
 type Block = ToDooEntityMap['timeBlock'];
 type Event = ToDooEntityMap['calendarEvent'];
 type Task = ToDooEntityMap['task'];
-type Project = Pick<Studio['projects'][number], 'id' | 'name' | 'tasks'>;
+type Project = Pick<Studio['projects'][number], 'id' | 'name' | 'tasks' | 'listIds'>;
 export interface PlanningOptions {
   day: string;
   from: number;
@@ -65,80 +64,6 @@ export function focusMinutes(data: ToDooSnapshot, id: string) {
     0,
   );
 }
-export function habitTrend(data: ToDooSnapshot, habit: string, day: string) {
-  const records = new Set(
-    data.habitEntries
-      .filter(
-        (h) =>
-          h.habitId === habit && !h.deletedAt && !h.skipped && h.amount !== 0 && h.localDate <= day,
-      )
-      .map((h) => h.localDate),
-  );
-  const days = Array.from({ length: 28 }, (_, i) => {
-    const date = dayOffset(day, i - 27);
-    return { date, hit: records.has(date) };
-  });
-  const recent = days.slice(-7).filter((d) => d.hit).length;
-  const before = days.slice(-14, -7).filter((d) => d.hit).length;
-  let streak = 0;
-  while (streak < records.size && records.has(dayOffset(day, -streak))) streak++;
-  return {
-    days,
-    streak,
-    recent,
-    change: recent - before,
-    forecast: Math.round(days.filter((d) => d.hit).length / 4),
-  };
-}
-export function habitInsight(
-  habit: ToDooEntityMap['habit'],
-  entries: ToDooSnapshot['habitEntries'],
-  date: string,
-) {
-  const actual = entries.filter(
-    (e) => e.habitId === habit.id && !e.deletedAt && e.localDate <= date,
-  );
-  const { summary, remaining, remainingUnit, recordableDates } = habitPeriodPlan(
-    habit,
-    actual,
-    date,
-    date,
-  );
-  const trend = buildHabitTrend(habit, actual, date, 28);
-  const streak = habitStreak(habit, actual, date);
-  const raw = habitTrend({ habitEntries: actual } as ToDooSnapshot, habit.id, date);
-  const sample = trend.days.filter((d) => d.date < date && d.scheduled && !d.paused);
-  const checkin = getHabitGoalMode(summary.rule) === 'checkin';
-  const total = trend.comparable ? sumHabitAmounts(sample.map((d) => d.amount)) : 0;
-  // A quantity habit can be logged repeatedly today. Don't extrapolate another
-  // whole day's quantity on top of a day already included in the actual total.
-  const opportunities = recordableDates.filter((d) => d !== date || !trend.days.at(-1)?.recorded);
-  const forecast =
-    sample.length && trend.comparable && summary.status === 'pending'
-      ? summary.amount + (total / sample.length) * opportunities.length
-      : null;
-  const formatted =
-    forecast === null ? null : checkin ? Math.floor(forecast) : Number(forecast.toFixed(2));
-  return {
-    name: habit.name,
-    id: habit.id,
-    date,
-    trend,
-    streak,
-    summary,
-    remaining,
-    remainingUnit,
-    recordedStreak: raw.streak,
-    recent: raw.recent,
-    change: raw.change,
-    estimate: formatted,
-    sampleDays: sample.length,
-    unit:
-      summary.rule.frequency === 'daily' ? '天' : summary.rule.frequency === 'weekly' ? '周' : '月',
-    targetImpossible: checkin && remaining > recordableDates.length,
-  };
-}
-
 // Cache wall-time resolution within a single calculation. Many tasks share
 // midnight deadlines and a window may hold thousands of appointments.
 function calendarClock(zone: string) {
@@ -373,7 +298,10 @@ export function workload(rows: PlanningRow[]) {
 }
 export function projectWorkload(rows: PlanningRow[], projects: Project[]) {
   return projects.map((p) => {
-    const ids = new Set(p.tasks);
+    const ids = projectTaskIds(
+      p,
+      rows.map((row) => row.task),
+    );
     const matching = rows.filter((r) => ids.has(r.task.id));
     return { id: p.id, name: p.name, ...workload(matching) };
   });

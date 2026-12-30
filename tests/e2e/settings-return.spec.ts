@@ -34,9 +34,7 @@ for (const entry of ['sidebar', 'page'] as const) {
       await expect(page).toHaveURL('/');
       await expect(page.locator('.workspace-empty')).toBeVisible();
       await showSidebar(page);
-      await expect(
-        page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }),
-      ).toBeVisible();
+      await expect(page.locator('.global-search-trigger')).toBeVisible();
     });
   }
 }

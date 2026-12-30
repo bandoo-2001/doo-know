@@ -6,6 +6,7 @@ import * as Vue from 'vue';
 import * as workbench from '../apps/web/to-doo-workbench';
 import * as presentation from '../apps/web/to-doo-presentation';
 import * as displayPreferences from '../apps/web/to-doo-display-preferences';
+import * as descriptionText from '../apps/web/to-doo-description-text';
 import * as controls from '../apps/web/to-doo-controls';
 import * as actionGuards from '../apps/web/to-doo-action-guard';
 import * as draftValidation from '../apps/web/to-doo-draft-validation';
@@ -53,6 +54,7 @@ function component(name: string): Vue.Component {
       if (id === 'vue') return { ...Vue, vModelText: {}, vModelSelect: {}, vModelCheckbox: {} };
       if (id === '../../to-doo-workbench') return workbench;
       if (id === '../../to-doo-presentation') return presentation;
+      if (id === '../../to-doo-description-text') return descriptionText;
       if (id === '../../to-doo-task-groups') return groups;
       if (id === '../../to-doo-menu') return menus;
       if (id === '../../to-doo-list-tree') return listTree;
@@ -310,6 +312,31 @@ describe('task surface controls', () => {
         .all()
         .some((node) => node.tag === 'button' && node.props['aria-label'] === '编辑重复规则'),
     ).toBe(true);
+  });
+
+  test('each supplemental property has one entry as its summary appears and disappears', async () => {
+    const value = model();
+    const detail = mount('ToDooTaskDetail', { model: value, tree: [] });
+    const fields = value.draft()!.task;
+    const menu = () => detail.text(detail.byClass('todo-detail-shortcuts')[0]!);
+    const names = ['任务附件', '完成标准与成果', '其他属性'];
+    for (const name of names) expect(menu()).toContain(name);
+    fields.attachments.push({ name: '示例.txt', hash: 'a'.repeat(64), mime: 'text/plain', size: 5 });
+    fields.criteria = '交付报告';
+    fields.tagIds = ['tag-a'];
+    fields.dependencies = [{ taskId: 'task-b', lagMinutes: 0 }];
+    await Vue.nextTick();
+    const summaries = detail.all().filter(node => node.props['data-task-panel']);
+    expect(summaries.map(node => node.props['aria-label'])).toEqual(names.map(name => '编辑' + name));
+    expect(detail.text(summaries[2]!)).toMatch(/标签.*前置任务/);
+    for (const name of names) expect(menu()).not.toContain(name);
+    fields.attachments = [];
+    fields.criteria = '';
+    fields.tagIds = [];
+    fields.dependencies = [];
+    await Vue.nextTick();
+    expect(detail.byClass('todo-detail-value-summary')).toHaveLength(0);
+    for (const name of names) expect(menu()).toContain(name);
   });
 
   test('existing subtasks appear in primary content without expanding advanced details', () => {

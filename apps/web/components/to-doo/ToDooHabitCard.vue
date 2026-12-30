@@ -287,7 +287,7 @@ const progressTitle = computed(
         </AButton>
       </template>
     </div>
-    <ADropdown :trigger="['click']" placement="bottomRight">
+    <ADropdown :trigger="['click']" placement="bottomRight" overlay-class-name="todo-ant-popup">
       <template #overlay
         ><AMenu>
           <AMenuItem v-if="!ordinary && !periodic && remaining" :disabled="disabled" @click="emit('complete')">
@@ -673,9 +673,11 @@ const progressTitle = computed(
 }
 @container (max-width: 440px) {
   .todo-habit-card.todo-panel {
-    padding: 12px;
-    gap: 10px 8px;
+    padding: 9px 10px;
+    gap: 6px 8px;
   }
+  .todo-habit-card .todo-habit-card-heading { gap: 8px; }
+  .todo-habit-card:not(.is-checkin) .todo-habit-card-record { padding: 2px; }
   .todo-habit-card .todo-habit-card-icon {
     width: 38px;
     height: 38px;
@@ -697,6 +699,16 @@ const progressTitle = computed(
   }
 }
 @container (max-width: 343px) {
+  .todo-habit-card .todo-habit-addition,
+  .todo-habit-card .todo-habit-card-record .todo-habit-addition .ant-input-number {
+    width: 52px;
+    flex-basis: 52px;
+  }
+  .todo-habit-card .todo-habit-addition :deep(.ant-input-number-input) { padding-inline: 5px; }
+  .todo-habit-card .todo-habit-card-record > .ant-btn { min-width: 48px; padding-inline: 6px; }
+  .todo-habit-card .todo-habit-card-record > .todo-habit-unit { max-width: 2.5em; }
+}
+@container (max-width: 287px) {
   .todo-habit-card:not(.is-checkin) .todo-habit-card-progress {
     grid-column: 1 / -1;
   }

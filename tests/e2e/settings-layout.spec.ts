@@ -181,8 +181,8 @@ test('mobile settings categories and contextual links open the selected page at 
   await page.goto('/?view=settings&section=library');
   const picker = page.getByRole('combobox', { name: '切换设置分类', exact: true });
   await expect(picker.locator('option')).toHaveCount(10);
-  await page.getByRole('tab', { name: '分享', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '共享链接', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '文件检查', exact: true }).click();
+  await expect(page.getByRole('button', { name: '检查引用、索引与附件' })).toBeVisible();
   await page.getByRole('tab', { name: '资料管理', exact: true }).click();
   await page.getByRole('button', { name: '打开 Git 设置', exact: true }).click();
   await expect(picker).toHaveValue('git');

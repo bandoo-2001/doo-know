@@ -1,19 +1,18 @@
 <script setup lang="ts">
+import { projectTaskIds } from './project-agenda';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import {
   TO_DOO_COLLECTIONS,
   type ToDooSnapshot,
   type ToDooPlan,
-  type ToDooDateTime,
   type ToDooScheduleChange,
 } from '../../../shared/to-doo-contracts';
 import type { Studio } from '../../../shared/studio';
-import { toDooDateTimeMillis, toDooLocalDate } from '../to-doo-workbench';
+import { toDooDateTimeMillis } from '../to-doo-workbench';
 import {
   calendarBusy,
   dayOffset,
   formatTime,
-  habitInsight,
   parseTime,
   planningRows,
   projectWorkload,
@@ -24,7 +23,7 @@ import {
   type PlanningRow,
 } from './planning';
 import { api, ApiError } from '../api';
-import { uuid } from './mini';
+import { uuid } from './browser';
 import { completeTaskPages, missingTaskPages } from './task-pages';
 import PlanHistory from './PlanHistory.vue';
 import { pageMemory } from './page-memory';
@@ -61,7 +60,6 @@ const date = ref(initialDay),
   group = ref(props.initialList ? 'list:' + props.initialList : ''),
   query = ref(''),
   rowLimit = ref(50),
-  habitLimit = ref(8),
   candidateLimit = ref(30);
 const prefs = computed(() => (props.scope ? 'dooknow.planner.v1:' + props.scope : undefined));
 const zone = computed(() => data.value.settings.timeZone);
@@ -109,7 +107,6 @@ watch(
       !current.collectionPages?.list?.truncated
     )
       group.value = '';
-    changes.value = undefined;
   },
 );
 function requestLeave() {
@@ -182,8 +179,6 @@ const pagingKinds: (keyof typeof TO_DOO_COLLECTIONS)[] = [
   'timeBlock',
   'calendarEvent',
   'focusSession',
-  'habit',
-  'habitEntry',
   'list',
 ];
 const incomplete = computed(
@@ -231,7 +226,10 @@ const periods = computed(() => planningRows(data.value));
 const byId = computed(() => new Map(periods.value.map((p) => [p.o.id, p])));
 const scopeTasks = computed(() => {
   const [kind, id] = group.value.split(':');
-  if (kind === 'project') return new Set(props.projects?.find((p) => p.id === id)?.tasks || []);
+  if (kind === 'project') {
+    const project = props.projects?.find((p) => p.id === id);
+    return project ? projectTaskIds(project, data.value.tasks) : new Set<string>();
+  }
   if (kind === 'list')
     return new Set(data.value.tasks.filter((t) => (t.listId || 'inbox') === id).map((t) => t.id));
   return undefined;
@@ -339,12 +337,6 @@ const hours = computed(() => {
   for (let t = parseTime(from.value); t < parseTime(until.value); t += 60) times.push(t);
   return times;
 });
-const habits = computed(() =>
-  data.value.habits.slice(0, habitLimit.value).map((h) => {
-    const day = toDooLocalDate(new Date(data.value.now), h.timeZone);
-    return habitInsight(h, data.value.habitEntries, day);
-  }),
-);
 function reason(r: PlanningRow) {
   if (r.cycle) return '依赖循环';
   if (r.o.status === 'blocked') return r.o.blockedReason || '受阻';
@@ -465,92 +457,6 @@ async function apply() {
     error.value = uncertain.value
       ? '结果待核对。请重试同一请求，或刷新查看日历。'
       : (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
-}
-
-type Change = {
-  title: string;
-  direction: 'pull' | 'push' | 'review' | 'link';
-  reason: string;
-  token: string;
-  local?: ToDooDateTime;
-  remote?: ToDooDateTime;
-  localTitle?: string;
-  remoteTitle?: string;
-  localEnd?: ToDooDateTime | null;
-  remoteEnd?: ToDooDateTime | null;
-  localDescription?: string;
-  remoteDescription?: string;
-  destination: string;
-  rebind?: boolean;
-};
-const changes = ref<Change[]>(),
-  calendarError = ref(''),
-  provider = ref<'caldav' | 'google'>('caldav');
-watch(provider, () => {
-  changes.value = undefined;
-  calendarError.value = '';
-});
-function calendarTime(value?: ToDooDateTime | null) {
-  return value
-    ? [
-        value.date,
-        value.time || '全天',
-        value.timeMode === 'floating' ? '浮动时间' : value.timeZone,
-      ].join(' ')
-    : '—';
-}
-async function sync(item?: Change) {
-  if (busy.value || uncertain.value) return;
-  if (item) {
-    const action =
-      item.direction === 'link'
-        ? '仅登记同步关系，不修改日程正文。'
-        : item.direction === 'pull'
-          ? '将所选远端日程写入本地。'
-          : '将标题、时间和说明写入这个日历。';
-    if (
-      !confirm(
-        [
-          item.rebind ? '授权账户可能已变更。请先确认重新绑定的日历。' : '',
-          item.destination,
-          '「' + item.title + '」',
-          action,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      )
-    )
-      return;
-  }
-  calendarError.value = '';
-  busy.value = true;
-  try {
-    if (item) {
-      await api(
-        '/api/studio/calendar/apply',
-        'POST',
-        { token: item.token, source: provider.value },
-        { timeoutMs: 30000 },
-      );
-      if (!disposed) {
-        changes.value = changes.value?.filter((entry) => entry.token !== item.token);
-        emit('refresh');
-      }
-      return;
-    }
-    changes.value = undefined;
-    changes.value = await api<Change[]>(
-      '/api/studio/calendar/preview',
-      'POST',
-      { source: provider.value },
-      { timeoutMs: 20000 },
-    );
-  } catch (e) {
-    if (item) changes.value = undefined;
-    calendarError.value = (e as Error).message;
   } finally {
     busy.value = false;
   }
@@ -980,87 +886,6 @@ async function sync(item?: Change) {
         </div>
       </details>
     </section>
-
-    <details>
-      <summary>外部日历 · CalDAV 与 Google Calendar</summary>
-      <div class="line">
-        <label
-          >同步服务
-          <select v-model="provider" :disabled="busy || uncertain">
-            <option value="caldav">CalDAV</option>
-            <option value="google">Google Calendar</option>
-          </select></label
-        >
-      </div>
-      <p>
-        核对每项标题、说明和时间后单独确认。重复日程、订阅、删除和双端冲突保留在原日历，不会自动覆盖。
-      </p>
-      <button :disabled="busy || uncertain" @click="sync()">检查远端变化</button>
-      <p v-if="calendarError" role="alert">{{ calendarError }}</p>
-      <p v-if="changes?.[0]">{{ changes[0].destination }}</p>
-      <p v-if="changes?.[0]?.rebind" role="alert">
-        授权已更新，请核对目标后重新绑定。相同内容仅登记关系，双端差异需人工核对。
-      </p>
-      <p v-if="changes && !changes.length">没有待处理的日程</p>
-      <details v-for="c in changes" :key="c.token">
-        <summary>{{ c.title }} · {{ c.reason }}</summary>
-        <p v-if="c.local">
-          本地 · {{ c.localTitle }} · {{ calendarTime(c.local) }} – {{ calendarTime(c.localEnd) }}
-        </p>
-        <p v-if="c.localDescription">{{ c.localDescription }}</p>
-        <p v-if="c.remote">
-          远端 · {{ c.remoteTitle }} · {{ calendarTime(c.remote) }} –
-          {{ calendarTime(c.remoteEnd) }}
-        </p>
-        <p v-if="c.remoteDescription">{{ c.remoteDescription }}</p>
-        <button v-if="c.direction !== 'review'" :disabled="busy || uncertain" @click="sync(c)">
-          {{
-            c.direction === 'link'
-              ? '登记同步关系'
-              : c.direction === 'pull'
-                ? '接收日程'
-                : '发送日程'
-          }}
-        </button>
-      </details>
-    </details>
-    <section v-for="h in habits" :key="h.id" class="tile">
-      <h3>{{ h.name }} · 近 28 天</h3>
-      <div class="heat" :aria-label="h.name + ' 打卡热力图'">
-        <span
-          v-for="day in h.trend.days"
-          :key="day.date"
-          :title="
-            day.date +
-            ' · ' +
-            (day.paused ? '暂停' : day.skipped ? '已跳过' : day.amount + day.unit)
-          "
-          :class="{
-            hit: day.recorded,
-            scheduled: day.scheduled,
-            skipped: day.skipped,
-            paused: day.paused,
-          }"
-        />
-      </div>
-      <p>
-        截至 {{ h.date }} 连续记录 {{ h.recordedStreak }} 天，近一周 {{ h.recent }} 天，比上周变化
-        {{ h.change }} 天。
-      </p>
-      <p>
-        本期完成 {{ h.summary.amount }} / {{ h.summary.target }} {{ h.remainingUnit }}。
-        <span v-if="!h.streak.truncated">连续达标 {{ h.streak.current }} {{ h.unit }}。</span>
-        <span v-else>记录跨度较长，连续达标周期待核对。</span>
-      </p>
-      <p v-if="h.targetImpossible">本期剩余可打卡天数不足，建议调整计划。</p>
-      <p v-else-if="h.estimate !== null">
-        按过去 {{ h.sampleDays }} 个计划日的平均值，本期预计完成 {{ h.estimate }}
-        {{ h.remainingUnit }}，{{ h.estimate >= h.summary.target ? '有望达标' : '低于目标' }}。
-      </p>
-      <p v-else-if="h.summary.status === 'pending'">缺少可比较的计划日记录，暂不预测。</p>
-      <p v-if="h.streak.estimated || h.trend.estimated">部分历史按现有规则估算。</p>
-    </section>
-    <button v-if="data.habits.length > habitLimit" @click="habitLimit += 8">显示更多习惯</button>
   </section>
 </template>
 <style scoped>
@@ -1522,28 +1347,5 @@ async function sync(item?: Change) {
   .plan-choices .accent {
     padding-inline: 6px;
   }
-}
-.heat {
-  display: flex;
-  gap: 3px;
-}
-.heat span {
-  width: 16px;
-  aspect-ratio: 1;
-  background: var(--surface);
-  border-radius: 3px;
-}
-.heat .scheduled {
-  background: var(--ui-field-line);
-}
-.heat .hit {
-  background: var(--ui-success-text);
-}
-.heat .skipped {
-  background: var(--ui-warning-text);
-}
-.heat .paused {
-  background: transparent;
-  outline: 1px dotted var(--muted);
 }
 </style>

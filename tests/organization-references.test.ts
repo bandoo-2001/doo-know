@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { markdown } from '../packages/core/render.js';
+import { localReference, markdown } from '../packages/core/render.js';
 import { rewriteLibraryReferences } from '../packages/core/organization/references.js';
 
 describe('lossless organization references', () => {
@@ -90,10 +90,66 @@ describe('lossless organization references', () => {
       '{\n  "elements": [{"id":"a", "text":"Notes/a.md", "link":"New/a.md#part"}],\n  "files": {}\n}\n',
     );
   });
-  it('refuses unsafe path escapes when a moved note depends on them', () => {
-    expect(() =>
-      rewriteLibraryReferences('[x](../../outside.md)', 'Notes/a.md', 'New/a.md', []),
-    ).toThrowError(expect.objectContaining({ code: 'UNSUPPORTED_REFERENCE' }));
+  it('rebases cross-library links without treating their targets as library files', () => {
+    const from = '10-Projects/DooKnow-Web', to = '10-Projects/Doo/DooKnow-Web';
+    const path = '交付与验收记录.md';
+    const input = [
+      '[启动](../../../../projects/doo-know-web/README.md)',
+      '[验收](../../../../projects/doo-know-web/docs/验收记录.md?view=1&amp;lang=cn#截图 "标题")',
+      '[恢复](../../../../projects/doo-know-web/docs/部署与恢复.md)',
+      '![图](<../../../Other/图 1%20a.png>)',
+      '[[../../../Other/资料#标题|别名]]',
+      '',
+      '[ref]: ../../../Other/a%2Bb.pdf#page=3',
+      '',
+    ].join('\r\n');
+    const before = from + '/' + path, after = to + '/' + path;
+    const result = rewriteLibraryReferences(input, before, after, [
+      { from, to }, { from: 'Other', to: 'Wrong' },
+    ]);
+    expect(result.content).toBe(input
+      .replaceAll('../../../../projects/', '../../../../../projects/')
+      .replaceAll('../../../Other/', '../../../../Other/'));
+    expect(rewriteLibraryReferences(result.content, after, before, [{ from: to, to: from }]).content)
+      .toBe(input);
+    expect(localReference(after, '../../../../../projects/doo-know-web/README.md')).toBeUndefined();
+  });
+  it.each([
+    ['Notes/a.md', 'New/a.md', '../../outside.md', '../../outside.md'],
+    ['README.md', 'New/a.md', '../other/README.md', '../../other/README.md'],
+    ['One/Two/a.md', 'README.md', '../../../other/a.md', '../other/a.md'],
+    ['One/Two/a.md', 'New/a.md', '../../../..', '../../..'],
+    ['One/Two/a.md', 'New/a.md', './../../../other/n.md#top', '../../other/n.md#top'],
+    ['One/Two/a.md', 'New/a.md', '%2e%2e/../../other/a%20b.md', '../../other/a%20b.md'],
+    ['One/Two/a.md', 'README.md', '../../../', '../'],
+  ])('keeps %s → %s pointing at the same external destination (%s)', (from, to, url, expected) => {
+    expect(rewriteLibraryReferences('[x](' + url + ')', from, to, []).content)
+      .toBe('[x](' + expected + ')');
+  });
+  it('rebases whiteboard links and HTML images without touching text or code', () => {
+    const input = '{"elements":[{"text":"../../b.md","link":"../../b.md#part"}]}';
+    expect(rewriteLibraryReferences(input, 'A/a.md', 'B/C/a.md', [], true).content)
+      .toBe('{"elements":[{"text":"../../b.md","link":"../../../b.md#part"}]}');
+    const html = '<img src="../../b.png">\n\n`[x](../../b.md)`';
+    expect(rewriteLibraryReferences(html, 'A/a.md', 'B/C/a.md', [], false, undefined, 'https://example.test').content)
+      .toBe(html.replace('../../b.png', '../../../b.png'));
+  });
+  it.each(['../bad%XX.md', '%2Foutside.md', '..%5Coutside.md', '../a%00b.md'])(
+    'reports the original line of an invalid destination (%s) without quoting the URL', (url) => {
+      const input = '---\r\ntitle: 😀\r\n---\r\n\r\n[check](' + url + '?private=secret)';
+      expect(() => rewriteLibraryReferences(input, 'Notes/a.md', 'New/a.md', []))
+        .toThrowError(expect.objectContaining({
+          code: 'UNSUPPORTED_REFERENCE',
+          reference: { sourcePath: 'Notes/a.md', line: 5, reason: expect.not.stringContaining('secret') },
+        }));
+    },
+  );
+  it('reports the location of a native link in its source file', () => {
+    const input = '{\n  "elements": [\n    {"link":"../../bad%XX.md"}\n  ]\n}';
+    expect(() => rewriteLibraryReferences(input, 'A/board.excalidraw', 'B/board.excalidraw', [], true))
+      .toThrowError(expect.objectContaining({
+        reference: expect.objectContaining({ sourcePath: 'A/board.excalidraw', line: 3 }),
+      }));
   });
   it('ignores frontmatter, mathematical source and escaped examples', () => {
     const input =

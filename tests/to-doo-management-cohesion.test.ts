@@ -107,7 +107,23 @@ function mount(
     children: [],
   });
   const renderer = Vue.createRenderer<Node, Node>({
-    createElement: (tag) => node(tag),
+    createElement(tag) {
+      const element = node(tag);
+      // Vue's native select directive reads the options after mounting the children.
+      if (tag === 'option')
+        Object.defineProperty(element, 'value', { get: () => element.props.value });
+      if (tag === 'select') {
+        Object.defineProperty(element, 'options', {
+          get: () => element.children.filter((child) => child.tag === 'option'),
+        });
+        Object.assign(element, {
+          addEventListener(event: string, handler: EventListener) {
+            element.props['on' + event[0].toUpperCase() + event.slice(1)] = handler;
+          },
+        });
+      }
+      return element;
+    },
     createText: (text) => node('#text', text),
     createComment: () => node('#comment'),
     insertStaticContent(text, parent) {
@@ -1323,4 +1339,42 @@ test('notification mount reconciles a context changed while its lazy page was lo
     reminderStates: ['unread'],
     cursor: undefined,
   });
+});
+
+test('mark filtered reminders reads every matching page with the original date and text scope', async () => {
+  const value = model();
+  value.state.snapshot.datasetId = 'filtered-notifications';
+  value.state.query = {
+    view: 'notifications',
+    filter: { query: '周报 & 会议' },
+    from: '2026-10-01', to: '2026-10-30',
+  };
+  const pages: URLSearchParams[] = [];
+  value.request.mockImplementation(async (url: string) => {
+    const params = new URL(url, 'https://example.test').searchParams;
+    pages.push(params);
+    const more = !params.has('cursor');
+    return {
+      datasetId: 'filtered-notifications',
+      reminderEvents: more ? Array.from({ length: 500 }, (_, i) => ({ id: 'r' + i })) : [{ id: 'r500' }],
+      page: { nextCursor: more ? 'next' : null },
+    };
+  });
+  const sent: string[][] = [];
+  Object.assign(value, { execute: async ({payload}: {payload:{ids:string[]}}) => {
+    sent.push(payload.ids);
+    return {changed: payload.ids.map(id => ({kind:'reminderEvent',id}))};
+  } });
+  const view = mount('ToDooReview', value, 'notifications');
+  await settleSettings();
+  await view.instance.markAll(true);
+  expect(sent.map(batch => batch.length)).toEqual([500,1]);
+  expect(sent[1]).toEqual(['r500']);
+  expect(pages.map(page => page.get('cursor'))).toEqual([null,'next']);
+  for (const params of pages) {
+    expect(params.get('reminderStates')).toBe('unread');
+    expect(params.get('from')).toBe('2026-10-01');
+    expect(params.get('to')).toBe('2026-10-30');
+    expect(JSON.parse(params.get('filter')!)).toEqual({query:'周报 & 会议'});
+  }
 });

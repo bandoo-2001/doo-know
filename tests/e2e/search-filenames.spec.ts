@@ -31,6 +31,7 @@ async function query(page: any, q: string) {
       new URL(r.url()).pathname === '/api/search/advanced' &&
       r.request().postDataJSON().query === q,
   );
+  await page.keyboard.press('ControlOrMeta+Shift+f');
   await page.getByRole('textbox', { name: '搜索笔记与目录', exact: true }).fill(q);
   await done;
   await expect(page.getByText('正在搜索…', { exact: true })).toHaveCount(0);
@@ -172,7 +173,7 @@ test('a newer filename query stays available when an earlier note finishes openi
   expect((await firstRead).ok()).toBe(true);
   await expect(page.locator('.main-content')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.sidebar')).toHaveClass(/open/);
-  await expect(page.getByRole('textbox', { name: '文档正文', exact: true })).toBeEditable();
+  await expect(page.getByRole('textbox', { name: /^(文档|Markdown )正文$/ })).toBeEditable();
   await expect(page.getByRole('textbox', { name: '搜索笔记与目录', exact: true })).toBeFocused();
   await expect(newer).toBeInViewport();
   const secondRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/notes/' + b.id);

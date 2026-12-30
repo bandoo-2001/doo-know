@@ -205,8 +205,10 @@ test('goal cards describe remaining work and review cards separate saved metrics
   });
   await article.getByRole('button', { name: '＋ 添加下一步任务', exact: true }).click();
   const task = page.getByRole('complementary', { name: '任务详情', exact: true });
-  await expect(task.getByRole('textbox', { name: '任务说明', exact: true })).toHaveValue(
-    /来自复盘/,
-  );
+  // Markdown can finish loading and replace the native textarea while the detail opens.
+  const description = task.getByRole('textbox', { name: '任务说明', exact: true });
+  await expect.poll(() => description.evaluate((el) =>
+    el instanceof HTMLTextAreaElement ? el.value : el.textContent,
+  )).toContain('来自复盘');
   expect(state.writes()).toBe(0);
 });

@@ -71,6 +71,12 @@ test('recent notifications and mark-all include unread records beyond the first 
     await expect(badge).toHaveAttribute('aria-label', unreadCount + ' 条未读');
   } else await expect(badge).toHaveText(String(unreadCount));
   await closeToDooDirectory(page);
+  // The last six unread reminders share the same source but fall beyond the initial window.
+  await app.getByRole('button', { name: '按来源合并' }).click();
+  const merged = app.getByRole('button', { name: prefix + '-latest', exact: true });
+  await expect(merged).toHaveAttribute('aria-description', '206 条提醒，206 条未读');
+  await expect(merged).toHaveAttribute('aria-expanded', 'false');
+  await app.getByRole('button', { name: '按日期查看' }).click();
   await app.getByRole('button', { name: '全部标为已读', exact: true }).click();
   await expect
     .poll(
@@ -145,10 +151,17 @@ test('a recurring task notification opens its own execution rather than the firs
   expect(plan).toBeTruthy();
   const id = reminderEventId(plan),
     title = '对应第二次执行的通知';
-  await command(page, 'save_entity', {
-    kind: 'reminderEvent',
-    entity: { ...plan, id, title, firstRaisedAt: detail.now, userState: 'acknowledged' },
-  });
+  // The scheduler can materialize this past-due occurrence between the read and the write.
+  await expect(async () => {
+    const response = await page.request.get('/api/to-doo/state?kind=reminderEvent&ids=' + id);
+    expect(response.ok()).toBe(true);
+    const existing = (await response.json()).reminderEvents.find((row: { id: string }) => row.id === id);
+    await command(page, 'save_entity', {
+      kind: 'reminderEvent',
+      entity: { ...plan, id, title, firstRaisedAt: detail.now, userState: 'acknowledged' },
+      expectedRevision: existing?.revision,
+    });
+  }).toPass({ timeout: 5000 });
   await page.goto('/?view=apps&app=to-doo&appSection=notifications');
   const app = page.getByRole('region', { name: 'To Doo 行动工作空间', exact: true });
   await app
