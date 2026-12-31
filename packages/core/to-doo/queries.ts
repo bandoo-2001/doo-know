@@ -14,6 +14,7 @@ import {
   type ToDooDateTime,
   type ToDooEntityMap,
 } from '../../../shared/to-doo-contracts.js';
+import { toDooTaskDay, toDooTaskDayIds } from '../../../shared/to-doo-task-day.js';
 import type { createToDooStore } from './store.js';
 import { toDooError, toDooHash, canonical, parseEntity } from './store.js';
 import { dateTimeInstant, addDays, localDate, scheduleDisplayDate } from './recurrence.js';
@@ -446,7 +447,7 @@ function taskSearch(
   return { sql, params };
 }
 /** Shared execution predicates keep task pages and their matching occurrences aligned. */
-function occurrenceFilter(q: ToDooQuery, from: string, to: string, timeZone: string) {
+function occurrenceFilter(q: ToDooQuery, from: string, to: string, timeZone: string, dayIds?: string) {
   const f = q.filter ?? {},
     clauses: string[] = [],
     params: unknown[] = [];
@@ -467,7 +468,10 @@ function occurrenceFilter(q: ToDooQuery, from: string, to: string, timeZone: str
     );
     params.push(from, to);
   }
-  if (f.from || f.to) {
+  if (dayIds) {
+    clauses.push('e.id IN (SELECT value FROM json_each(?))');
+    params.push(dayIds);
+  } else if (f.from || f.to) {
     const start = f.from ?? '0001-01-01', end = f.to ?? '9999-12-31';
     clauses.push(`(COALESCE(to_doo_display_date(json_extract(e.data,'$.due'),?),json_extract(e.data,'$.scheduledDate')) BETWEEN ? AND ?
       OR EXISTS(SELECT 1 FROM todo_entities scoped_block WHERE scoped_block.kind='timeBlock'
@@ -507,6 +511,7 @@ function where(
   from: string,
   to: string,
   timeZone: string,
+  dayIds?: string,
 ): { sql: string; params: unknown[] } {
   const clauses = ['e.kind=?'],
     params: unknown[] = [kind];
@@ -630,7 +635,7 @@ function where(
     inside("json_extract(e.data,'$.userState')", q.reminderStates);
   if (kind === 'task') {
     if (f.overdue || f.hasEvidence !== undefined || f.from || f.to || f.statuses || f.dueBefore) {
-      const instance = occurrenceFilter(q, from, to, timeZone);
+      const instance = occurrenceFilter(q, from, to, timeZone, dayIds);
       // One execution must satisfy the whole combination before COUNT and LIMIT.
       clauses.push(
         "e.id IN (SELECT json_extract(combined_o.data,'$.taskId') FROM todo_entities combined_o WHERE combined_o.kind='occurrence' AND " +
@@ -658,7 +663,7 @@ function where(
       );
   }
   if (kind === 'occurrence') {
-    const instance = occurrenceFilter(q, from, to, timeZone);
+    const instance = occurrenceFilter(q, from, to, timeZone, dayIds);
     clauses.push(instance.sql);
     params.push(...instance.params);
   }
@@ -840,6 +845,21 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}, workspace =
     now: new Date().toISOString(),
   };
   const counts: Record<string, number> = {};
+  // The paged timeBlock collection omits plans on other days. Resolve the date
+  // once against all plans so a separately scheduled child cannot slip into Today.
+  const day = toDooTaskDay(q.filter);
+  let dayIds: string | undefined;
+  if (day && (!q.kind || q.kind === 'task' || q.kind === 'occurrence')) {
+    const state = store.state();
+    const ids = toDooTaskDayIds(
+      day,
+      state.task,
+      state.occurrence.values(),
+      state.timeBlock.values(),
+      (value) => scheduleDisplayDate(value, settings.timeZone),
+    );
+    dayIds = JSON.stringify([...ids]);
+  }
   let pageTotal = 0,
     pageNext: string | null = null,
     truncated = false;
@@ -872,7 +892,7 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}, workspace =
     }
     if (workspace && q.view === 'overview' && kind === 'timeBlock' && !q.filter?.from && !q.filter?.to)
       selection = { ...q, filter: { ...q.filter, from: today, to: today } };
-    const w = where(kind, selection, from, to, settings.timeZone);
+    const w = where(kind, selection, from, to, settings.timeZone, dayIds);
     const total = Number(
       (
         store.db
@@ -964,6 +984,8 @@ export function buildToDooSnapshot(store: Store, q: ToDooQuery = {}, workspace =
     from,
     to,
   };
+  if (day && result.collectionPages.occurrence)
+    result.taskDay = { date: day, occurrenceIds: result.occurrences.map((row: ToDooEntity) => row.id) };
   if (projection || (workspace && (q.kind === 'task' || q.kind === 'occurrence')))
     projectWorkspace(store, result);
   return result as ToDooSnapshot;

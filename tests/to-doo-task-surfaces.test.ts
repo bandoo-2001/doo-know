@@ -681,6 +681,32 @@ describe('task surface controls', () => {
 });
 
 describe('task audit context regressions', () => {
+  test('Today respects execution links, legacy children and independent dates on a full snapshot', async () => {
+    const value = model();
+    const data = value.state.snapshot!;
+    const parent = data.tasks[0];
+    const period = data.occurrences[0];
+    const addChild = (id: string, fields: Partial<typeof period> = {}) => {
+      data.tasks.push({ ...parent, id, title: id, parentTaskId: parent.id });
+      data.occurrences.push({
+        ...period, taskId: id, id: 'occ-' + id, parentOccurrenceId: period.id, due: null, ...fields,
+      });
+    };
+    addChild('无日期');
+    addChild('旧版子任务', { parentOccurrenceId: null });
+    addChild('已完成', { status: 'done' });
+    addChild('其他周期', { cycleKey: 'another-cycle' });
+    addChild('另一期', { parentOccurrenceId: 'other-occurrence' });
+    addChild('明天', { scheduledDate: '2026-10-31' });
+    value.state.filter = presentation.toDooQuickFilter({}, 'today', '2026-10-30');
+    const view = mount('ToDooTaskViews', { model: value, section: 'tasks', quickView: 'today', tree: [] });
+    expect(view.byClass('todo-task-name').map(view.text)).toEqual(['准备报告', '无日期', '旧版子任务']);
+    expect(view.byClass('todo-collapse')).toHaveLength(1);
+    value.state.filter = { ...value.state.filter, query: '准备报告' };
+    await Vue.nextTick();
+    expect(view.byClass('todo-collapse')).toHaveLength(0);
+  });
+
   test('overview today agrees with the Today range when yesterday plan has today deadline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));

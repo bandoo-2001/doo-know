@@ -268,7 +268,10 @@ const items = computed(() =>
     ),
 );
 const taskIndex = computed(() => {
-  const tasks = state.snapshot?.tasks ?? [];
+  // Opening details can load completed or separately dated children outside Today.
+  const tasks = builtin.value === 'today'
+    ? items.value.map(item => item.task)
+    : state.snapshot?.tasks ?? [];
   const parents = new Set(tasks.filter(task => !task.deletedAt).map(task => task.parentTaskId));
   const byId = new Map(tasks.map(task => [task.id, task]));
   return { parents, byId };

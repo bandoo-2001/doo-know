@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/browser-test';
+import { addDays, localDate } from '../../packages/core/to-doo/recurrence';
 
 async function command(page: Page, action: string, payload: Record<string, unknown>) {
   const csrf = await (await page.request.get('/api/security/csrf')).json();
@@ -14,6 +15,35 @@ async function command(page: Page, action: string, payload: Record<string, unkno
 
 test.beforeEach(async ({ context }) => {
   await context.addCookies(JSON.parse(await readFile('.local/e2e-cookies.json', 'utf8')));
+});
+
+test('Today shows undated children inline before opening details and keeps separately planned children out', async ({ page }) => {
+  const state = await (await page.request.get('/api/to-doo/state')).json();
+  const timeZone = state.settings.timeZone;
+  const date = localDate(new Date(state.now), timeZone);
+  const title = '今日课程计划';
+  const parent = await command(page, 'create_task', { title, due: { date, timeZone } });
+  const parentTaskId = parent.ids[0];
+  const create = (title: string, extra = {}) =>
+    command(page, 'create_task', { title, parentTaskId, ...extra });
+  await create('学习进程同步');
+  await create('完成课后练习');
+  await create('明日复习', { plan: { date: addDays(date, 1), timeZone } });
+  await page.goto('/?view=apps&app=to-doo&appSection=tasks&taskFilter=today');
+  const list = page.locator('.todo-task-list-panel');
+  const button = (name: string) => list.getByRole('button', { name, exact: true });
+  await expect(button('学习进程同步')).toBeVisible();
+  await expect(button('明日复习')).toHaveCount(0);
+  await button('折叠 ' + title).click();
+  await expect(button('学习进程同步')).toHaveCount(0);
+  await button('展开 ' + title).click();
+  await button('完成 学习进程同步').click();
+  await expect(button('学习进程同步')).toHaveCount(0);
+  await expect(button('完成课后练习')).toBeVisible();
+  await page.reload();
+  await expect(button('完成课后练习')).toBeVisible();
+  await expect(button('学习进程同步')).toHaveCount(0);
+  await expect(button('明日复习')).toHaveCount(0);
 });
 
 test('dates and row padding open the same task while selection and row controls keep their actions', async ({ page }) => {

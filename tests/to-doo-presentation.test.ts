@@ -64,10 +64,14 @@ describe('daily task navigation', () => {
       tagIds: ['work'],
       from: '2026-10-29',
       to: '2026-10-29',
+      includeUndatedSubtasks: true,
       statuses: ['todo', 'doing', 'blocked'],
     });
   });
   test('all clears builtin date and status constraints without mutating the source', () => {
+    const today = toDooQuickFilter({}, 'today', '2026-10-29');
+    expect(toDooQuickFilter(today, 'all', '2026-10-29')).toEqual({});
+    expect(toDooQuickFilter(today, 'upcoming', '2026-10-29').includeUndatedSubtasks).toBeUndefined();
     const source = {
       from: '2026-10-29',
       to: '2026-11-04',

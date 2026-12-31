@@ -20,6 +20,7 @@ import {
   type ToDooSnapshot,
   type ToDooTask,
 } from '../../shared/to-doo-contracts';
+import { toDooTaskDay, toDooTaskDayIds } from '../../shared/to-doo-task-day';
 import { mergeToDooTaskDraft, sameToDooDraftValue, type ToDooDraftConflict } from './to-doo-draft-merge';
 import { checkedToDooQueryUrl, toDooIdQueryBatches, toDooQueryCursorReserve } from './to-doo-query-batches';
 export type { ToDooDraftConflict } from './to-doo-draft-merge';
@@ -410,6 +411,16 @@ export function deriveToDooItems(
         : (!t.deletedAt || filter.includeDeleted) && (!t.archivedAt || filter.includeArchived),
   );
   const taskMap = new Map(tasks.map((t) => [t.id, t]));
+  // A matched child may be the only search result, or its parent may be on
+  // another page. Use server membership when available, otherwise resolve locally.
+  const day = toDooTaskDay(filter);
+  const dayIds = day
+    ? data.taskDay?.date === day
+      ? new Set(data.taskDay.occurrenceIds)
+      : toDooTaskDayIds(day, taskMap, data.occurrences, data.timeBlocks, (value) =>
+          toDooDisplayTime(value, data.settings.timeZone).date,
+        )
+    : undefined;
   const rows = tasks
     .flatMap((task) => {
       const occurrences = occurrencesByTask.get(task.id) ?? [];
@@ -479,10 +490,10 @@ export function deriveToDooItems(
       if (filter.importance && filter.importance !== t.importance) return false;
       if (filter.unscheduled && row.blocks.length) return false;
       if (filter.leafOnly && tasks.some((child) => child.parentTaskId === t.id)) return false;
-      if (
-        (filter.from || filter.to) &&
-        !toDooItemMatchesDateRange(row, filter.from, filter.to, data.settings.timeZone)
-      )
+      if (dayIds) {
+        if (!o || !dayIds.has(o.id)) return false;
+      } else if ((filter.from || filter.to) &&
+        !toDooItemMatchesDateRange(row, filter.from, filter.to, data.settings.timeZone))
         return false;
       if (
         filter.dueBefore &&
@@ -1854,6 +1865,10 @@ export function createToDooWorkbench(transport: ToDooRequest, options: {
     if (append && state.snapshot && !changedDataset) {
       const next = clone(data);
       next.collectionPages = { ...state.snapshot.collectionPages, ...data.collectionPages };
+      const previousDay = state.snapshot.taskDay;
+      if (previousDay && !next.taskDay) next.taskDay = previousDay;
+      else if (previousDay && next.taskDay?.date === previousDay.date)
+        next.taskDay.occurrenceIds = [...new Set([...previousDay.occurrenceIds, ...next.taskDay.occurrenceIds])];
       for (const collection of Object.values(TO_DOO_COLLECTIONS)) {
         const merged = new Map<string, ToDooEntity>(
           (state.snapshot[collection] as ToDooEntity[]).map((v) => [v.id, v]),

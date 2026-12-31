@@ -52,6 +52,7 @@ export function toDooQuickFilter(
     'statuses',
     'from',
     'to',
+    'includeUndatedSubtasks',
     'dueBefore',
     'overdue',
     'unscheduled',
@@ -64,6 +65,7 @@ export function toDooQuickFilter(
     filter.from = today;
     filter.to = value === 'today' ? today : shiftToDooDate(today, 6);
     filter.statuses = ['todo', 'doing', 'blocked'];
+    if (value === 'today') filter.includeUndatedSubtasks = true;
   }
   if (value === 'overdue') {
     filter.overdue = true;

@@ -359,6 +359,7 @@ const baseFilterSchema = z
     importance: z.enum(['normal', 'important']).optional(),
     from: toDooDate.optional(),
     to: toDooDate.optional(),
+    includeUndatedSubtasks: z.boolean().optional(),
     dueBefore: toDooDate.optional(),
     overdue: z.boolean().optional(),
     unscheduled: z.boolean().optional(),
@@ -969,6 +970,8 @@ export type ToDooWorkspacePage = {
 };
 export type ToDooSnapshot = ToDooCollections & {
   workspace?: ToDooWorkspacePage;
+  /** Page membership before detail reads add executions from outside the day. */
+  taskDay?: { date: string; occurrenceIds: string[] };
   page: ToDooPage;
   collectionPages?: Partial<Record<ToDooEntityKind, ToDooPage>>;
   datasetId: string;

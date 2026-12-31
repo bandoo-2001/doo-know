@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createToDooWorkbench } from '../apps/web/to-doo-workbench';
+import { toDooQuickFilter } from '../apps/web/to-doo-presentation';
 import { createFixture, loginFixtureOwner, type Fixture } from './support/fixture';
 
 let fixture: Fixture;
@@ -57,6 +58,55 @@ it('only loads the requested collections, checks cached versions, and keeps the 
   await model.load({ view: 'notifications', sort: 'recent', raisedOnly: true });
   expect(model.state.snapshot?.tasks).toHaveLength(0);
   expect(model.state.snapshot?.collectionPages?.reminderEvent).toBeDefined();
+});
+
+it('loads undated descendants in Today before paging, including after search, completion and reopening', async () => {
+  const today = { date: '2026-12-30', time: null, timeZone: 'UTC' };
+  const tomorrow = { ...today, date: '2026-12-31' };
+  const listId = (await command('save_entity', {
+    kind: 'list', entity: { name: '备考', autoCompleteParents: true },
+  })).ids[0];
+  const create = (title: string, fields: object = {}) =>
+    command('create_task', { title, listId, ...fields }).then(result => result.ids[0]);
+  const parentTaskId = await create('今日课程', { plan: today });
+  const child = await create('阅读', { parentTaskId });
+  await create('练习', { parentTaskId: child });
+  await create('明天的计划', { parentTaskId, plan: tomorrow });
+  await create('明天截止', { parentTaskId, due: tomorrow });
+  await create('已完成', { parentTaskId, initialStatus: 'done' });
+  await create('无日期的其他任务');
+  const other = await create('明天课程', { due: tomorrow });
+  await create('明天的子任务', { parentTaskId: other });
+
+  const { model, calls } = workspace();
+  const filter = toDooQuickFilter({}, 'today', today.date);
+  model.state.filter = filter;
+  await model.load({ view: 'tasks', filter, limit: 1 });
+  expect(model.state.error).toBe('');
+  expect(calls[0].data.collectionPages.task.total).toBe(3);
+  expect(calls[0].data.collectionPages.occurrence.total).toBe(3);
+  expect(model.items().map(row => [row.title, row.depth])).toEqual([
+    ['今日课程', 0], ['阅读', 1], ['练习', 2],
+  ]);
+  await model.nextCollectionPage('task');
+  expect(model.items()).toHaveLength(3);
+  const exercise = model.items()[2];
+  expect(exercise.date).toBe('');
+  expect(exercise.occurrence).toMatchObject({ due: null, scheduledDate: null });
+  await model.setStatus(exercise.key, 'done');
+  expect(model.items().map(row => row.title)).toEqual(['今日课程']);
+  await model.ensureTask(parentTaskId);
+  expect(model.items().map(row => row.title)).toEqual(['今日课程']);
+  await model.setStatus(exercise.key, 'todo');
+  expect(model.state.error).toBe('');
+  expect(model.items().map(row => row.title)).toEqual(['今日课程', '阅读', '练习']);
+
+  model.state.filter = { ...filter, query: '练习' };
+  await model.load({ view: 'tasks', filter: model.state.filter });
+  expect(model.items().map(row => row.title)).toEqual(['练习']);
+  model.state.filter = { from: today.date, to: today.date };
+  await model.load({ view: 'tasks', filter: model.state.filter });
+  expect(model.items().map(row => row.title)).toEqual(['今日课程']);
 });
 
 it('completes and undoes a leaf with one POST apiece, retaining unaffected rows and the task cursor', async () => {
